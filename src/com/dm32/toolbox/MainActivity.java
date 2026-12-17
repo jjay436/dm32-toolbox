@@ -7128,10 +7128,21 @@ public class MainActivity extends Activity {
         sp.setSpan(new android.text.style.ForegroundColorSpan(Theme.blue()), head.length(), sp.length(), 0);
         sp.setSpan(new android.text.style.StyleSpan(Typeface.BOLD), head.length(), sp.length(), 0);
         sp.setSpan(new AbsoluteSizeSpan(sp15()), 0, sp.length(), 0);
+        // 长作者名换行时，续行往右缩一点，别顶到左边跟条目混在一起。
+        sp.setSpan(new android.text.style.LeadingMarginSpan.Standard(0, dp(26)), 0, sp.length(), 0);
         TextView t = text("", Theme.txt(), 14);
         t.setText(sp);
         t.setLineSpacing(dp(4), 1f);
         t.setPadding(0, dp(3), 0, 0);
+        box.addView(t);
+    }
+
+    /** 一整行高亮：工具名这种一行写得下的，直接整行蓝色加粗。 */
+    void aboutCreditLine(LinearLayout box, String s) {
+        TextView t = text("· " + s, Theme.blue(), 15);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setLineSpacing(dp(4), 1f);
+        t.setPadding(0, dp(4), 0, 0);
         box.addView(t);
     }
 
@@ -7169,12 +7180,12 @@ public class MainActivity extends Activity {
         aboutParaBig(box, "致谢 · 固件作者",
                 "官方固件来自宝锋（Baofeng）。下面这些作者把各家的协议和刷机流程摸清楚并公开，这个 App 才刷得了：",
                 Theme.txt(), 14);
-        aboutCredit(box, "OpenDMR", "VA3BPF", true);
-        aboutCredit(box, "RadioFoundry", "radiofoundry.org", true);
-        aboutCredit(box, "DM32 中文优化版", "BI1BIF", true);
+        aboutCredit(box, "OpenDMR", "Junqiang Shi · VA3BPF / BG8AM", true);
+        aboutCredit(box, "RadioFoundry", "Spencer Fowler N4NQV · Alan Barrow KM4BA", true);
+        aboutCredit(box, "DM32 中文优化版", "BI1BIF（基于 RadioFoundry）", true);
         aboutCredit(box, "HK6B / ASOREC · 哥伦比亚", "Steven Moreno（HK6B）", true);
-        aboutCredit(box, "WaveX", "wavexradio.com", true);
-        aboutCredit(box, "NXDN-P25 版", "donttellmeimcute", true);
+        aboutCredit(box, "WaveX", "uv32-wavex 团队 · Manuel EA7JRS 等", true);
+        aboutCredit(box, "NXDN-P25 版（Open25-DM32）", "lyra · XE1POC", true);
         TextView tail = text("没有他们的工作，就没有这个工具箱。", Theme.sub(), 13);
         tail.setPadding(0, dp(8), 0, 0);
         box.addView(tail);
@@ -7187,6 +7198,11 @@ public class MainActivity extends Activity {
         appTail.setLineSpacing(dp(4), 1f);
         appTail.setPadding(0, dp(6), 0, 0);
         box.addView(appTail);
+
+        aboutParaBig(box, "致谢 · 工具",
+                "协议对照、界面文案和大量重复的代码，是跟这几个 AI 助手一起磨出来的：",
+                Theme.txt(), 14);
+        aboutCreditLine(box, "豆包 Doubao · Claude · Gemini · ChatGPT");
         aboutPara(box, "免责",
                 "刷机有风险：程序区和整片是每台电台独一份的东西，写之前务必先备份。作者不对任何设备损坏负责。");
 

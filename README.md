@@ -2,7 +2,7 @@
 
 给 **DP570 / DM-32UV** 这类电台做本地工具的原生 Android App：识别电台、读写信道、刷各家开源固件、做备份与写回、写卫星库。纯 Java、不用 AndroidX，一个 Activity 跑完，装到手机插上写频线就能用。
 
-作者 **BD7MSL**。包名 `com.dm32.toolbox`，当前版本 2.19.9（versionCode 143），minSdk 21 / targetSdk 33。
+作者 **BD7MSL**。包名 `com.dm32.toolbox`，当前版本 2.19.13（versionCode 147），minSdk 21 / targetSdk 33。
 
 ## 能做什么
 
@@ -48,16 +48,18 @@ bash build.sh    # 产出 dm32-native.apk
 
 **固件作者。** 官方固件来自宝锋（Baofeng）。下面这些作者把各家的协议和刷机流程摸清楚并公开，这个 App 才刷得了：
 
-- **OpenDMR** —— VA3BPF
-- **RadioFoundry** —— [radiofoundry.org](https://radiofoundry.org)
-- **DM32 中文优化版** —— BI1BIF（[dm32-zh](https://bi1bif.github.io/dm32-zh/zh/index.html)，基于 RadioFoundry）
-- **HK6B / ASOREC** —— Steven Moreno（HK6B · 哥伦比亚，[haking-test.org/dm32uv](https://haking-test.org/dm32uv/)）
-- **WaveX** —— [wavexradio.com](https://wavexradio.com/dm32/)
-- **NXDN-P25 版** —— donttellmeimcute（[dm32-web-cps-flasher](https://donttellmeimcute.github.io/dm32-web-cps-flasher/en/flash/index.html)）
+- **OpenDMR** —— **Junqiang Shi · VA3BPF / BG8AM**（[va3bpf/OpenDMR](https://github.com/va3bpf/OpenDMR)，GPL-2.0）
+- **RadioFoundry** —— **Spencer Fowler N4NQV · Alan Barrow KM4BA**（维护者，[radiofoundry/radiofoundry](https://github.com/radiofoundry/radiofoundry) 的 `AUTHORS`，[radiofoundry.org](https://radiofoundry.org)）
+- **DM32 中文优化版** —— **BI1BIF**（[dm32-zh](https://bi1bif.github.io/dm32-zh/zh/index.html)，基于 RadioFoundry）
+- **HK6B / ASOREC** —— **Steven Moreno（HK6B）**，哥伦比亚（[haking-test.org/dm32uv](https://haking-test.org/dm32uv/)）
+- **WaveX** —— **uv32-wavex 团队**，主要贡献者 **Manuel EA7JRS** 等（[wavexradio.com/dm32](https://wavexradio.com/dm32/)、[uv32-wavex](https://github.com/uv32-wavex)）
+- **NXDN-P25 版（Open25-DM32）** —— **lyra · XE1POC**（[donttellmeimcute](https://github.com/donttellmeimcute)，[dm32-web-cps-flasher](https://donttellmeimcute.github.io/dm32-web-cps-flasher/en/flash/index.html)）
 
 没有他们的工作，就没有这个工具箱。
 
 **App 作者** —— BD7MSL。界面和刷写逻辑踩过的坑，一半来自上面这些项目的源码，一半来自真机一次次刷坏的教训。
+
+**AI 工具。** 协议对照、界面文案和大量重复的代码，是跟**豆包 Doubao、Claude、Gemini、ChatGPT** 一起磨出来的。
 
 ## 许可证
 
