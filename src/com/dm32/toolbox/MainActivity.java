@@ -7109,6 +7109,38 @@ public class MainActivity extends Activity {
         box.addView(t);
     }
 
+    /** 大字号段落：致谢这种要看得清的地方用它，body 为空就只出标题。 */
+    void aboutParaBig(LinearLayout box, String title, String body2, int color, int sp) {
+        TextView h = text(title, Theme.txt(), 15);
+        h.setTypeface(Typeface.DEFAULT_BOLD);
+        h.setPadding(0, dp(16), 0, dp(5));
+        box.addView(h);
+        if (body2 == null || body2.isEmpty()) return;
+        TextView t = text(body2, color, sp);
+        t.setLineSpacing(dp(4), 1f);
+        box.addView(t);
+    }
+
+    /** 致谢里的一条：固件名用正文色，作者名放大一号、换蓝色加粗，一眼能挑出来。 */
+    void aboutCredit(LinearLayout box, String fw, String who, boolean dot) {
+        String head = (dot ? "· " : "") + fw + " —— ";
+        SpannableString sp = new SpannableString(head + who);
+        sp.setSpan(new android.text.style.ForegroundColorSpan(Theme.blue()), head.length(), sp.length(), 0);
+        sp.setSpan(new android.text.style.StyleSpan(Typeface.BOLD), head.length(), sp.length(), 0);
+        sp.setSpan(new AbsoluteSizeSpan(sp15()), 0, sp.length(), 0);
+        TextView t = text("", Theme.txt(), 14);
+        t.setText(sp);
+        t.setLineSpacing(dp(4), 1f);
+        t.setPadding(0, dp(3), 0, 0);
+        box.addView(t);
+    }
+
+    /** AbsoluteSizeSpan 要的是像素，跟着 sp 走一遍换算。 */
+    int sp15() {
+        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 15,
+                getResources().getDisplayMetrics());
+    }
+
     /** 关于页：版本、包名、许可、仓库、致谢、免责，底下是查更新。 */
     void openAbout() {
         LinearLayout box = new LinearLayout(this);
@@ -7134,17 +7166,27 @@ public class MainActivity extends Activity {
 
         aboutPara(box, "能做什么",
                 "认电台、刷固件、读写信道、写卫星库、整机 / 程序区 / 整片备份与写回。不用 root、不用电脑，也不上传任何设备数据。");
-        aboutPara(box, "致谢 · 固件作者",
-                "官方固件来自宝锋（Baofeng）。这个 App 能刷的每个开源固件，都先由这些作者把协议和刷机流程摸清楚并公开：\n"
-                + "· OpenDMR —— VA3BPF\n"
-                + "· RadioFoundry —— radiofoundry.org\n"
-                + "· DM32 中文优化版 —— BI1BIF（基于 RadioFoundry）\n"
-                + "· HK6B / ASOREC —— Steven Moreno（HK6B，哥伦比亚）\n"
-                + "· WaveX —— wavexradio.com\n"
-                + "· NXDN-P25 版 —— donttellmeimcute\n"
-                + "没有他们的工作，就没有这个工具箱。");
-        aboutPara(box, "致谢 · App",
-                "App 作者 BD7MSL。界面和刷写逻辑踩过的坑，一半来自上面这些项目的源码，一半来自真机一次次刷坏的教训。");
+        aboutParaBig(box, "致谢 · 固件作者",
+                "官方固件来自宝锋（Baofeng）。下面这些作者把各家的协议和刷机流程摸清楚并公开，这个 App 才刷得了：",
+                Theme.txt(), 14);
+        aboutCredit(box, "OpenDMR", "VA3BPF", true);
+        aboutCredit(box, "RadioFoundry", "radiofoundry.org", true);
+        aboutCredit(box, "DM32 中文优化版", "BI1BIF", true);
+        aboutCredit(box, "HK6B / ASOREC · 哥伦比亚", "Steven Moreno（HK6B）", true);
+        aboutCredit(box, "WaveX", "wavexradio.com", true);
+        aboutCredit(box, "NXDN-P25 版", "donttellmeimcute", true);
+        TextView tail = text("没有他们的工作，就没有这个工具箱。", Theme.sub(), 13);
+        tail.setPadding(0, dp(8), 0, 0);
+        box.addView(tail);
+
+        aboutParaBig(box, "致谢 · App", "", Theme.txt(), 14);
+        aboutCredit(box, "App 作者", "BD7MSL", false);
+        TextView appTail = text(
+                "界面和刷写逻辑踩过的坑，一半来自上面这些项目的源码，一半来自真机一次次刷坏的教训。",
+                Theme.sub(), 13);
+        appTail.setLineSpacing(dp(4), 1f);
+        appTail.setPadding(0, dp(6), 0, 0);
+        box.addView(appTail);
         aboutPara(box, "免责",
                 "刷机有风险：程序区和整片是每台电台独一份的东西，写之前务必先备份。作者不对任何设备损坏负责。");
 

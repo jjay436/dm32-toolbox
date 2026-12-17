@@ -43,3 +43,22 @@ bash build.sh    # 产出 dm32-native.apk
 ## 说明
 
 本项目按作者自己的机器与电台调试，协议细节来自各家开源固件与网页刷写工具的源码（OpenDMR / RadioFoundry / WaveX / OpenGD77 系），刷机有变砖风险，动手前先备份。
+
+## 致谢
+
+**固件作者。** 官方固件来自宝锋（Baofeng）。下面这些作者把各家的协议和刷机流程摸清楚并公开，这个 App 才刷得了：
+
+- **OpenDMR** —— VA3BPF
+- **RadioFoundry** —— [radiofoundry.org](https://radiofoundry.org)
+- **DM32 中文优化版** —— BI1BIF（[dm32-zh](https://bi1bif.github.io/dm32-zh/zh/index.html)，基于 RadioFoundry）
+- **HK6B / ASOREC** —— Steven Moreno（HK6B · 哥伦比亚，[haking-test.org/dm32uv](https://haking-test.org/dm32uv/)）
+- **WaveX** —— [wavexradio.com](https://wavexradio.com/dm32/)
+- **NXDN-P25 版** —— donttellmeimcute（[dm32-web-cps-flasher](https://donttellmeimcute.github.io/dm32-web-cps-flasher/en/flash/index.html)）
+
+没有他们的工作，就没有这个工具箱。
+
+**App 作者** —— BD7MSL。界面和刷写逻辑踩过的坑，一半来自上面这些项目的源码，一半来自真机一次次刷坏的教训。
+
+## 许可证
+
+GPL-3.0，全文见 `LICENSE`。
