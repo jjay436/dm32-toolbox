@@ -1308,6 +1308,7 @@ public class MainActivity extends Activity {
         tabSelfTest();
         body.addView(cpsProbeCard());
         manifestCard();
+        body.addView(aboutCard());
     }
 
     /** CPS 探测：整条读一次，看电台肯不肯聊。诊断用，所以放在「高级」里。 */
@@ -7043,6 +7044,217 @@ public class MainActivity extends Activity {
             sb.append("枚举 USB 出错：").append(t).append('\n');
         }
         return sb.toString();
+    }
+
+    // ---------------------------------------------------------------- 关于 / 查更新
+
+    String verName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Throwable t) {
+            return "读不出来";
+        }
+    }
+
+    long verCode() {
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    void openLink(String u) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(u)));
+        } catch (Throwable t) {
+            say("打不开浏览器：" + t);
+        }
+    }
+
+    /** 高级页最底下那张：版本一行 + 一个入口，细节全在「!」里。 */
+    LinearLayout aboutCard() {
+        LinearLayout c = cardH("关于",
+                "这个 App 不收集任何数据：认电台、读码表、刷写都在手机和电台之间完成，设备信息一条都不上传。\n"
+                + "会联网的只有三处：刷写页拉固件清单、下载固件、这里的「检查更新」。检查更新只问一次 GitHub 上最新版本号，只读不写。\n"
+                + "源码、问题反馈都在 GitHub 的 dm32-toolbox 仓库，许可证 GPL-3.0。");
+        c.addView(text("版本 " + verName() + " · GPL-3.0", Theme.sub(), 12));
+        c.addView(bigButton("关于 · 查更新", C_GREY, v -> openAbout()));
+        return c;
+    }
+
+    void aboutRow(LinearLayout box, String k, String v) {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(6);
+        r.setLayoutParams(lp);
+        TextView a = text(k, Theme.sub(), 12);
+        a.setWidth(dp(76));
+        r.addView(a);
+        TextView b = text(v, Theme.txt(), 13);
+        r.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(r);
+    }
+
+    void aboutPara(LinearLayout box, String title, String body2) {
+        TextView h = text(title, Theme.txt(), 14);
+        h.setTypeface(Typeface.DEFAULT_BOLD);
+        h.setPadding(0, dp(14), 0, dp(4));
+        box.addView(h);
+        TextView t = text(body2, Theme.sub(), 12);
+        t.setLineSpacing(dp(3), 1f);
+        box.addView(t);
+    }
+
+    /** 关于页：版本、包名、许可、仓库、致谢、免责，底下是查更新。 */
+    void openAbout() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(round(Theme.card(), 20));
+        int pad = dp(20);
+        box.setPadding(pad, dp(18), pad, dp(14));
+
+        TextView h = text("DM32 工具箱", Theme.txt(), 22);
+        h.setTypeface(Typeface.DEFAULT_BOLD);
+        box.addView(h);
+        TextView sub = text("DP570 / DM-32UV 原生工具箱 · 插线就能用", Theme.sub(), 12);
+        sub.setPadding(0, dp(4), 0, dp(6));
+        box.addView(sub);
+
+        aboutRow(box, "版本", verName() + "（versionCode " + verCode() + "）");
+        aboutRow(box, "包名", getPackageName());
+        aboutRow(box, "许可证", "GPL-3.0");
+        aboutRow(box, "源码", "github.com/jjay436/dm32-toolbox");
+        aboutRow(box, "支持设备", "DP570 / DM-32UV");
+        aboutRow(box, "写频线", "CH340 · CP210x · FTDI · PL2303");
+
+        aboutPara(box, "能做什么",
+                "认电台、刷固件、读写信道、写卫星库、整机 / 程序区 / 整片备份与写回。不用 root、不用电脑，也不上传任何设备数据。");
+        aboutPara(box, "致谢",
+                "刷机的协议细节来自 OpenDMR、RadioFoundry、WaveX、dm32-zh、HK6B、NXDN-P25 WebCPS 等开源项目，谢谢这些作者把协议摸清楚并公开。");
+        aboutPara(box, "免责",
+                "刷机有风险：程序区和整片是每台电台独一份的东西，写之前务必先备份。作者不对任何设备损坏负责。");
+
+        TextView up = text("更新：还没查", Theme.sub(), 12);
+        up.setPadding(0, dp(16), 0, 0);
+        up.setLineSpacing(dp(3), 1f);
+        box.addView(up);
+
+        final AlertDialog[] dh = new AlertDialog[1];
+        Button chk = bigButton("检查更新", C_GREEN, v -> checkUpdate(up, (Button) v));
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp1.topMargin = dp(8);
+        box.addView(chk, lp1);
+
+        Button repo = bigButton("打开 GitHub 仓库", C_GREY, v -> openLink("https://github.com/jjay436/dm32-toolbox"));
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp2.topMargin = dp(8);
+        box.addView(repo, lp2);
+
+        TextView close = text("关掉", Theme.sub(), 16);
+        close.setGravity(Gravity.CENTER);
+        close.setPadding(0, dp(14), 0, dp(4));
+        close.setOnClickListener(v -> {
+            if (dh[0] != null) dh[0].dismiss();
+        });
+        box.addView(close);
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        dh[0] = new AlertDialog.Builder(this).setView(sv).create();
+        dh[0].setOnShowListener(x -> {
+            if (dh[0].getWindow() != null) dh[0].getWindow().setBackgroundDrawable(round(Theme.bg(), 20));
+        });
+        dh[0].show();
+    }
+
+    /** 查 GitHub 上最新版本：先问 release，没有就退回 tags，只读 JSON 里的版本号。 */
+    void checkUpdate(final TextView out, final Button btn) {
+        btn.setEnabled(false);
+        out.setText("更新：正在问 GitHub…");
+        bg(() -> {
+            String msg;
+            try {
+                String latest = "";
+                // ① 最稳的一路：直接读仓库源码里的 AndroidManifest（不限流、不走 API）
+                try {
+                    latest = rawVer(Remote.fetchText(
+                            "https://raw.githubusercontent.com/jjay436/dm32-toolbox/main/AndroidManifest.xml"));
+                } catch (Throwable ignored) {
+                }
+                // ② 退了才问 API：release → tags（匿名额度用完会 403）
+                if (latest.isEmpty()) {
+                    try {
+                        latest = firstVer(Remote.fetchText(
+                                "https://api.github.com/repos/jjay436/dm32-toolbox/releases/latest"), "\"tag_name\"");
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (latest.isEmpty()) {
+                    try {
+                        latest = firstVer(Remote.fetchText(
+                                "https://api.github.com/repos/jjay436/dm32-toolbox/tags"), "\"name\"");
+                    } catch (Throwable ignored) {
+                    }
+                }
+                // ③ 最后一路：标签页的 Atom feed
+                if (latest.isEmpty()) {
+                    try {
+                        String feed = Remote.fetchText("https://github.com/jjay436/dm32-toolbox/tags.atom");
+                        latest = firstVer(feed, "<title>");
+                        if (latest.isEmpty()) latest = rawVer(feed);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (latest.isEmpty()) {
+                    msg = "没读到版本号（仓库里还没有 release 或 tag）。点「打开 GitHub 仓库」自己看。";
+                } else if (cmpVer(latest, verName()) > 0) {
+                    msg = "有新版本 " + latest + "（你这台是 " + verName() + "）。点「打开 GitHub 仓库」到 Releases 下载。";
+                } else {
+                    msg = "已经是最新的 " + verName() + "。";
+                }
+            } catch (Throwable t) {
+                msg = "没问到：" + t.getMessage()
+                        + "\n可能是网络不通，或者 GitHub 的匿名查询额度用完了。点「打开 GitHub 仓库」自己看。";
+            }
+            final String m = msg;
+            runOnUiThread(() -> {
+                out.setText("更新：" + m);
+                btn.setEnabled(true);
+            });
+        });
+    }
+
+    /** 从 AndroidManifest 里挑 versionName。 */
+    String rawVer(String xml) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("versionName\\s*=\\s*\"v?([0-9][0-9.]*)\"")
+                .matcher(xml == null ? "" : xml);
+        return m.find() ? m.group(1) : "";
+    }
+
+    String firstVer(String json, String key) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile(java.util.regex.Pattern.quote(key) + "\\s*:\\s*\"v?([0-9][0-9.]*)\"")
+                .matcher(json == null ? "" : json);
+        return m.find() ? m.group(1) : "";
+    }
+
+    /** 版本号比大小：逐段比数字，缺的当 0。 */
+    int cmpVer(String a, String b) {
+        String[] x = a.replaceAll("[^0-9.]", "").split("\\.");
+        String[] y = b.replaceAll("[^0-9.]", "").split("\\.");
+        for (int i = 0; i < Math.max(x.length, y.length); i++) {
+            int p = i < x.length && !x[i].isEmpty() ? Integer.parseInt(x[i]) : 0;
+            int q = i < y.length && !y[i].isEmpty() ? Integer.parseInt(y[i]) : 0;
+            if (p != q) return p > q ? 1 : -1;
+        }
+        return 0;
     }
 
     /** 真去问系统要版本号：装的是哪一版、包名对不对，一眼能看出来。 */
