@@ -7079,7 +7079,7 @@ public class MainActivity extends Activity {
                 "这个 App 不收集任何数据：认电台、读码表、刷写都在手机和电台之间完成，设备信息一条都不上传。\n"
                 + "会联网的只有三处：刷写页拉固件清单、下载固件、这里的「检查更新」。检查更新只问一次 GitHub 上最新版本号，只读不写。\n"
                 + "源码、问题反馈都在 GitHub 的 dm32-toolbox 仓库，许可证 GPL-3.0。");
-        c.addView(text("版本 " + verName() + " · GPL-3.0", Theme.sub(), 12));
+        c.addView(text("版本 " + verName() + " · GPL-3.0 · 作者 BD7MSL", Theme.sub(), 12));
         c.addView(bigButton("关于 · 查更新", C_GREY, v -> openAbout()));
         return c;
     }
@@ -7125,6 +7125,7 @@ public class MainActivity extends Activity {
         box.addView(sub);
 
         aboutRow(box, "版本", verName() + "（versionCode " + verCode() + "）");
+        aboutRow(box, "作者", "BD7MSL");
         aboutRow(box, "包名", getPackageName());
         aboutRow(box, "许可证", "GPL-3.0");
         aboutRow(box, "源码", "github.com/jjay436/dm32-toolbox");
@@ -7133,8 +7134,17 @@ public class MainActivity extends Activity {
 
         aboutPara(box, "能做什么",
                 "认电台、刷固件、读写信道、写卫星库、整机 / 程序区 / 整片备份与写回。不用 root、不用电脑，也不上传任何设备数据。");
-        aboutPara(box, "致谢",
-                "刷机的协议细节来自 OpenDMR、RadioFoundry、WaveX、dm32-zh、HK6B、NXDN-P25 WebCPS 等开源项目，谢谢这些作者把协议摸清楚并公开。");
+        aboutPara(box, "致谢 · 固件作者",
+                "官方固件来自宝锋（Baofeng）。这个 App 能刷的每个开源固件，都先由这些作者把协议和刷机流程摸清楚并公开：\n"
+                + "· OpenDMR —— VA3BPF\n"
+                + "· RadioFoundry —— radiofoundry.org\n"
+                + "· DM32 中文优化版 —— BI1BIF（基于 RadioFoundry）\n"
+                + "· HK6B / ASOREC —— Steven Moreno（HK6B，哥伦比亚）\n"
+                + "· WaveX —— wavexradio.com\n"
+                + "· NXDN-P25 版 —— donttellmeimcute\n"
+                + "没有他们的工作，就没有这个工具箱。");
+        aboutPara(box, "致谢 · App",
+                "App 作者 BD7MSL。界面和刷写逻辑踩过的坑，一半来自上面这些项目的源码，一半来自真机一次次刷坏的教训。");
         aboutPara(box, "免责",
                 "刷机有风险：程序区和整片是每台电台独一份的东西，写之前务必先备份。作者不对任何设备损坏负责。");
 

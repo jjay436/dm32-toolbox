@@ -2,7 +2,7 @@
 
 给 **DP570 / DM-32UV** 这类电台做本地工具的原生 Android App：识别电台、读写信道、刷各家开源固件、做备份与写回、写卫星库。纯 Java、不用 AndroidX，一个 Activity 跑完，装到手机插上写频线就能用。
 
-包名 `com.dm32.toolbox`，当前版本 2.19.7（versionCode 141），minSdk 21 / targetSdk 33。
+作者 **BD7MSL**。包名 `com.dm32.toolbox`，当前版本 2.19.9（versionCode 143），minSdk 21 / targetSdk 33。
 
 ## 能做什么
 
@@ -43,11 +43,3 @@ bash build.sh    # 产出 dm32-native.apk
 ## 说明
 
 本项目按作者自己的机器与电台调试，协议细节来自各家开源固件与网页刷写工具的源码（OpenDMR / RadioFoundry / WaveX / OpenGD77 系），刷机有变砖风险，动手前先备份。
-
-## 许可证
-
-本项目以 **GNU General Public License v3.0** 发布，全文见 `LICENSE`。
-
-刷机的协议细节来自各家开源固件与公开的网页刷写工具（OpenDMR / RadioFoundry / WaveX / OpenGD77 系等），这些项目多为 GPL 系许可；本项目同样以 GPL-3.0 发布，改动再分发时请保留同样的许可。
-
-刷机有变砖风险，作者不对任何因此损坏的设备负责。
