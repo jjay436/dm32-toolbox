@@ -1,0 +1,45 @@
+# DM32 工具箱（DM-32UV 原生工具箱）
+
+给 **DP570 / DM-32UV** 这类电台做本地工具的原生 Android App：识别电台、读写信道、刷各家开源固件、做备份与写回、写卫星库。纯 Java、不用 AndroidX，一个 Activity 跑完，装到手机插上写频线就能用。
+
+包名 `com.dm32.toolbox`，当前版本 2.19.7（versionCode 141），minSdk 21 / targetSdk 33。
+
+## 能做什么
+
+- **认电台**：打开写频线就自动识别端口与固件族（OpenDMR 系、RadioFoundry、WaveX、官方 CPS 等），并显示固件版本。
+- **刷固件**：内置官方包；开源固件走二级菜单（每家固件 → 该固件下的版本 / 功能分支），支持在线拉最新 bin、自定义直链、本机已有文件。刷前两道确认，程序区 / 整片写入前强制先备份。
+- **信道**：读码表、看列表、改名称与参数、写回；开放固件下另有联系人、接收组、DTMF、区域表、台站信息。
+- **卫星**：写 TLE 到电台的卫星库，支持离线自检。
+- **备份**：整机备份（zip + info.txt + SHA-256）、信道备份（32 KB）、单独备份（程序区约 1 MB / 整片按芯片容量）；备份可自选目录、自定义文件名；写完自动给电台发重启命令。
+- **写回**：从备份写回码表，可只挑区域（信道 / 设置 / 整块），写前自动留「写回前_」保底快照。
+
+## 目录
+
+```
+src/com/dm32/toolbox/     Java 源码（MainActivity 是界面与流程，其余是协议/固件/工具）
+res/                      资源（布局、图标、USB device_filter）
+assets/                   内置资源（官方固件说明、TLE 等）
+AndroidManifest.xml       版本号、USB 附加事件
+build.sh                  命令行构建脚本（用 aapt2 / javac / d8 / apksigner）
+UI开发规则.md              界面改造必须遵守的规则（卡片、说明、危险操作、二级菜单）
+```
+
+## 构建
+
+不依赖 Gradle，`build.sh` 直接调 SDK build-tools 与 JDK：
+
+```bash
+bash build.sh    # 产出 dm32-native.apk
+```
+
+脚本顶部几个路径（build-tools、JDK、android.jar、usbserial 的 classes.jar）和签名 keystore 是作者本机路径，换机器要改。**签名 keystore 与口令不在仓库里**，请用自己的 keystore 替换 `apksigner sign` 那一行。
+
+注意：`usbserial` 的 jar 必须作为 d8 的**输入**（不能只当 `--classpath`），否则装到手机上会 `NoClassDefFoundError: UsbSerialProber`。
+
+## 界面规则
+
+改界面前先读 `UI开发规则.md`：卡面只放按钮和一行状态，解释一律收进「!」；会毁电台的动作红底 + 两道确认；二级菜单统一用 `menuSheet()`；只读动作绝不标红。
+
+## 说明
+
+本项目按作者自己的机器与电台调试，协议细节来自各家开源固件与网页刷写工具的源码（OpenDMR / RadioFoundry / WaveX / OpenGD77 系），刷机有变砖风险，动手前先备份。

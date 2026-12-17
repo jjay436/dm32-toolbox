@@ -1,0 +1,9 @@
+build/
+outcheck/
+jvmtest2/
+*.apk
+*.idsig
+*.keystore
+*.jks
+*.class
+.DS_Store

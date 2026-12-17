@@ -1,0 +1,558 @@
+package com.dm32.toolbox;
+
+import java.io.ByteArrayOutputStream;
+
+/**
+ * 电台跑着固件时的调试链路（docs/spec/debuglink.md）：A5 5A 帧头、命令+序号+长度、CRC-16/CCITT-FALSE。
+ * 只用只读命令（VERSION / INFO_CHIP / READ_MEM）加 CPS 的 R 读与 X 写扇区。
+ */
+public final class DebugLink {
+    public static final int SOF1 = 0xA5, SOF2 = 0x5A;
+    public static final int CMD_PING = 0x01, CMD_VERSION = 0x02, CMD_VIEW = 0x09,
+            CMD_INFO_CHIP = 0x0B, CMD_READ_MEM = 0x0C, CMD_STORAGE = 0x0F,
+            CMD_HWOPT = 0x21, CMD_SUPPORT = 0x25, CMD_SATELLITE = 0x26;
+
+    private final Port port;
+    private final int timeout;
+    private int seq = 0x40;
+    public String lastError;
+
+    public DebugLink(Port port, int timeoutMs) { this.port = port; this.timeout = timeoutMs; }
+
+    public static byte[] frame(int cmd, int seq, byte[] payload) {
+        byte[] out = new byte[6 + payload.length + 2];
+        out[0] = (byte) SOF1; out[1] = (byte) SOF2;
+        out[2] = (byte) cmd; out[3] = (byte) seq;
+        out[4] = (byte) payload.length; out[5] = (byte) (payload.length >> 8);
+        System.arraycopy(payload, 0, out, 6, payload.length);
+        int c = Crc.ccittFalse(out, 2, 4 + payload.length);
+        out[6 + payload.length] = (byte) c;
+        out[7 + payload.length] = (byte) (c >> 8);
+        return out;
+    }
+
+    /** 从 buf 里找一条完整且 CRC 正确的帧：返回 {cmd, seq, payload长度}，实际数据另行取。 */
+    private static int findFrame(byte[] buf, int[] meta, byte[][] payload) {
+        int i = 0;
+        while (i + 8 <= buf.length) {
+            if ((buf[i] & 0xFF) != SOF1 || (buf[i + 1] & 0xFF) != SOF2) { i++; continue; }
+            int n = (buf[i + 4] & 0xFF) | ((buf[i + 5] & 0xFF) << 8);
+            int end = i + 6 + n + 2;
+            if (end > buf.length) return -1;
+            int got = (buf[i + 6 + n] & 0xFF) | ((buf[i + 7 + n] & 0xFF) << 8);
+            if (got == Crc.ccittFalse(buf, i + 2, 4 + n)) {
+                meta[0] = buf[i + 2] & 0xFF; meta[1] = buf[i + 3] & 0xFF; meta[2] = n; meta[3] = i + 6;
+                byte[] p = new byte[n];
+                System.arraycopy(buf, i + 6, p, 0, n);
+                payload[0] = p;
+                return end;
+            }
+            i++;
+        }
+        return -1;
+    }
+
+    /** 发一条命令等它的回应：cmd|0x80 或 0xFF，序号对上，第一个字节是状态（0 成功）。 */
+    public byte[] request(int cmd, byte[] payload) throws FlashError {
+        seq = (seq + 1) & 0xFF;
+        port.resetInput();
+        port.write(frame(cmd, seq, payload));
+        long end = System.currentTimeMillis() + timeout;
+        ByteArrayOutputStream acc = new ByteArrayOutputStream();
+        while (System.currentTimeMillis() < end) {
+            byte[] chunk = port.readExact(1100, 120);
+            if (chunk.length > 0) acc.write(chunk, 0, chunk.length);
+            byte[] buf = acc.toByteArray();
+            int off = 0;
+            while (true) {
+                byte[] rest = new byte[buf.length - off];
+                System.arraycopy(buf, off, rest, 0, rest.length);
+                int[] meta = new int[4];
+                byte[][] pl = new byte[1][];
+                int used = findFrame(rest, meta, pl);
+                if (used < 0) break;
+                off += used;
+                int rcmd = meta[0], rseq = meta[1];
+                if (rseq == seq && (rcmd == (cmd | 0x80) || rcmd == 0xFF)) {
+                    byte[] p = pl[0];
+                    if (p.length == 0 || p[0] != 0) {
+                        lastError = "命令 0x" + Integer.toHexString(cmd) + " 状态 "
+                                + (p.length == 0 ? "?" : String.valueOf(p[0]));
+                        throw new FlashError(lastError);
+                    }
+                    byte[] out = new byte[p.length - 1];
+                    System.arraycopy(p, 1, out, 0, out.length);
+                    return out;
+                }
+            }
+        }
+        lastError = "命令 0x" + Integer.toHexString(cmd) + " 没有回应";
+        throw new FlashError(lastError);
+    }
+
+    public String version() throws FlashError {
+        return new String(request(CMD_VERSION, new byte[0]));
+    }
+
+    /** INFO_CHIP：idcode u32、flash_kb u16、uid 12 字节。 */
+    public String chipUid() throws FlashError {
+        byte[] r = request(CMD_INFO_CHIP, new byte[0]);
+        if (r.length < 18) return null;
+        StringBuilder s = new StringBuilder();
+        for (int i = 6; i < 18; i++) s.append(String.format("%02x", r[i]));
+        return s.toString();
+    }
+
+    public int flashKb() throws FlashError {
+        byte[] r = request(CMD_INFO_CHIP, new byte[0]);
+        if (r.length < 6) return 0;
+        return (r[4] & 0xFF) | ((r[5] & 0xFF) << 8);
+    }
+
+    /** READ_MEM 按 1000 字节一段（内部 flash，连老 loader 都读得到）。 */
+    public byte[] readMem(int addr, int size) throws FlashError {
+        byte[] out = new byte[size];
+        int done = 0;
+        while (done < size) {
+            int n = Math.min(1000, size - done);
+            byte[] p = new byte[6];
+            int a = addr + done;
+            p[0] = (byte) a; p[1] = (byte) (a >> 8); p[2] = (byte) (a >> 16); p[3] = (byte) (a >>> 24);
+            p[4] = (byte) n; p[5] = (byte) (n >> 8);
+            byte[] r = request(CMD_READ_MEM, p);
+            int back = (r.length >= 4) ? ((r[0] & 0xFF) | ((r[1] & 0xFF) << 8) | ((r[2] & 0xFF) << 16) | ((r[3] & 0xFF) << 24)) : -1;
+            if (r.length != 4 + n || back != a) {
+                throw new FlashError("READ_MEM 在 0x" + Integer.toHexString(a) + " 处回的内容不对（" + r.length + " 字节）");
+            }
+            System.arraycopy(r, 4, out, done, n);
+            done += n;
+        }
+        return out;
+    }
+
+    /**
+     * 这台固件单条读的长度上限是 256 字节（0x0100）：所有「成功」的读请求都不超过它，
+     * 4096/32768 这种它一声都不吭。要读大块就自己切成 256 一段，用 cpsReadBig。
+     */
+    public static final int CPS_MAX = 256;
+
+    /** 把线上残留的字节读干净：连着几轮没新字节就算干净。写命令前必须先来一下。 */
+    public void drain() {
+        try {
+            port.resetInput();
+            long end = System.currentTimeMillis() + 500;
+            int quiet = 0;
+            while (System.currentTimeMillis() < end) {
+                byte[] c = port.readExact(256, 50);
+                if (c.length > 0) quiet = 0; else if (++quiet >= 3) return;
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    /** 一次要多少字节都行，内部按 256 切；中途被拒就把已经读到的返回（null = 第一段就被拒）。 */
+    public byte[] cpsReadBig(int area, int addr, int len, int tries) throws FlashError {
+        byte[] out = new byte[len];
+        int done = 0;
+        while (done < len) {
+            int n = Math.min(CPS_MAX, len - done);
+            byte[] part = cpsRead(area, addr + done, n, tries);
+            if (part == null || part.length == 0) {
+                if (done == 0) return null;
+                byte[] cut = new byte[done];
+                System.arraycopy(out, 0, cut, 0, done);
+                return cut;
+            }
+            int use = Math.min(part.length, n);
+            System.arraycopy(part, 0, out, done, use);
+            done += use;
+        }
+        return out;
+    }
+
+    /** CPS 的 R：52 区 地址(大端 4) 长度(大端 2) → 52 长度(大端 2) 数据；"-" 表示拒绝。null = 拒绝。 */
+    public byte[] cpsRead(int area, int addr, int len, int tries) throws FlashError {
+        return cpsRead(area, addr, len, tries, timeout);
+    }
+
+    /**
+     * 同上，但等多久由调用方定：大块读（几十 KB）在 115200 上要好几秒，
+     * 用固定 1.5 秒等会把尾巴截掉，回读核对就会假失败。
+     */
+    public byte[] cpsRead(int area, int addr, int len, int tries, int waitMs) throws FlashError {
+        int[] waits = {150, 400, 1200, 3000};
+        for (int i = 0; i < tries; i++) {
+            if (i > 0) Loader.sleep(waits[Math.min(i, waits.length) - 1]);
+            port.resetInput();
+            byte[] req = new byte[8];
+            req[0] = 0x52; req[1] = (byte) area;
+            req[2] = (byte) (addr >>> 24); req[3] = (byte) (addr >> 16); req[4] = (byte) (addr >> 8); req[5] = (byte) addr;
+            req[6] = (byte) (len >> 8); req[7] = (byte) len;   // 长度大端，地址也是大端
+            port.write(req);
+            byte[] buf = collect(waitMs);
+            if (buf.length > 0 && (buf[0] & 0xFF) == 0x2D) return null;
+            if (buf.length > 0 && isAsciiLine(buf)) {
+                throw new FlashError("电台回 " + asciiText(buf) + "（区 " + area + "、地址 0x"
+                        + Integer.toHexString(addr) + "、要 " + len + " 字节）：这个区或这段地址它不给读。");
+            }
+            if (buf.length >= 3 && (buf[0] & 0xFF) == 0x52) {
+                int n = ((buf[1] & 0xFF) << 8) | (buf[2] & 0xFF);
+                if (buf.length >= 3 + n) {
+                    byte[] out = new byte[n];
+                    System.arraycopy(buf, 3, out, 0, n);
+                    return out;
+                }
+            }
+        }
+        throw new FlashError("CPS 读 0x" + Integer.toHexString(addr) + " 没有回应");
+    }
+
+    static boolean isAsciiLine(byte[] b) {
+        int c = b[0] & 0xFF;
+        return c == 0x0D || c == 0x0A || c == 'E' || c == 'X';
+    }
+
+    static boolean asciiLineDone(byte[] b) {
+        return b.length >= 2 && (b[b.length - 1] & 0xFF) == 0x0A;
+    }
+
+    /** 电台的 ASCII 回应（这台固件对不认识的区/地址会回 "EXCEPTION n=0002BCD2"）。 */
+    public static String asciiText(byte[] b) {
+        StringBuilder sb = new StringBuilder();
+        for (byte x : b) {
+            int c = x & 0xFF;
+            if (c == 0x0D || c == 0x0A) { if (sb.length() > 0) break; else continue; }
+            if (c < 0x20 || c > 0x7E) break;
+            sb.append((char) c);
+        }
+        return sb.toString().trim();
+    }
+
+    private byte[] collect(int ms) {
+        long end = System.currentTimeMillis() + ms;
+        ByteArrayOutputStream acc = new ByteArrayOutputStream();
+        while (System.currentTimeMillis() < end) {
+            byte[] c = port.readExact(4096, 60);
+            if (c.length > 0) {
+                acc.write(c, 0, c.length);
+                // 已经够长（"-" 或完整一条）就早点返回
+                byte[] b = acc.toByteArray();
+                if ((b[0] & 0xFF) == 0x2D) return b;
+                if (isAsciiLine(b)) { if (asciiLineDone(b)) return b; continue; }
+                if (b.length >= 3 && (b[0] & 0xFF) == 0x52) {
+                    int n = ((b[1] & 0xFF) << 8) | (b[2] & 0xFF);
+                    if (b.length >= 3 + n) return b;
+                }
+            }
+        }
+        return acc.toByteArray();
+    }
+
+    /** 这一台 CPS 一次最多肯给多少字节（实测出来就记住，整片备份全靠它提速）。 */
+    public int chunk = 0;
+
+    /**
+     * 试出单条 R 能读多长：从 32 KB 往下试，回的长度和要的一样才算数。
+     * 原厂固件封顶 2045，RadioFoundry 系能整段流回来；试不出来就按 256 走。
+     */
+    public int probeChunk(int area) throws FlashError {
+        if (chunk > 0) return chunk;
+        int[] cand = {32768, 16384, 8192, 4096, 2045, 1024, 512, 256};
+        for (int c : cand) {
+            try {
+                byte[] b = cpsRead(area, 0, c, 1, 1200 + c / 8);
+                if (b != null && b.length >= c) { chunk = c; return c; }
+            } catch (Throwable ignored) { }
+        }
+        chunk = 256;
+        return 256;
+    }
+
+    /** 同上，但不试探：直接按给定长度读，读多长算多长（整片备份中途也想调整块大小时用）。 */
+    public byte[] readRange(int area, int addr, int len) throws FlashError {
+        return cpsRead(area, addr, len, 2, 1200 + len / 8);
+    }
+
+    /** 直接发一条写 / 控制命令，返回它认不认（给 C 0 这类"回不给回都在意料内"的命令用）。 */
+    public boolean ackFlag(byte[] req) throws FlashError {
+        return ack(req);
+    }
+
+    /** 上一条写命令停在哪一步（给界面说人话用）。 */
+    public String lastStep = "";
+
+    /**
+     * 一扇区里只发「和电台现有内容不一样的那几段」—— 官方网页 CPS（cpsWriteParts）就是这么写的：
+     * 58 01 扇区 → 每段 58 02 地址 长度 数据（单片 ≤1024）→ 58 03。
+     * offs/lens 是相对扇区起点的段表，数据从 src 里取（src 按扇区起点对齐）。
+     * 一个扇区重试两次：明拒（回 '-'）等 200 ms、没吭声等 1.5 s，和官方一致。
+     */
+    public boolean writeRuns(int addr, int[] offs, int[] lens, byte[] src) throws FlashError {
+        int sector = addr >>> 12;
+        byte[] prep = {0x58, 1, (byte) (sector >> 16), (byte) (sector >> 8), (byte) sector};
+        Boolean ready = null;
+        String why = "";
+        for (int i = 0; i < 2; i++) {
+            drain();
+            ready = prepAck(prep);
+            if (Boolean.TRUE.equals(ready)) break;
+            why = Boolean.FALSE.equals(ready) ? "refused" : "noanswer";
+            if (i == 0) {
+                // 上一轮留下的"待写扇区"先丢掉，再按官方节奏退避后重试
+                try { ack(new byte[]{0x58, 3}); } catch (FlashError ignored) { }
+                Loader.sleep("refused".equals(why) ? 200 : 1500);
+                ready = null;
+            }
+        }
+        if (!Boolean.TRUE.equals(ready)) {
+            lastStep = "refused".equals(why)
+                    ? "准备扇区 x1（0x" + Integer.toHexString(addr) + "）回 '-'，不让写"
+                    : "准备扇区 x1（0x" + Integer.toHexString(addr) + "）没吭声";
+            return false;
+        }
+        for (int i = 0; i < offs.length; i++) {
+            int o = offs[i], len = lens[i];
+            for (int k = 0; k < len; k += 1024) {
+                int n = Math.min(1024, len - k);
+                int a = addr + o + k;
+                byte[] req = new byte[8 + n];      // 8 字节头 + 数据，别多带尾巴（多一个字节电台会当噪声回 '-'）
+                req[0] = 0x58; req[1] = 2;
+                req[2] = (byte) (a >>> 24); req[3] = (byte) (a >> 16); req[4] = (byte) (a >> 8); req[5] = (byte) a;
+                req[6] = (byte) (n >> 8); req[7] = (byte) n;
+                System.arraycopy(src, o + k, req, 8, n);
+                try {
+                    if (!ack(req)) { lastStep = "送数据 x2（0x" + Integer.toHexString(a) + "）回 '-'"; return false; }
+                } catch (FlashError e) {
+                    lastStep = "送数据 x2（0x" + Integer.toHexString(a) + "）没吭声"; return false;
+                }
+            }
+        }
+        try {
+            Boolean ok = commitLong();
+            if (Boolean.TRUE.equals(ok)) {
+                lastStep = "准备/送数据/提交都通了（只发了 " + offs.length + " 段）";
+                Loader.sleep(700);      // 电台内部还在擦写，这时候接着问下一个扇区会被它无视
+                return true;
+            }
+            if (ok == null) {
+                // 这版固件第一次提交有时要擦扇区，回话慢过半分钟也有过；交给外面的回读判真假
+                lastStep = "提交 x3 没吭声（靠回读核对）";
+                return true;
+            }
+            lastStep = "提交 x3 回 '-'（数据没落地）";
+            return false;
+        } catch (FlashError e) {
+            lastStep = "提交 x3 没吭声（靠回读核对）";
+            return true;
+        }
+    }
+
+    /** prepDiag 里上一次「准备扇区」到底认没认（true = 回了 58 01）。 */
+    public boolean prepOk;
+
+    /**
+     * 带日志的一问一答：发「准备扇区」，把电台回的每个字节、什么时候回的都记下来，最后发一次 58 03 撤掉。
+     * 不改电台内容，纯粹为了看清「到底是不吭声还是被拒、拒在第几毫秒」。
+     */
+    public String prepDiag(int addr, int waitMs) {
+        int sector = addr >>> 12;
+        byte[] prep = {0x58, 1, (byte) (sector >> 16), (byte) (sector >> 8), (byte) sector};
+        StringBuilder sb = new StringBuilder();
+        prepOk = false;
+        try {
+            drain();
+            port.resetInput();
+            long t0 = System.currentTimeMillis();
+            port.write(prep);
+            while (System.currentTimeMillis() - t0 < waitMs) {
+                byte[] r = port.readExact(8, 60);
+                if (r.length == 0) continue;
+                sb.append(" +").append(System.currentTimeMillis() - t0).append("ms 回 ").append(Loader.hex(r));
+                if ((r[0] & 0xFF) == 0x2D) { prepOk = false; break; }
+                prepOk = true;
+                break;
+            }
+            if (sb.length() == 0) sb.append(" ").append(waitMs).append("ms 内一个字都没回");
+            port.resetInput();
+            port.write(new byte[]{0x58, 3});
+            byte[] c = port.readExact(4, 1500);
+            sb.append("；撤销 ").append(c.length == 0 ? "没回" : Loader.hex(c));
+        } catch (Throwable t) {
+            sb.append(" 出错：").append(t);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 热身：只问「准备扇区」再撤掉，不落一个字。
+     * 上一轮会话没收干净时，这台固件会先不吭声；把会话关一次、串口重开一次再问，多半就通了。
+     */
+    public boolean probeSector(int addr) {
+        int sector = addr >>> 12;
+        byte[] prep = {0x58, 1, (byte) (sector >> 16), (byte) (sector >> 8), (byte) sector};
+        try {
+            drain();
+            Boolean r = prepAck(prep);
+            if (!Boolean.TRUE.equals(r)) return false;
+            port.resetInput();
+            port.write(new byte[]{0x58, 3});
+            port.readExact(1, 1500);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 提交（58 03）：擦扇区慢的时候回话会拖很久，所以单独给长超时；null = 一直没吭声。 */
+    public Boolean commitLong() throws FlashError {
+        // 提交要真擦真写，慢的时候一两秒才回；这里给到 15 秒，仍然收不到才算「没吭声」
+        port.resetInput();
+        port.write(new byte[]{0x58, 3});
+        byte[] r = poll(15000);
+        if (r.length == 0) return null;
+        return (r[0] & 0xFF) == 0x2D ? Boolean.FALSE : Boolean.TRUE;
+    }
+
+    /** CPS 的 X：1 准备扇区、2 送数据（每片 ≤1024）、3 提交。一个 4 KB 扇区，扇区外的字节电台自己保留。 */
+    public boolean writeSector(int addr, byte[] data) throws FlashError {
+        int sector = addr >>> 12;
+        byte[] prep = {0x58, 1, (byte) (sector >> 16), (byte) (sector >> 8), (byte) sector};
+        drain();
+        Boolean ready = null;
+        for (int i = 0; i < 3; i++) {
+            ready = prepAck(prep);
+            if (ready != null) break;
+            // 一声不吭：先把可能留着的"待写扇区"丢掉，再问一次
+            lastStep = "准备扇区 x1 没吭声";
+            try { ack(new byte[]{0x58, 3}); } catch (FlashError ignored) { }
+            Loader.sleep(400);
+        }
+        if (ready == null) { lastStep = "准备扇区 x1（0x" + Integer.toHexString(addr) + "）没吭声"; return false; }
+        if (!ready) { lastStep = "准备扇区 x1（0x" + Integer.toHexString(addr) + "）回 '-'，不让写"; return false; }
+        for (int o = 0; o < data.length; o += 1024) {
+            int n = Math.min(1024, data.length - o);
+            int a = addr + o;
+            byte[] req = new byte[8 + n];      // 8 字节头 + 数据，别多带尾巴（多一个字节电台会当噪声回 '-'）
+            req[0] = 0x58; req[1] = 2;
+            req[2] = (byte) (a >>> 24); req[3] = (byte) (a >> 16); req[4] = (byte) (a >> 8); req[5] = (byte) a;
+            req[6] = (byte) (n >> 8); req[7] = (byte) n;
+            System.arraycopy(data, o, req, 8, n);
+            try {
+                if (!ack(req)) { lastStep = "送数据 x2（0x" + Integer.toHexString(a) + "）回 '-'"; return false; }
+            } catch (FlashError e) {
+                lastStep = "送数据 x2（0x" + Integer.toHexString(a) + "）没吭声"; return false;
+            }
+        }
+        try {
+            boolean ok = ack(new byte[]{0x58, 3});
+            lastStep = ok ? "准备/送数据/提交都通了" : "提交 x3 回 '-'（数据没落地）";
+            return ok;
+        } catch (FlashError e) {
+            lastStep = "提交 x3 没吭声"; return false;
+        }
+    }
+
+    /** 准备扇区：true = 收了，false = 明确回 '-'，null = 一声不吭（可能收也可能没收）。 */
+    // 读回话统一按「一次最多 8 字节、60 毫秒轮询」——实测这套读法在这台 CH340 上最稳，
+    // 按字节 readExact(1) 会碰到「电台明明回了、这边一个字节都没收到」的怪现象（2.18.2 真机日志）。
+    private byte[] poll(int waitMs) {
+        long end = System.currentTimeMillis() + waitMs;
+        while (System.currentTimeMillis() < end) {
+            byte[] r = port.readExact(8, 60);
+            if (r.length > 0) return r;
+        }
+        return new byte[0];
+    }
+
+    private Boolean prepAck(byte[] req) throws FlashError {
+        port.resetInput();
+        port.write(req);
+        byte[] r = poll(6000);
+        if (r.length == 0) return null;
+        return (r[0] & 0xFF) == 0x2D ? Boolean.FALSE : Boolean.TRUE;
+    }
+
+    /**
+     * 看写命令的回应：规范里成功回 2 字节（命令字节 + 子命令），失败回一个 '-'。
+     * 两个字节都要收干净，不然第二个字节会跑到下一条回应的头上，后面所有读数都会错位。
+     */
+    private boolean ack(byte[] req) throws FlashError {
+        port.resetInput();
+        port.write(req);
+        byte[] r = poll(Math.max(6000, timeout));
+        if (r.length == 0) {
+            throw new FlashError("CPS 写没有回应（命令 0x" + Integer.toHexString(req[0] & 0xFF) + "，"
+                    + req.length + " 字节）：这版固件这条命令不应答");
+        }
+        return (r[0] & 0xFF) != 0x2D;
+    }
+
+    /**
+     * OpenGD77 / OpenDMR 这一族的码表写：57 地址(大端 4) 长度(大端 2) 数据 → 1 字节应答。
+     * 实测这台 OpenDMR v0.12.8-zh 对原厂那套 58（准备扇区/送数据/提交）一声不吭，
+     * 所以写码表先走这条；58 留着给原厂系。
+     */
+    public boolean cpsWriteMem(int addr, byte[] data) throws FlashError {
+        byte[] req = new byte[7 + data.length];
+        req[0] = 0x57;
+        req[1] = (byte) (addr >>> 24); req[2] = (byte) (addr >> 16);
+        req[3] = (byte) (addr >> 8); req[4] = (byte) addr;
+        req[5] = (byte) (data.length >> 8); req[6] = (byte) data.length;
+        System.arraycopy(data, 0, req, 7, data.length);
+        return ack(req);
+    }
+
+    /**
+     * 'C' 0：进编程态。RadioFoundry 这一族（中文优化版、HK6B、NXDN-P25 这些 fork 也算）只有先进过
+     * 这一步，'C' 6 0 才真的重启；没进就只回一个 '-' 什么也不做（固件里记一笔 reboots_ignored）。
+     * 回任意一个字节就算进去了。
+     */
+    public boolean cpsOpen() throws FlashError {
+        port.resetInput();
+        port.write(new byte[]{0x43, 0});
+        long end = System.currentTimeMillis() + 800;
+        while (System.currentTimeMillis() < end) {
+            byte[] r = port.readExact(1, 100);
+            if (r.length > 0) return true;
+        }
+        return false;
+    }
+
+    /**
+     * 探活：读区 1 地址 0 的 4 个字节，能读回来就说明固件在跑。
+     * 「回了一个 '-'」不等于它重启了（RadioFoundry 系会先回 '-' 再判断要不要重启），所以发完命令要靠这个看它到底停没停。
+     */
+    public boolean alive(int ms) {
+        try {
+            port.resetInput();
+            port.write(new byte[]{0x52, 1, 0, 0, 0, 0, 0, 4});
+            byte[] b = collect(ms);
+            return b.length >= 7 && (b[0] & 0xFF) == 0x52;
+        } catch (FlashError e) {
+            return false;
+        }
+    }
+
+    /**
+     * 让电台自己重启：先 'C' 0 进编程态，再 'C' 6 0（存设置 → 回 '-' → 约 500 ms 后整机复位）。
+     * 回任何一个字节就算固件收下了，但 RadioFoundry 系没进编程态时也照回 '-'，所以调用方要再用 alive() 确认。
+     */
+    public boolean cpsRestart() throws FlashError {
+        cpsOpen();
+        port.resetInput();
+        port.write(new byte[]{0x43, 6, 0});
+        long end = System.currentTimeMillis() + 1500;
+        while (System.currentTimeMillis() < end) {
+            byte[] r = port.readExact(1, 120);
+            if (r.length > 0) return true;
+        }
+        return false;
+    }
+
+    public void cpsClose() {
+        try {
+            port.resetInput();
+            port.write(new byte[]{0x43, 5});
+            port.readExact(1, 500);
+        } catch (FlashError ignored) { }
+    }
+}
