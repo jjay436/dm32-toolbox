@@ -43,3 +43,11 @@ bash build.sh    # 产出 dm32-native.apk
 ## 说明
 
 本项目按作者自己的机器与电台调试，协议细节来自各家开源固件与网页刷写工具的源码（OpenDMR / RadioFoundry / WaveX / OpenGD77 系），刷机有变砖风险，动手前先备份。
+
+## 许可证
+
+本项目以 **GNU General Public License v3.0** 发布，全文见 `LICENSE`。
+
+刷机的协议细节来自各家开源固件与公开的网页刷写工具（OpenDMR / RadioFoundry / WaveX / OpenGD77 系等），这些项目多为 GPL 系许可；本项目同样以 GPL-3.0 发布，改动再分发时请保留同样的许可。
+
+刷机有变砖风险，作者不对任何因此损坏的设备负责。
