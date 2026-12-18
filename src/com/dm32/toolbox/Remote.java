@@ -726,18 +726,32 @@ public final class Remote {
     // ---------------------------------------------------------------- 网络
     static final int TIMEOUT = 20000;
 
+    /** 由 MainActivity 在启动时填成真实的 versionName，别在这儿写死（写死就会随版本漂）。 */
+    public static String appUa = "DM32Toolbox (Android)";
+
+    static String ua() { return appUa; }
+
     static HttpURLConnection open(String url) throws IOException {
+        return open(url, TIMEOUT, 45000);
+    }
+
+    static HttpURLConnection open(String url, int connectMs, int readMs) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        c.setConnectTimeout(TIMEOUT);
-        c.setReadTimeout(45000);
+        c.setConnectTimeout(connectMs);
+        c.setReadTimeout(readMs);
         c.setInstanceFollowRedirects(true);
-        c.setRequestProperty("User-Agent", "DM32Toolbox/2.7.4 (Android)");
+        c.setRequestProperty("User-Agent", ua());
         c.setRequestProperty("Accept", "*/*");
         return c;
     }
 
     public static String fetchText(String url) throws IOException {
-        HttpURLConnection c = open(url);
+        return fetchText(url, TIMEOUT, 45000);
+    }
+
+    /** 短超时版：给「点一下就想知道行不行」的联网用，别让界面干等。 */
+    public static String fetchText(String url, int connectMs, int readMs) throws IOException {
+        HttpURLConnection c = open(url, connectMs, readMs);
         try {
             int code = c.getResponseCode();
             if (code / 100 != 2) throw new IOException("HTTP " + code + "：" + url);
@@ -801,7 +815,8 @@ public final class Remote {
         ZipInputStream zin = new ZipInputStream(new java.io.ByteArrayInputStream(zip));
         try {
             ZipEntry e;
-            byte[] fallback = null;
+            byte[] only = null;                       // 包里只有一个 .bin 时才敢用它
+            java.util.List<String> names = new java.util.ArrayList<>();
             while ((e = zin.getNextEntry()) != null) {
                 if (e.isDirectory()) continue;
                 String n = e.getName();
@@ -814,9 +829,20 @@ public final class Remote {
                 while ((r = zin.read(b)) > 0) o.write(b, 0, r);
                 byte[] data = o.toByteArray();
                 if (!member.isEmpty() && base.equalsIgnoreCase(member)) return data;
-                if (fallback == null) fallback = data;
+                names.add(base);
+                only = names.size() == 1 ? data : null;    // 出现第二个就丢弃，绝不瞎猜
             }
-            if (fallback != null) return fallback;
+            if (only != null) return only;
+            if (names.size() > 1) {
+                StringBuilder s = new StringBuilder();
+                for (int i = 0; i < names.size() && i < 6; i++) {
+                    if (i > 0) s.append("、");
+                    s.append(names.get(i));
+                }
+                if (names.size() > 6) s.append(" 等 ").append(names.size()).append(" 个");
+                throw new IOException("这个 zip 里有多个 .bin（" + s + "），不知道该刷哪个。"
+                        + "先去下载页看清对应机型的那一份，或者手动导入那个 bin。");
+            }
             throw new IOException("zip 里没找到 .bin");
         } finally {
             zin.close();
@@ -827,6 +853,9 @@ public final class Remote {
      * 拿一个条目的裸镜像：下载 → 长度 → SHA-256 →（zip）先核整包再解包。任何一步不过就抛。
      * 返回的字节还没过难度最高的两道：认亲与型号串，那两道在界面里做。
      */
+    /** sha 串只取前 16 位给人看：串短了也不能抛。 */
+    static String cut(String s) { return s == null ? "?" : (s.length() <= 16 ? s : s.substring(0, 16)); }
+
     public static byte[] imageOf(Item it, Progress cb) throws IOException {
         if (it.url.isEmpty()) throw new IOException("这条没有下载地址");
         byte[] raw = fetch(it.url, cb);
@@ -835,7 +864,7 @@ public final class Remote {
         }
         if (!it.sha256.isEmpty()) {
             String got = sha256(raw);
-            if (!got.equals(it.sha256)) throw new IOException("SHA-256 对不上：清单 " + it.sha256.substring(0, 16) + "…，实际 " + got.substring(0, 16) + "…");
+            if (!got.equals(it.sha256)) throw new IOException("SHA-256 对不上：清单 " + cut(it.sha256) + "…，实际 " + cut(got) + "…");
         }
         if (cb != null) cb.at(raw.length, raw.length, "校验通过");
         if (!"zip".equals(it.kind)) return raw;
@@ -844,13 +873,13 @@ public final class Remote {
             String sums = fetchText(it.sumsUrl);
             String want = findSum(sums, baseName(it.url));
             if (want != null && !want.equals(sha256(raw))) {
-                throw new IOException("发布页的 SHA-256 对不上整包：" + want.substring(0, 16) + "…");
+                throw new IOException("发布页的 SHA-256 对不上整包：" + cut(want) + "…");
             }
         }
         byte[] image = unzipImage(raw, it.member, cb);
         if (!it.imageSha256.isEmpty()) {
             String got = sha256(image);
-            if (!got.equals(it.imageSha256)) throw new IOException("解出来的镜像 SHA-256 对不上：" + got.substring(0, 16) + "…");
+            if (!got.equals(it.imageSha256)) throw new IOException("解出来的镜像 SHA-256 对不上：" + cut(got) + "…");
         }
         if (!it.sumsUrl.isEmpty()) {
             String sums = fetchText(it.sumsUrl);

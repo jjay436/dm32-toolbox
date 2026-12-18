@@ -49,6 +49,8 @@ public final class OpenFw {
 
     public static final class Ch {
         public int kind, number, addr;
+        /** 用户动过这一条：整表同步只写 dirty 的，没动过的一个字节都不碰。 */
+        public boolean dirty;
         public String name = "";
         public int rxHz, txHz;
         public int mode;                    // modes(kind) 的下标
@@ -103,39 +105,123 @@ public final class OpenFw {
         return FL + 0x7B1C0 + 16 * (index / BANK) + index * CH_SIZE;
     }
 
+    // ---- 整机身份：呼号 / DMR ID（OpenDMR 源码 codeplug.c：ADDR_USER_CALLSIGN 0x00E0、ADDR_USER_DMRID 0x00E8）----
+    public static final int ADDR_CALL = 0x00E0;
+    public static final int ADDR_ID = 0x00E8;
+
+    /** 8 字节 ASCII，0xFF 或 0 结尾。 */
+    public static String readCall(Port p) throws FlashError {
+        byte[] b = new DebugLink(p, 3000).cpsRead(1, ADDR_CALL, 8, 2);
+        if (b == null) throw new FlashError("读不到呼号（0x00E0）");
+        StringBuilder sb = new StringBuilder();
+        for (byte x : b) {
+            int v = x & 0xFF;
+            if (v == 0xFF || v == 0) break;
+            sb.append(v >= 32 && v < 127 ? (char) v : '?');
+        }
+        return sb.toString().trim();
+    }
+
+    /** 4 字节大端 BCD（固件做的是 swap32(int_to_bcd(id))，落到 flash 上就是大端 BCD）。 */
+    public static long readId(Port p) throws FlashError {
+        byte[] b = new DebugLink(p, 3000).cpsRead(1, ADDR_ID, 4, 2);
+        if (b == null || b.length < 4) throw new FlashError("读不到 DMR ID（0x00E8）");
+        long v = 0;
+        for (int i = 0; i < 4; i++) {
+            int hi = (b[i] >> 4) & 0xF, lo = b[i] & 0xF;
+            if (hi > 9 || lo > 9) return 0; // 全 0xFF / 空
+            v = v * 100 + hi * 10 + lo;
+        }
+        return v;
+    }
+
+    static void bcd4(long id, byte[] out, int off) {
+        for (int i = 3; i >= 0; i--) {
+            int two = (int) (id % 100);
+            id /= 100;
+            out[off + i] = (byte) (((two / 10) << 4) | (two % 10));
+        }
+    }
+
+    /**
+     * 改呼号和 DMR ID：整扇区 0x0000 读回来、只动这 16 个字节、写回去、再回读比对。
+     * 这一扇区里还有这台机器自己的设置，所以必须是「读—改—写」而不是「拼一页交上去」。
+     */
+    public static void writeUser(Port p, String call, long id) throws FlashError {
+        if (call != null && call.getBytes().length > 8) throw new FlashError("呼号最多 8 个字符");
+        DebugLink dl = new DebugLink(p, 3000);
+        byte[] page = dl.cpsReadBig(1, 0, 4096, 3);
+        if (page == null || page.length < 4096) throw new FlashError("读不到 0x0000 扇区（改之前得先把它原样取回来）");
+        byte[] want = page.clone();
+        if (call != null) {
+            for (int i = 0; i < 8; i++) want[ADDR_CALL + i] = (byte) 0xFF;
+            byte[] cb = call.trim().toUpperCase().getBytes();
+            for (int i = 0; i < cb.length && i < 8; i++) want[ADDR_CALL + i] = cb[i];
+        }
+        if (id > 0) bcd4(id, want, ADDR_ID);
+        boolean diff = false;
+        for (int i = 0; i < 16; i++) if (want[ADDR_CALL + i] != page[ADDR_CALL + i]) { diff = true; break; }
+        if (!diff) return;
+        if (!putSector(dl, 0, want)) throw new FlashError("电台拒绝了写入（扇区 0x0000）");
+        byte[] back = dl.cpsReadBig(1, 0, 4096, 3);
+        if (back == null || back.length < 4096) throw new FlashError("回读 0x0000 扇区失败");
+        for (int i = 0; i < 16; i++) {
+            if (back[ADDR_CALL + i] != want[ADDR_CALL + i]) {
+                throw new FlashError("回读不一致：0x" + Integer.toHexString(ADDR_CALL + i) + " 写 "
+                        + String.format("%02X", want[ADDR_CALL + i]) + " 读 " + String.format("%02X", back[ADDR_CALL + i]));
+            }
+        }
+    }
+
     public static byte[] readSector(Port p, int addr) throws FlashError {
-        return new DebugLink(p, 3000).cpsRead(1, addr & ~0xFFF, 4096, 3);
+        return new DebugLink(p, 3000).cpsReadBig(1, addr & ~0xFFF, 4096, 3);
     }
 
     // ---- 读信道表 ----------------------------------------------------------------------
     public static List<Ch> list(Port p, int kind, int base, Progress cb) throws FlashError {
         DebugLink dl = new DebugLink(p, 3000);
         List<Ch> out = new ArrayList<>();
-        int[][] heads = new int[BANKS][];
-        int total = 0;
-        for (int b = 0; b < BANKS; b++) {
-            byte[] h = dl.cpsRead(1, base + headerAddr(b), 16, 2);
-            if (h == null || h.length < 16) { heads[b] = null; continue; }
-            heads[b] = new int[16];
-            for (int i = 0; i < 16; i++) heads[b][i] = h[i] & 0xFF;
-            for (int i = 0; i < BANK; i++) if (((heads[b][i / 8] >> (i % 8)) & 1) != 0) total++;
+        // 1–128 条这一段不靠「哪几条在用」的位图：位图偶尔会读歪一次，一歪就少几十条，
+        // 而这一段总共才 7 KB，整段读回来本地切片更稳，耗时跟一条条问差不多。
+        int banks = 1;
+        for (int b = 1; b < BANKS; b++) if (bankUsed(dl, base, b)) banks++;
+        final int cap = banks * BANK;
+        if (cb != null) cb.at(0, cap);
+        int[] done = {0};
+        scanBank(dl, kind, base, 0, out, cb, done, cap);
+        for (int b = 1; b < BANKS; b++) {
+            if (!bankUsed(dl, base, b)) continue;
+            scanBank(dl, kind, base, b, out, cb, done, cap);
         }
-        if (total == 0) return out;
-        if (cb != null) cb.at(0, total);
-        int done = 0, number = 0;
-        for (int b = 0; b < BANKS; b++) {
-            if (heads[b] == null) { number += BANK; continue; }
-            for (int i = 0; i < BANK; i++) {
-                number++;
-                if (((heads[b][i / 8] >> (i % 8)) & 1) == 0) continue;
-                byte[] rec = dl.cpsRead(1, base + channelAddr(number), CH_SIZE, 3);
-                if (rec == null || rec.length < CH_SIZE) continue;
-                Ch c = decode(kind, number, rec, base);
-                if (c != null) out.add(c);
-                if (cb != null) cb.at(++done, total);
-            }
-        }
+        if (cb != null) cb.at(cap, cap);
         return out;
+    }
+
+    /** 这个 bank 有没有在用的条（头 16 字节位图非零）。读不动就当空。 */
+    static boolean bankUsed(DebugLink dl, int base, int bank) {
+        try {
+            byte[] h = dl.cpsRead(1, base + headerAddr(bank), 16, 2);
+            if (h == null || h.length < 16) return false;
+            for (int i = 0; i < 16; i++) if ((h[i] & 0xFF) != 0) return true;
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
+    /** 扫一个 bank：整段读进来再本地切 56 字节一条，空记录（频率解不出来）跳过。 */
+    static void scanBank(DebugLink dl, int kind, int base, int bank,
+                         List<Ch> out, Progress cb, int[] done, int cap) throws FlashError {
+        int first = bank * BANK + 1;
+        byte[] all = dl.cpsReadBig(1, base + channelAddr(first), BANK * CH_SIZE, 3);
+        if (all == null) return;
+        int n = Math.min(BANK, all.length / CH_SIZE);
+        for (int i = 0; i < n; i++) {
+            byte[] rec = new byte[CH_SIZE];
+            System.arraycopy(all, i * CH_SIZE, rec, 0, CH_SIZE);
+            Ch c = decode(kind, first + i, rec, base);
+            if (c != null) out.add(c);
+            done[0]++;
+            if (cb != null) cb.at(done[0], cap);
+        }
     }
 
     public static Ch decode(int kind, int number, byte[] rec, int base) {
@@ -369,20 +455,51 @@ public final class OpenFw {
         return encode(c);
     }
 
-    /** 读整扇区 → 贴进这 56 字节 → 写回 → 回读逐字节比对（地址已带基址）。 */
-    public static void write(Port p, Ch c, byte[] record) throws FlashError {
-        DebugLink dl = new DebugLink(p, 3000);
-        int sector = c.addr & ~0xFFF;
-        int off = c.addr - sector;
-        byte[] page = dl.cpsRead(1, sector, 4096, 3);
-        if (page == null || page.length < 4096) {
+    /** 写一页：电台偶尔在「提交」那一步不回话（连写同一扇区时见过），隔一下再来一次。 */
+    static boolean putSector(DebugLink dl, int sector, byte[] page) throws FlashError {
+        if (dl.writeSector(sector, page)) return true;
+        try { Thread.sleep(700); } catch (InterruptedException ignored) { }
+        return dl.writeSector(sector, page);
+    }
+
+    /**
+     * 把一条 56 字节贴进它所在的 4 KB 扇区。麻烦在于 OpenGD77 的信道记录地址是连续的，
+     * 第 39 条正好骑在扇区边界上（偏移 4064，本页只能放 32 字节），所以跨页时要读两页、
+     * 分别贴、分别写。两边都和电台里一样就一个字节都不写（返回 false）。
+     */
+    static boolean putRecord(DebugLink dl, int addr, byte[] record) throws FlashError {
+        int sector = addr & ~0xFFF;
+        int off = addr - sector;
+        int n1 = Math.min(CH_SIZE, 4096 - off);
+        int n2 = CH_SIZE - n1;
+        byte[] pageA = dl.cpsReadBig(1, sector, 4096, 3);
+        if (pageA == null || pageA.length < 4096) {
             throw new FlashError("读不到这条信道所在的扇区 0x" + Integer.toHexString(sector));
         }
-        System.arraycopy(record, 0, page, off, CH_SIZE);
-        if (!dl.writeSector(sector, page)) {
-            throw new FlashError("电台拒绝了写入（扇区 0x" + Integer.toHexString(sector) + "）");
+        byte[] pageB = null;
+        if (n2 > 0) {
+            pageB = dl.cpsReadBig(1, sector + 4096, 4096, 3);
+            if (pageB == null || pageB.length < 4096) {
+                throw new FlashError("读不到这条信道跨过去的扇区 0x" + Integer.toHexString(sector + 4096));
+            }
         }
-        byte[] back = dl.cpsRead(1, c.addr, CH_SIZE, 3);
+        boolean diffA = false, diffB = false;
+        for (int i = 0; i < n1; i++) if (pageA[off + i] != record[i]) { diffA = true; break; }
+        for (int i = 0; i < n2; i++) if (pageB[i] != record[n1 + i]) { diffB = true; break; }
+        if (!diffA && !diffB) return false;
+        if (diffA) {
+            System.arraycopy(record, 0, pageA, off, n1);
+            if (!putSector(dl, sector, pageA)) {
+                throw new FlashError("电台拒绝了写入（扇区 0x" + Integer.toHexString(sector) + "）");
+            }
+        }
+        if (diffB) {
+            System.arraycopy(record, n1, pageB, 0, n2);
+            if (!putSector(dl, sector + 4096, pageB)) {
+                throw new FlashError("电台拒绝了写入（扇区 0x" + Integer.toHexString(sector + 4096) + "）");
+            }
+        }
+        byte[] back = dl.cpsRead(1, addr, CH_SIZE, 3);
         if (back == null || back.length < CH_SIZE) throw new FlashError("回读失败");
         for (int i = 0; i < CH_SIZE; i++) {
             if (back[i] != record[i]) {
@@ -390,5 +507,19 @@ public final class OpenFw {
                         + " 读 " + String.format("%02X", back[i]));
             }
         }
+        return true;
+    }
+
+    /** 单条写：值本来就一样就一个字节都不写。 */
+    public static void write(Port p, Ch c, byte[] record) throws FlashError {
+        putRecord(new DebugLink(p, 3000), c.addr, record);
+    }
+
+    /**
+     * 整表导入用的版本：56 字节本来就一样就一个字节都不写（返回 false），
+     * 变了才写、写完回读比对（返回 true）。
+     */
+    public static boolean writeIfChanged(Port p, Ch c, byte[] record) throws FlashError {
+        return putRecord(new DebugLink(p, 3000), c.addr, record);
     }
 }

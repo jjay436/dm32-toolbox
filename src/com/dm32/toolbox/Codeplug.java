@@ -127,7 +127,7 @@ public final class Codeplug {
         int done = 0;
         while (done < size) {
             int n = Math.min(32768, size - done);
-            byte[] part = dl.cpsRead(1, PAGES_START + done, n, 3);
+            byte[] part = dl.cpsReadBig(1, PAGES_START + done, n, 3);
             if (part == null || part.length == 0) {
                 if (done == 0) throw new FlashError("电台拒绝读信道区（CPS 区 1）。这版固件可能没开 CPS 读。");
                 break;      // 读到哪算哪
@@ -222,7 +222,7 @@ public final class Codeplug {
         if (!dl.writeSector(t.pageAddr, t.page)) {
             throw new FlashError("电台拒绝了写入（扇区 0x" + Integer.toHexString(t.pageAddr) + "）");
         }
-        byte[] back = dl.cpsRead(1, t.pageAddr, PAGE, 3);
+        byte[] back = dl.cpsReadBig(1, t.pageAddr, PAGE, 3);
         if (back == null || back.length < PAGE) throw new FlashError("回读失败，无法确认写进去了");
         for (int i = 0; i < PAGE; i++) {
             if (back[i] != t.page[i]) {
@@ -230,5 +230,23 @@ public final class Codeplug {
                         + " 写的是 " + String.format("%02X", t.page[i]) + "，读回来是 " + String.format("%02X", back[i]));
             }
         }
+    }
+
+    /**
+     * 整表导入用的版本：这一页在电台里本来就一样就不写（返回 false）。
+     * 变了才整页写 + 回读校验（返回 true）。
+     */
+    public static boolean writeBackIfChanged(Port p, Table t) throws FlashError {
+        DebugLink dl = new DebugLink(p, 3000);
+        byte[] cur = dl.cpsReadBig(1, t.pageAddr, PAGE, 3);
+        if (cur != null && cur.length >= PAGE) {
+            boolean same = true;
+            for (int i = 0; i < PAGE; i++) {
+                if (cur[i] != t.page[i]) { same = false; break; }
+            }
+            if (same) return false;
+        }
+        writeBack(p, t);
+        return true;
     }
 }

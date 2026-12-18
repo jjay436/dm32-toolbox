@@ -41,6 +41,24 @@ public final class Form {
         ctlH = dp(land ? 36 : 42);
     }
 
+
+    /** 下拉框的配色跟着 Theme 走：浅色白底黑字、夜里深底白字，系统那套深浅靠不住。 */
+    public static ArrayAdapter<String> themedAdapter(Context c, String[] items) {
+        return new ArrayAdapter<String>(c, android.R.layout.simple_spinner_dropdown_item, items) {
+            @Override public View getView(int pos, View cv, ViewGroup p) {
+                TextView t = (TextView) super.getView(pos, cv, p);
+                t.setTextColor(Theme.txt());
+                return t;
+            }
+            @Override public View getDropDownView(int pos, View cv, ViewGroup p) {
+                TextView t = (TextView) super.getDropDownView(pos, cv, p);
+                t.setTextColor(Theme.txt());
+                t.setBackgroundColor(Theme.card());
+                return t;
+            }
+        };
+    }
+
     public LinearLayout view() {
         for (Group g : groups) g.flush();
         return root;
@@ -60,7 +78,7 @@ public final class Form {
         TextView l = new TextView(ctx);
         l.setText(label);
         l.setTextSize(13);
-        l.setTextColor(0xFF8B949E);
+        l.setTextColor(Theme.sub2());
         l.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT,
                 land ? 0.85f : 1f));
         r.addView(l);
@@ -69,9 +87,9 @@ public final class Form {
 
     private GradientDrawable box() {
         GradientDrawable g = new GradientDrawable();
-        g.setColor(0xFF0F1419);
+        g.setColor(Theme.bg2());
         g.setCornerRadius(dp(6));
-        g.setStroke(1, 0xFF30363D);
+        g.setStroke(1, Theme.sep());
         return g;
     }
 
@@ -80,8 +98,8 @@ public final class Form {
         e.setText(value == null ? "" : value);
         e.setHint(hint == null ? "" : hint);
         e.setTextSize(14);
-        e.setTextColor(0xFFE6EDF3);
-        e.setHintTextColor(0xFF6E7681);
+        e.setTextColor(Theme.txt());
+        e.setHintTextColor(Theme.sub3());
         e.setSingleLine(true);
         e.setBackground(box());
         e.setPadding(dp(8), 0, dp(8), 0);
@@ -103,7 +121,7 @@ public final class Form {
             h.setText(title);
             h.setTextSize(12);
             h.setTypeface(Typeface.DEFAULT_BOLD);
-            h.setTextColor(0xFF58A6FF);
+            h.setTextColor(Theme.acc());
             h.setPadding(dp(2), dp(12), 0, dp(3));
             box.addView(h);
             rows.add(h);
@@ -158,7 +176,7 @@ public final class Form {
         public Spinner spin(String label, String[] items, int selected) {
             LinearLayout r = row(label);
             Spinner sp = new Spinner(ctx);
-            sp.setAdapter(new ArrayAdapter<>(ctx, android.R.layout.simple_spinner_dropdown_item, items));
+            sp.setAdapter(themedAdapter(ctx, items));
             sp.setSelection(Math.max(0, Math.min(selected, items.length - 1)));
             sp.setBackground(box());
             sp.setPadding(dp(6), 0, dp(6), 0);
@@ -172,7 +190,7 @@ public final class Form {
             CheckBox c = new CheckBox(ctx);
             c.setText(label);
             c.setTextSize(13);
-            c.setTextColor(0xFFE6EDF3);
+            c.setTextColor(Theme.txt());
             c.setChecked(on);
             c.setPadding(dp(2), dp(4), 0, dp(4));
             add(c);
@@ -199,7 +217,7 @@ public final class Form {
                 TextView b = new TextView(ctx);
                 b.setText(names[i]);
                 b.setTextSize(12);
-                b.setTextColor(0xFF58A6FF);
+                b.setTextColor(Theme.acc());
                 b.setBackground(box());
                 b.setPadding(dp(10), dp(5), dp(10), dp(5));
                 b.setGravity(Gravity.CENTER);
@@ -225,7 +243,7 @@ public final class Form {
             TextView t = new TextView(ctx);
             t.setText(s);
             t.setTextSize(11);
-            t.setTextColor(0xFF6E7681);
+            t.setTextColor(Theme.sub3());
             t.setPadding(dp(2), dp(2), dp(2), dp(6));
             flush();
             box.addView(t);

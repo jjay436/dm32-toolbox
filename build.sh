@@ -30,7 +30,10 @@ cp base.apk unsigned.apk
 zip -q -j unsigned.apk classes.dex
 cd ..
 $BT/zipalign -f -p 4 $OUT/unsigned.apk $OUT/aligned.apk
-$BT/apksigner sign --ks /home/user/dm32build/dm32.keystore --ks-pass pass:android --key-pass pass:android \
+# 口令从环境变量取（默认还是本机这把）：别再写死在脚本里，脚本是要进公开仓库的
+KS=${DM32_KS:-/home/user/dm32build/dm32.keystore}
+KSPASS=${DM32_KS_PASS:-android}
+$BT/apksigner sign --ks "$KS" --ks-pass "pass:$KSPASS" --key-pass "pass:$KSPASS" \
   --ks-key-alias dm32 --out dm32-native.apk $OUT/aligned.apk
 $BT/apksigner verify --print-certs dm32-native.apk | head -4
 ls -l dm32-native.apk

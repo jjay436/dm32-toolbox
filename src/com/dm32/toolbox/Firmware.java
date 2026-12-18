@@ -108,24 +108,43 @@ public final class Firmware {
     // 定制构建，镜像里一样有 "RadioFoundry"/"rfoundry" 字样，所以它们必须排在 RadioFoundry 前面，
     // 否则几个镜像会被认成同一族。
     static final String[][] SIGNS = {
-            {"hk6b", "HK6B（RadioFoundry 的 fork）", "第三方构建，原厂+开放固件混合布局", "HK6B-RadioFoundry-DM32UV", "HK6B"},
+            {"hk6b", "HK6B（RadioFoundry 的 fork）", "第三方构建，原厂+开放固件混合布局", "HK6B-RadioFoundry-DM32UV"},
             {"zh", "中文优化（dm32-zh，基于 RadioFoundry）", "中文界面 + 卫星表，布局仍是开放固件那一套", "DM32-ZH", "dm32-zh"},
             {"nxdn", "NXDN-P25-DM32（RadioFoundry 的 fork）", "码表仍按 RadioFoundry 那套，多出 NXDN / P25 / P25 集群", "DM32-NXDN-P25"},
+            // WaveX 排在 OpenDMR 前面：WaveX 镜像里可能带 OpenDMR 字样，而它的 WXC1 / ABCD 帧是独一份的
+            {"wavex", "WaveX", "ABCD 帧，自己的 48 扇区信道区（WXC1）", "WXC1", "WaveRadio", "WAVEX", "WaveX"},
             {"opendmr", "OpenDMR 系", "区域 9 机型信息，OpenGD77 码表，基址 0", "va3bpf/OpenDMR", "OpenDMR", "opendmr"},
-            {"wavex", "WaveX", "ABCD 帧，自己的 48 扇区信道区（WXC1）", "WaveX", "WAVEX", "WXC1", "WaveRadio"},
             {"radiofoundry", "RadioFoundry", "调试链路 A5 5A，开放固件码表，基址 0x700000", "RadioFoundry/RadioFoundry", "rfoundry-debug", "The RadioFoundry Authors"},
             {"stock", "原厂 / 宝锋系", "原厂 CPS 布局（0x12 频道页）", "BFUV32", "BaoFeng"},
     };
 
-    /** 认这个镜像属于哪一族；认不出返回 null（照刷，只是提醒一句）。 */
+    /**
+     * 认这个镜像属于哪一族；认不出返回 null（照刷，只是提醒一句）。
+     * 按 SIGNS 顺序取第一个命中的族（特异串在前），但会顺手数一遍其它族有没有也命中——
+     * 有就写进 note，让人知道这不是「百分百只有一个答案」。
+     */
     public static Ident identify(byte[] data) {
         if (data == null || data.length < 64) return null;
+        String[] first = null;
+        java.util.List<String> also = new java.util.ArrayList<>();
         for (String[] row : SIGNS) {
-            for (int i = 3; i < row.length; i++) {
-                if (indexOf(data, row[i]) >= 0) return new Ident(row[0], row[1], row[2]);
-            }
+            boolean hit = false;
+            for (int i = 3; i < row.length && !hit; i++) if (indexOf(data, row[i]) >= 0) hit = true;
+            if (!hit) continue;
+            if (first == null) first = row;
+            else also.add(row[1]);
         }
-        return null;
+        if (first == null) return null;
+        String note = first[2];
+        if (!also.isEmpty()) {
+            StringBuilder s = new StringBuilder();
+            for (String a : also) {
+                if (s.length() > 0) s.append("、");
+                s.append(a);
+            }
+            note = note + "（镜像里还带 " + s + " 的标识，按先命中的这一族算）";
+        }
+        return new Ident(first[0], first[1], note);
     }
 
     /** 内置固件按目录 id 直接给结论，不用扫。 */

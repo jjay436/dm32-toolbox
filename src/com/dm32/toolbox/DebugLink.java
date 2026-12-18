@@ -19,6 +19,9 @@ public final class DebugLink {
 
     public DebugLink(Port port, int timeoutMs) { this.port = port; this.timeout = timeoutMs; }
 
+    /** 给外面按「这条链路上的是哪个串口」去查块长缓存用。 */
+    public Port port() { return port; }
+
     public static byte[] frame(int cmd, int seq, byte[] payload) {
         byte[] out = new byte[6 + payload.length + 2];
         out[0] = (byte) SOF1; out[1] = (byte) SOF2;
@@ -533,11 +536,16 @@ public final class DebugLink {
     }
 
     /**
-     * 让电台自己重启：先 'C' 0 进编程态，再 'C' 6 0（存设置 → 回 '-' → 约 500 ms 后整机复位）。
+     * 让电台自己重启：'C' 5 关 CPS 屏 → 'C' 6 0（存设置 → 回 '-' → 约 500 ms 后整机复位）。
      * 回任何一个字节就算固件收下了，但 RadioFoundry 系没进编程态时也照回 '-'，所以调用方要再用 alive() 确认。
      */
     public boolean cpsRestart() throws FlashError {
-        cpsOpen();
+        // 只发两条：'C' 5 关掉 CPS 屏，'C' 6 0 存设置并重启。
+        // 中间绝对不能再发 'C' 0（进编程态）：固件的 CPS 屏收到 close 以后要静默 2 秒才真的关
+        // （cps_screen.c 的 CLOSE_DELAY_MS），多发一个字节就把这 2 秒重新计时，
+        // 屏幕就一直挂在「CPS / Reading」上——看起来就是「还在编程界面，没回到正常收发」。
+        cpsClose();
+        Loader.sleep(300);
         port.resetInput();
         port.write(new byte[]{0x43, 6, 0});
         long end = System.currentTimeMillis() + 1500;
@@ -546,6 +554,23 @@ public final class DebugLink {
             if (r.length > 0) return true;
         }
         return false;
+    }
+
+    /**
+     * 只当心跳用：发 'C' 5（关 CPS 屏）。固件对任何 'C' 都回 '-'，收到就说明电台在跑；
+     * 绝对不能拿读码表（'R'）当心跳——固件的 CPS 屏是「收到第一笔码表数据就打开」
+     * （cps_screen.c 的 cps_screen_transfer），用读码表探活会把屏重新打开，
+     * 于是重启完了屏又挂回「CPS / Reading」，人看到的就是「还在编程界面」。
+     */
+    public boolean touch(int ms) {
+        try {
+            port.resetInput();
+            port.write(new byte[]{0x43, 5});
+            byte[] b = collect(ms);
+            return b.length >= 1;
+        } catch (FlashError e) {
+            return false;
+        }
     }
 
     public void cpsClose() {
