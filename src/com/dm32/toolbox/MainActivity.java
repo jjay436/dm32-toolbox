@@ -2329,6 +2329,10 @@ public class MainActivity extends Activity {
                 }
             })));
         }
+        TextView zhIn = text("要刷中文界面？→ 中文固件入口  \u203A", Theme.acc(), 13);
+        zhIn.setPadding(dp(6), dp(10), 0, dp(2));
+        zhIn.setOnClickListener(v -> pickZhFirmware());
+        one.addView(zhIn);
         one.addView(bigButton(target == null ? "先选固件" : "一键刷入 · " + shortName(target, 18),
                 target == null ? C_GREY : C_RED, v -> {
             if (picked == null && Firmware.byId(selFw) == null) {
@@ -3353,8 +3357,18 @@ public class MainActivity extends Activity {
             cus.addView(button("下这个地址", v -> downloadFromField(cl)));
             body.addView(cus);
         } else if ("local".equals(mode)) {
-            LinearLayout c = cardH("已经下好的固件", "App 的 firmware 目录里的 .bin，点一行就选它；长按一行删掉它（只删手机上的文件，电台不碰）。");
+            LinearLayout c = cardH("已经下好的固件", "App 的 firmware 目录里的 .bin，点一行就选它；长按一行删掉它（只删手机上的文件，电台不碰）。"
+                    + "\n要清一堆旧的，点下面那颗「多选删除」。");
             localInto(c);
+            if (localFws != null && !localFws.isEmpty()) {
+                c.addView(bigButton("多选删除镜像（" + localFws.size() + " 份）", C_RED, v -> {
+                    final java.util.List<File> fs = new java.util.ArrayList<>(localFws);
+                    multiDelete("多选删掉镜像", fs, false, () -> {
+                        body.removeAllViews();
+                        tabFwPicker("local");
+                    });
+                }));
+            }
             body.addView(c);
         } else {
             if (pickProject == null) projectListInto();
@@ -4476,16 +4490,22 @@ public class MainActivity extends Activity {
         final java.util.List<File> whs = myWholeBackups();
         long whBytes = 0;
         for (File f : whs) whBytes += f.length();
+        final java.util.List<File> snaps = autoSnaps();
+        final long snapBytes = totalBytes(snaps);
         LinearLayout mine = cardH("我的备份",
                 "App 自己存过的码表备份都在这儿（现在 " + n + " 份，都在 App 自己的备份目录里）。\n"
-                + "点一条看信息卡：哪台、什么固件、几条信道、SHA-256。长按一条可以改名或删除。\n"
+                + "点一条看信息卡：哪台、什么固件、几条信道、SHA-256。长按一条可以改名或删除；"
+                + "每张列表顶上还有「多选删除」，勾一串一次删完。\n"
                 + "整机备份的 .zip 另有一栏：每份 5～6 MB，旧的可以从那儿删。\n"
-                + "不列在页面上，是为了不把上面两个备份按钮挤下去。");
+                + "自动快照（写回、改设置、改写卫星前 App 自己留的）单独一栏：平时不列在这里，攒多了点它清。");
         mine.addView(bigButton(n == 0 ? "还没有备份" : "看我的备份（" + n + " 份）",
                 n == 0 ? C_GREY : C_GREY, v -> pickMyBackup()));
         mine.addView(bigButton(whs.isEmpty() ? "还没有整机包"
                         : "看整机备份（" + whs.size() + " 份 · " + Firmware.pretty((int) whBytes) + "）",
                 C_GREY, v -> pickWholeBackups()));
+        mine.addView(bigButton(snaps.isEmpty() ? "自动快照：暂时没有"
+                        : "自动快照 " + snaps.size() + " 份 · " + Firmware.pretty((int) snapBytes) + " · 清掉",
+                C_GREY, v -> pickAutoSnaps()));
         body.addView(mine);
 
         LinearLayout red = cardH("危险操作",
@@ -4718,10 +4738,15 @@ public class MainActivity extends Activity {
         }
         // 只先铺最近 20 份：再多就一屏塞不下、容易点错；剩下的收进一条「更早的」
         if (all.size() <= 20) {
-            menuBackups(all, "我的备份（" + all.size() + " 份）", MYBK_HELP);
+            java.util.List<MenuItem> only = new java.util.ArrayList<>();
+            only.add(multiEntry("多选删除", all, true, this::pickMyBackup));
+            only.addAll(backupItems(all));
+            menuSheet("我的备份（" + all.size() + " 份）", MYBK_HELP, only);
             return;
         }
-        java.util.List<MenuItem> items = backupItems(all.subList(0, 20));
+        java.util.List<MenuItem> items = new java.util.ArrayList<>();
+        items.add(multiEntry("多选删除", all, true, this::pickMyBackup));
+        items.addAll(backupItems(all.subList(0, 20)));
         final int rest = all.size() - 20;
         items.add(new MenuItem("还有 " + rest + " 份更早的 · 点开看全部",
                 "这里只先列最近 20 份，免得一长条滑不到底。更早的一份都没删，点开就在下一层。\n长按单条仍然可以改名。",
@@ -4735,6 +4760,270 @@ public class MainActivity extends Activity {
     final String MYBK_HELP = "都是 App 自己存过的码表备份。「写回前_码表_…」这种自动保底快照不列在这儿，它们只在写回时自动生成。";
 
     /** 长按一条码表备份：改名 / 删除。两件都只动手机上的文件，电台一点不碰。 */
+    // ---------------------------------------------------------------- 多选删除 / 自动快照清理
+
+    /** 自动保底快照：写回、改设置、改写卫星前 App 自己留的那几类，故意不进「我的备份」列表。 */
+    java.util.List<File> autoSnaps() {
+        java.util.List<File> out = new java.util.ArrayList<>();
+        File[] all = privDir().listFiles((dir, n) -> {
+            if (!n.toLowerCase().endsWith(".bin")) return false;
+            return n.startsWith("写回前_") || n.startsWith("设置区_")
+                    || n.contains("扇区_") || n.contains("卫星块旧内容_");
+        });
+        if (all != null) {
+            java.util.Arrays.sort(all, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+            out.addAll(java.util.Arrays.asList(all));
+        }
+        return out;
+    }
+
+    long totalBytes(java.util.List<File> fs) {
+        long b = 0;
+        for (File f : fs) b += f.length();
+        return b;
+    }
+
+    /** 列表顶上那条「多选删除」：一次勾一串，一起删。 */
+    MenuItem multiEntry(String label, final java.util.List<File> fs, final boolean withPublic,
+                        final Runnable refresh) {
+        return new MenuItem(label + "（共 " + fs.size() + " 份）",
+                "勾一串一次删掉，适合清老的和测试包。\n只删手机上的文件"
+                        + (withPublic ? "；「下载/DM32」里同名的副本也一起删" : "") + "；电台里的东西一点不碰。",
+                C_RED, () -> multiDelete(label, fs, withPublic, refresh));
+    }
+
+    void markRow(TextView r, File f, boolean on) {
+        r.setText((on ? "☑  " : "☐  ") + f.getName() + " · " + Firmware.pretty((int) f.length()));
+        r.setTextColor(on ? Theme.red() : Theme.txt());
+    }
+
+    int pickedCount(boolean[] on) {
+        int n = 0;
+        for (boolean b : on) if (b) n++;
+        return n;
+    }
+
+    long pickedBytes(boolean[] on, java.util.List<File> fs) {
+        long b = 0;
+        for (int i = 0; i < on.length && i < fs.size(); i++) if (on[i]) b += fs.get(i).length();
+        return b;
+    }
+
+    void refreshDelBtn(Button b, boolean[] on, java.util.List<File> fs) {
+        int n = pickedCount(on);
+        b.setText(n == 0 ? "删除已选（还没勾）"
+                : "删除已选（" + n + " 份 · " + Firmware.pretty((int) pickedBytes(on, fs)) + "）");
+    }
+
+    /** 删一串文件：顺带删「下载/DM32」里同名的副本（删不掉就算了），删完报个实数。 */
+    void deleteFiles(final java.util.List<File> fs, final boolean withPublic, final Runnable after) {
+        int ok = 0, pub = 0;
+        long bytes = 0;
+        for (File f : fs) {
+            long len = f.length();
+            String n = f.getName();
+            if (f.delete()) {
+                ok++;
+                bytes += len;
+                if (withPublic && deletePublicCopy(n)) pub++;
+            } else {
+                say("删不掉：" + n);
+            }
+        }
+        say("删了 " + ok + "/" + fs.size() + " 个 · " + Firmware.pretty((int) bytes)
+                + (pub > 0 ? " · 下载区带走 " + pub + " 个" : ""));
+        say("（只动了手机上的文件，电台一点没碰）");
+        if (after != null) ui(after);
+    }
+
+    /** 多选删除：一屏勾选，勾完一次删。只动手机上的文件，电台一点不碰。 */
+    void multiDelete(String title, final java.util.List<File> files,
+                     final boolean withPublic, final Runnable after) {
+        if (files.isEmpty()) {
+            lockEnd("没有可删的", "一份都没有", "回到上一层看看。", false, null);
+            return;
+        }
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(12), dp(16), dp(6));
+        box.setBackground(round(Theme.bg(), 20));
+        stepHead(box, title, "勾上要删的，最后点一次「删除已选」。\n只删手机上的文件"
+                + (withPublic ? "，「下载/DM32」里同名的副本也一起删" : "") + "；电台里的东西一点不碰。");
+
+        final boolean[] on = new boolean[files.size()];
+        final java.util.List<TextView> rows = new java.util.ArrayList<>();
+
+        TextView sel = text("全选", Theme.acc(), 13);
+        sel.setPadding(dp(2), dp(2), 0, dp(8));
+
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        for (int i = 0; i < files.size(); i++) {
+            final int idx = i;
+            final File f = files.get(i);
+            final TextView r = new TextView(this);
+            r.setTextSize(14);
+            r.setPadding(dp(14), dp(12), dp(14), dp(12));
+            r.setBackground(round(Theme.inner(), 10));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = dp(6);
+            r.setLayoutParams(lp);
+            markRow(r, f, false);
+            rows.add(r);
+            list.addView(r);
+        }
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(list);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(320));
+        slp.topMargin = dp(4);
+        sv.setLayoutParams(slp);
+        box.addView(sv);
+
+        final AlertDialog[] holder = new AlertDialog[1];
+        final Button del = bigButton("删除已选（还没勾）", C_RED, null);
+        del.setTextColor(0xFFFFFFFF);
+
+        for (int i = 0; i < rows.size(); i++) {
+            final int idx = i;
+            rows.get(i).setOnClickListener(v -> {
+                on[idx] = !on[idx];
+                markRow(rows.get(idx), files.get(idx), on[idx]);
+                refreshDelBtn(del, on, files);
+            });
+        }
+
+        sel.setOnClickListener(v -> {
+            boolean allOn = false;
+            for (boolean b : on) if (!b) allOn = true;
+            for (int i = 0; i < on.length; i++) {
+                on[i] = allOn;
+                markRow(rows.get(i), files.get(i), allOn);
+            }
+            sel.setText(allOn ? "全不选" : "全选");
+            refreshDelBtn(del, on, files);
+        });
+        box.addView(sel);
+
+        del.setOnClickListener(v -> {
+            final java.util.List<File> pick = new java.util.ArrayList<>();
+            for (int i = 0; i < on.length; i++) if (on[i]) pick.add(files.get(i));
+            if (pick.isEmpty()) {
+                say("还没勾任何一份");
+                return;
+            }
+            final long bytes = pickedBytes(on, files);
+            themed()
+                    .setTitle("删掉选中的 " + pick.size() + " 份？")
+                    .setMessage("共 " + Firmware.pretty((int) bytes) + "。\n\n"
+                            + "删了就找不回来；电台里的东西一点不受影响。")
+                    .setNegativeButton("算了", null)
+                    .setPositiveButton("删除", (d, w) -> {
+                        if (holder[0] != null) holder[0].dismiss();
+                        bg(() -> deleteFiles(pick, withPublic, after));
+                    })
+                    .show();
+        });
+        box.addView(del);
+
+        TextView close = text("算了", Theme.sub(), 16);
+        close.setGravity(Gravity.CENTER);
+        close.setPadding(0, dp(12), 0, dp(8));
+        close.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        box.addView(close);
+
+        holder[0] = themed().setView(box).create();
+        holder[0].setOnShowListener(x -> {
+            if (holder[0].getWindow() != null) holder[0].getWindow().setBackgroundDrawable(round(Theme.bg(), 20));
+        });
+        holder[0].show();
+    }
+
+    /** 自动快照那一栏：列出来、单条删、多选删、按「留最新几份」一键清。 */
+    void pickAutoSnaps() {
+        final java.util.List<File> all = autoSnaps();
+        if (all.isEmpty()) {
+            lockEnd("没有自动快照", "一份都没有",
+                    "写回码表、改设置、改写卫星时 App 才会顺手留一份，现在还没留过。", false, null);
+            return;
+        }
+        java.util.List<MenuItem> items = new java.util.ArrayList<>();
+        items.add(multiEntry("多选清掉", all, true, () -> {
+            body.removeAllViews();
+            showTab(4);
+        }));
+        if (all.size() > 3) {
+            final int keep = 3;
+            items.add(new MenuItem("只清旧的（留最近 " + keep + " 份）",
+                    "按时间排，最近 " + keep + " 份留着，其余一次删掉。\n最新的那几份离现在最近，真要回退时最有用。",
+                    C_RED, () -> clearAutoSnaps(all, keep)));
+        }
+        items.add(new MenuItem("全清掉（" + all.size() + " 份 · " + Firmware.pretty((int) totalBytes(all)) + "）",
+                "一份不留，全删。\n这些只是 App 自己的保底快照；电台里的东西一点不受影响。",
+                C_RED, () -> clearAutoSnaps(all, 0)));
+        for (File f : all) {
+            items.add(new MenuItem(f.getName() + " · " + Firmware.pretty((int) f.length()),
+                    "存于 " + new SimpleDateFormat("MM-dd HH:mm", Locale.US).format(new Date(f.lastModified()))
+                            + "\n写回 / 改设置 / 改写卫星前顺手存的那一份。点一下删掉它。",
+                    C_GREY, () -> delBackup(f)));
+        }
+        menuSheet("自动快照（" + all.size() + " 份）",
+                "写回码表、改呼号、改写卫星前 App 自己留的保底快照，加起来 " + Firmware.pretty((int) totalBytes(all))
+                        + "。\n它们不进「我的备份」，但一样能点、能长按删，也能多选一起清。", items);
+    }
+
+    /** 按「留最新 keep 份」清自动快照。keep=0 就是全清。 */
+    void clearAutoSnaps(final java.util.List<File> all, final int keep) {
+        final java.util.List<File> gone = new java.util.ArrayList<>();
+        for (int i = keep; i < all.size(); i++) gone.add(all.get(i));
+        if (gone.isEmpty()) {
+            lockEnd("不用清", "没有旧的",
+                    "现在一共就 " + all.size() + " 份，都留着吧。", false, null);
+            return;
+        }
+        themed()
+                .setTitle(keep > 0 ? "清掉旧的 " + gone.size() + " 份？" : "全清掉这 " + gone.size() + " 份？")
+                .setMessage("共 " + Firmware.pretty((int) totalBytes(gone)) + "。\n"
+                        + (keep > 0 ? "最近 " + keep + " 份留着。\n" : "")
+                        + "\n删了就找不回来；电台里的东西一点不受影响。")
+                .setNegativeButton("算了", null)
+                .setPositiveButton("删", (d, w) -> bg(() -> deleteFiles(gone, true, () -> {
+                    body.removeAllViews();
+                    showTab(4);
+                })))
+                .show();
+    }
+
+    /** 中文固件入口：中文编进镜像的（中文优化版）／云端编带中文界面的（RadioFoundry）。 */
+    void pickZhFirmware() {
+        java.util.List<MenuItem> items = new java.util.ArrayList<>();
+        items.add(new MenuItem("DM32 中文优化版（BI1BIF）",
+                "中文界面直接编在镜像里，刷完菜单就是中文，不用另外写字库。\n"
+                        + "点进去挑版本 → 下回来 → 回刷写页点「一键刷入」。",
+                C_GREEN, () -> {
+            pickProject = "DM32 中文优化版（BI1BIF）";
+            body.removeAllViews();
+            tabFwPicker("open");
+        }));
+        items.add(new MenuItem("RadioFoundry 云端编一份带中文的",
+                "官方不发现成镜像：在 App 里选好配置，勾上「中文界面」，云端编好直接下。\n"
+                        + "镜像会比英文的大一点（多带一份字库），刷法和别的镜像一样。",
+                C_GREY, () -> {
+            pickProject = "RadioFoundry（官方安装页）";
+            body.removeAllViews();
+            tabFwPicker("open");
+        }));
+        menuSheet("中文固件",
+                "两条路刷完都是中文界面：\n"
+                        + "· 中文优化版：中文编在镜像里，直接刷；\n"
+                        + "· RadioFoundry：编的时候勾「中文界面」，刷完就是中文。\n\n"
+                        + "刷的都是程序区（1 MB），和刷英文镜像一个流程：先备份底稿，再点「一键刷入」。", items);
+    }
+
     void backupActions(final File f) {
         java.util.List<MenuItem> items = new java.util.ArrayList<>();
         items.add(new MenuItem("改名", "只改文件名，内容和「哪台、几信道」这些信息都不动。", C_GREY,
@@ -4789,8 +5078,10 @@ public class MainActivity extends Activity {
                     () -> bg(() -> showWholeCard(f)),
                     () -> delWhole(f)));
         }
+        items.add(0, multiEntry("多选删除整机包", all, true, this::pickWholeBackups));
         menuSheet("整机备份（" + all.size() + " 份）",
-                "「整机备份 / 部分备份」压出来的 .zip，每份 5～6 MB。最早那份留作基线，中间的可按需删。", items);
+                "「整机备份 / 部分备份」压出来的 .zip，每份 5～6 MB。最早那份留作基线，中间的可按需删。\n"
+                        + "顶上那条「多选删除」能一次勾一串，勾完一起删（「下载/DM32」里的副本也一起走）。", items);
     }
 
     void showWholeCard(final File f) {
