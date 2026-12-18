@@ -144,6 +144,15 @@ public class MainActivity extends Activity {
     long lastUi;
     int logWrites;
 
+    /**
+     * 等着抄到文件的日志行。真正的磁盘写在 logDrain 那条线程里做，一行都不在 logLock 里写。
+     * 以前是在 say() 的锁里 directly 写文件：Android 14 的 Android/data 走 FUSE，一次写卡住两三秒
+     * 很常见；主线程那会儿正好要刷日志文本，就得干等这把锁，等够 5 秒系统直接判 ANR
+     * （14:51 那次就是这么把整片读打死的）。
+     */
+    final java.util.ArrayDeque<String> logQ = new java.util.ArrayDeque<>();
+    boolean logDrainOn;
+
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         usb = (UsbManager) getSystemService(Context.USB_SERVICE);
@@ -170,6 +179,7 @@ public class MainActivity extends Activity {
         bkFlashAt = getSharedPreferences("dm32", MODE_PRIVATE).getLong("bkFlashAt", 0);
         bkCpAt = getSharedPreferences("dm32", MODE_PRIVATE).getLong("bkCpAt", 0);
         flashNoRead = getSharedPreferences("dm32", MODE_PRIVATE).getBoolean("flashNoRead", false);
+        cpsWinBytes = getSharedPreferences("dm32", MODE_PRIVATE).getInt("cpsWin", 0);
         android.content.SharedPreferences sp0 = getSharedPreferences("dm32", MODE_PRIVATE);
         bkProgName = sp0.getString("bkProgName", "");
         bkFlashName = sp0.getString("bkFlashName", "");
@@ -183,6 +193,7 @@ public class MainActivity extends Activity {
         // 开机（App 启动）就自己更新一次状态：线在就直接开串口问一遍固件，不用先点「静听/识别」
         getWindow().getDecorView().postDelayed(this::autoIdentify, 400);
         onlineRefresh();             // 开机就在后台把各家最新版本号取回来
+        startUiWatch();              // 主线程卡住的哨兵：再出现「卡死」，日志里能留下当时在哪
     }
 
     @Override protected void onNewIntent(Intent it) {
@@ -430,7 +441,7 @@ public class MainActivity extends Activity {
         }
 
         @Override public void resetInput() {
-            say("清空输入缓冲");
+            if (!quietBulk) say("清空输入缓冲");   // 整片读一帧一次，别拿它刷屏刷盘
             in.resetInput();
         }
     }
@@ -1181,19 +1192,10 @@ public class MainActivity extends Activity {
         long wait = 0;
         synchronized (logLock) {
             logBuf.append(line).append('\n');
-            try {
-                if (logOut == null) {
-                    File d = new File(getExternalFilesDir(null), "logs");
-                    d.mkdirs();
-                    logFile = new File(d, "dm32-" + stamp() + ".log");
-                    logOut = new FileOutputStream(logFile, true);
-                    logOut.write(("DM32 工具箱 " + Build.MANUFACTURER + " " + Build.MODEL
-                            + " Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")\n").getBytes("UTF-8"));
-                }
-                logOut.write((line + "\n").getBytes("UTF-8"));
-                if ((++logWrites % 20) == 0) logOut.flush();
-            } catch (Throwable ignored) { }
             if (logBuf.length() > 24000) logBuf.delete(0, logBuf.length() - 18000);
+            // 只排队，不在这里碰磁盘：写文件由 logDrain 干，锁里绝不做 I/O
+            if (logQ.size() < 4000) logQ.add(line); else logQ.poll();
+            logDrain();
 
             // 界面只排一次刷新：写回时一秒钟能来几十行，一行一刷会把主线程压死（真机上直接 ANR）
             if (!logPending) {
@@ -1205,15 +1207,76 @@ public class MainActivity extends Activity {
         if (!needPost) return;
         final long w = wait;
         logView.postDelayed(() -> {
-            String txt;
+            boolean show = logScroll.getVisibility() == View.VISIBLE;
+            String txt = null;
             synchronized (logLock) {
                 logPending = false;
                 lastUi = System.currentTimeMillis();
-                txt = logBuf.length() > 6000 ? logBuf.substring(logBuf.length() - 6000) : logBuf.toString();
+                if (show) txt = logBuf.length() > 6000 ? logBuf.substring(logBuf.length() - 6000) : logBuf.toString();
             }
-            logView.setText(txt);
-            if (logScroll.getVisibility() == View.VISIBLE) logScroll.fullScroll(View.FOCUS_DOWN);
+            // 日志面板收起来时不碰 TextView：备份跑着的时候没人看它，6 KB 重排一次就是几十毫秒白干
+            if (txt != null) {
+                logView.setText(txt);
+                logScroll.fullScroll(View.FOCUS_DOWN);
+            }
         }, w);
+    }
+
+    /** 主线程卡顿哨兵：再出现「软件卡死」，日志里能留下主线程当时停在哪一行，别猜。 */
+    void startUiWatch() {
+        Thread t = new Thread(() -> {
+            long lastOk = System.currentTimeMillis();
+            long lastWarn = 0;
+            for (;;) {
+                try { Thread.sleep(2000); } catch (InterruptedException e) { return; }
+                final boolean[] answered = {false};
+                logView.post(() -> answered[0] = true);
+                try { Thread.sleep(1200); } catch (InterruptedException e) { return; }
+                long now = System.currentTimeMillis();
+                if (answered[0]) { lastOk = now; continue; }
+                if (now - lastWarn < 15000) continue;
+                lastWarn = now;
+                StringBuilder sb = new StringBuilder("主线程卡住 " + (now - lastOk) + " ms，当时的栈：");
+                try {
+                    StackTraceElement[] st = Looper.getMainLooper().getThread().getStackTrace();
+                    for (int i = 0; i < st.length && i < 14; i++) sb.append("\n    ").append(st[i]);
+                } catch (Throwable e) {
+                    sb.append("（取不到栈）");
+                }
+                say(sb.toString());
+            }
+        }, "ui-watch");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** 把排队的日志行抄进文件。整条线程里做 I/O，谁也别在 logLock 里等磁盘。 */    void logDrain() {
+        if (logDrainOn) return;
+        logDrainOn = true;
+        Thread t = new Thread(() -> {
+            for (;;) {
+                String one;
+                synchronized (logLock) {
+                    one = logQ.poll();
+                    if (one == null) { logDrainOn = false; break; }
+                }
+                try {
+                    if (logOut == null) {
+                        File d = new File(getExternalFilesDir(null), "logs");
+                        d.mkdirs();
+                        logFile = new File(d, "dm32-" + stamp() + ".log");
+                        logOut = new FileOutputStream(logFile, true);
+                        logOut.write(("DM32 工具箱 " + Build.MANUFACTURER + " " + Build.MODEL
+                                + " Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")\n").getBytes("UTF-8"));
+                    }
+                    logOut.write((one + "\n").getBytes("UTF-8"));
+                    if ((++logWrites % 20) == 0) logOut.flush();
+                } catch (Throwable ignored) { }
+            }
+            try { if (logOut != null) logOut.flush(); } catch (Throwable ignored) { }
+        }, "log-drain");
+        t.setDaemon(true);
+        t.start();
     }
 
     boolean logPending;
@@ -2216,7 +2279,7 @@ public class MainActivity extends Activity {
 
         // ---------- ② 固件刷入 ----------
         LinearLayout one = cardH("② 固件刷入",
-                "点「一键刷入」以后：先要你确认这台的程序区（1 MB）和整片（16 MB）都备份过了 —— 没存过就先把人引到备份页；再说清楚这一份走哪条路；你点了确认才动字节。\n"
+                "点「一键刷入」以后：先要你确认这台的程序区（1 MB，全区块可读）和整片（芯片 16 MB，固件给读 9 MB）都备份过了 —— 没存过就先把人引到备份页；再说清楚这一份走哪条路；你点了确认才动字节。\n"
                 + "在线升级：电台照现在这样开着，不用关机、不用按键；只写变了的扇区，屏幕会黑一下、按键暂时没反应。\n"
                 + "更新模式：关机 → 按住 PTT+SK1（PTT 下面那个侧键）→ 开机，绿 LED 亮、屏幕黑。\n"
                 + "全程别拔线、别断电，也别把 App 从后台清掉。真出事还能进更新模式救回来。\n\n"
@@ -2647,7 +2710,8 @@ public class MainActivity extends Activity {
     }
 
     /** 完成卡顶上那行「● 电台 · …」：按收尾结果说实话，不许一律让人关机再开。 */    String rebootLine(boolean ok) {
-        if (!ok) return "● 电台 · 这次没动它";
+        // 收尾结果按「真做了什么」说：成功/失败都看 rebootState，只有压根没碰电台才说「没动它」。
+        if (rebootState == 0) return ok ? "● 电台 · 已经放开（可以正常用了）" : "● 电台 · 这次没动它";
         switch (rebootState) {
             case 1: return "● 电台 · 已自己重启（屏幕黑一下再亮）";
             case 4: return "● 电台 · 正在重启（等屏幕亮回来）";
@@ -2809,17 +2873,18 @@ public class MainActivity extends Activity {
                 : flashNoRead ? "· 程序区（约 1 MB）：还没存（这台调试链路关着，得走 CPS 慢通道，约几分钟）\n"
                 : "· 程序区（约 1 MB）：还没存\n");
         if (hasFlash) miss.append("· 整片：已存\n");
-        else if (flashNoRead) miss.append("· 整片（约 16 MB）：还没存（走慢通道，约一小时，一样能存）\n");
-        else miss.append("· 整片（约 16 MB，按芯片实际容量）：还没存\n");
+        else if (flashNoRead) miss.append("· 整片（这台固件给 " + Firmware.pretty(cpsWinBytes > 0 ? cpsWinBytes : 9 * 1024 * 1024)
+                + "）：还没存（走慢通道，约 " + wholeMin(cpsWinBytes > 0 ? cpsWinBytes : 9 * 1024 * 1024) + " 分钟，一样能存）\n");
+        else miss.append("· 整片（按固件肯给的范围）：还没存\n");
         String goneNote = bkGone()
                 ? "\n注意：上次存过底稿，但文件已经不在手机里了（被删了、清了缓存、或者换了手机）。那份不算数，重新存一份再刷。\n"
                 : "";
         AlertDialog step1 = themed()
                 .setTitle("刷之前，这台的内容存了吗？")
-                .setMessage("你这台电台里的程序区（约 1 MB）和整片（约 16 MB）是这台机器独一份的：序列号、型号校准、出厂参数都在里面。\n\n"
+                .setMessage("你这台电台里的程序区（1 MB）和整片（芯片 16 MB，能读 9 MB）是这台机器独一份的：序列号、型号校准、出厂参数都在里面。\n\n"
                         + "刷进去一覆盖，原来的样子就没了。这一点谁都没法帮你找回来 —— 官方不按序列号补发原厂镜像，别人手里的同型号 bin 也不是你这台的。\n\n"
                         + "现在：\n" + miss
-                        + (flashNoRead ? "\n· 这台调试链路关着，备份会走 CPS 慢通道：程序区约几分钟，整片约一小时，能存下来的都值得存；\n"
+                        + (flashNoRead ? "\n· 这台调试链路关着，备份会走 CPS 慢通道：程序区约几分钟，整片约 " + wholeMin(cpsWinBytes > 0 ? cpsWinBytes : 9 * 1024 * 1024) + " 分钟，能存下来的都值得存；\n"
                         : "\n· 「备份程序区」约 1 分钟，「备份整片」约 12 分钟（原厂固件只能读码表）；\n")
                         + goneNote
                         + "· 已经把这台备份到电脑、或者卖家给过你这台的原厂 bin，点左下「已经备份过了」。")
@@ -2843,7 +2908,7 @@ public class MainActivity extends Activity {
                 .setTitle("确定别处真的存过了？")
                 .setMessage("确认这台的这两样都已经在手机或电脑上留好了：\n\n"
                         + "① 程序区（约 1 MB）\n"
-                        + "② 整片（约 16 MB，按芯片实际容量）\n\n"
+                        + "② 整片（按固件肯给的范围，这台 " + Firmware.pretty(cpsWinBytes > 0 ? cpsWinBytes : 9 * 1024 * 1024) + "）\n\n"
                         + "刷完以后，这两个文件就是唯一能回到「现在」的路。文件不在、或者只是「我记得我存过」，刷下去就真没了。\n\n"
                         + "不确定就点左边，回备份页现存一份。")
                 .setNegativeButton("还是先备份", (dd, w) -> showTab(4))
@@ -4357,22 +4422,28 @@ public class MainActivity extends Activity {
 
         LinearLayout one = cardH("备份电台",
                 "存在「" + bkWhere() + "」，刷坏了、改乱了拿它回来。\n"
-                + "· 备份整机（推荐）：能读的全读一遍，打成一个 zip；里面还有一份 info.txt，记着型号、固件版本、芯片信息和每个文件的 SHA-256。\n"
-                + "· 备份信道：只读码表那一块（32 KB）。所有固件都能读，只想改信道就够。\n"
-                + "· 整片大小按电台报的芯片容量走（8 MB 的机器读 8 MB），不写死 16 MB。\n"
+                + "· 备份信道（推荐，10 秒）：只读码表那一块 32 KB —— 信道、设置、接收组、卫星表都在里面。改之前点一次就够。\n"
+                + "· 整机备份（基线存档，约 " + wholeMin(cpsWinBytes > 0 ? cpsWinBytes : 9 * 1024 * 1024)
+                + " 分钟）：把固件肯给的数据区整片读满，加码表打成一个 zip，附 info.txt（型号、固件、芯片、SHA-256）。\n"
+                + "两条路的落点不一样，不会互相踩：\n"
+                + "  刷机只写 MCU 程序区（0xC000–0x100000 那 1 MB），一个字节都不进数据区；\n"
+                + "  写信道、写卫星、改设置只写数据区（物理 0x700000 起那 9 MB），碰不到程序区。\n"
+                + "所以日常只要「备份信道」；整机备份做一次留基线，要在数据区做大批量改写之前再补一份。\n"
                 + "点下去会先问「存到哪、叫什么名」，定了才开始读。");
-        one.addView(bigButton("备份整机（推荐）", C_GREEN, v -> preBackup("整机", this::backupWhole)));
-        one.addView(bigButton(famKind() == 2 ? "备份信道 · WaveX 48 扇区" : "备份信道 · 32 KB · 约 10 秒",
-                C_GREY, v -> preBackup("信道", this::doBackupChannel)));
+        one.addView(bigButton(famKind() == 2 ? "备份信道 · WaveX 48 扇区" : "备份信道 · 32 KB · 约 10 秒（推荐）",
+                C_GREEN, v -> preBackup("信道", this::doBackupChannel)));
+        one.addView(bigButton("整机备份 · 约 " + wholeMin(cpsWinBytes > 0 ? cpsWinBytes : 9 * 1024 * 1024)
+                        + " 分钟 · 基线存档",
+                C_GREY, v -> preBackup("整机", this::backupWhole)));
+        // 程序区是 MCU 自己那 1 MB 固件，整机包里没有它：单留一条低调的入口，日常不用碰。
+        TextView exp = new TextView(this);
+        exp.setText("导出当前固件（程序区 1 MB）  \u203A");
+        exp.setTextColor(Theme.acc());
+        exp.setTextSize(13);
+        exp.setPadding(dp(14), dp(10), dp(14), dp(10));
+        exp.setOnClickListener(v -> preBackup("程序区", () -> doBackupProgram(1024)));
+        one.addView(exp);
         body.addView(one);
-
-        LinearLayout solo = cardH("单独备份",
-                "程序区和整片不是日常要备份的东西，收进二级菜单，免得跟上面两个混着点错。\n"
-                + "· 备份程序区：约 1 MB，只有调试链路或 CPS 读命令肯给的时候能读。\n"
-                + "· 备份整片：按芯片容量读满（16 MB 半小时到 1 小时，看串口快慢），救砖就靠它。\n"
-                + "族是「" + famOf() + "」：菜单里会先写清这一族哪条通、哪条八成读不动。");
-        solo.addView(bigButton("选一项来备份 · 程序区 / 整片", C_BLUE, v -> pickSoloBackup()));
-        body.addView(solo);
 
         final int n = myBackupFiles().size();
         LinearLayout mine = cardH("我的备份",
@@ -4601,30 +4672,6 @@ public class MainActivity extends Activity {
             if (no != null) no.setTextColor(Theme.sub());
         });
         holder[0].show();
-    }
-
-    /** 单独备份的二级菜单：只留程序区和整片两项。 */
-    void pickSoloBackup() {
-        int fk = famKind();
-        final String way = ("dbg".equals(readPath()) ? "现在走调试链路，读得比较快。"
-                : "cps".equals(readPath()) ? "现在走 CPS 慢通道，慢但能读。"
-                : "现在调试通道没开，这两项八成读不动，先回首页插线认一下。")
-                + "\n族：「" + famOf() + "」。"
-                + (fk == 2 ? "WaveX 没有 A5 5A：程序区读不动，整片只能试 CPS 慢通道。"
-                : fk == 0 ? "原厂没有 A5 5A：程序区读不动，整片只能试 CPS 慢通道（有的版本直接拒）。"
-                : fk == 1 || fk == 3 ? "调试链路在，程序区和整片都能读。"
-                : "");
-        java.util.List<MenuItem> items = new java.util.ArrayList<>();
-        items.add(new MenuItem("备份程序区 · 约 1 MB",
-                "只读 MCU 程序区那 1 MB，救「刷一半断电」这种。\n" + way,
-                C_BLUE, () -> preBackup("程序区", () -> doBackupProgram(1024))));
-        items.add(new MenuItem("备份整片 · 16 MB · 半小时到 1 小时",
-                "按电台报的芯片容量整片读满，含引导、校准、程序区、码表，救砖就靠它。\n"
-                + "16 MB 机型按串口快慢要 25–60 分钟（这版固件一次只肯给 512 字节），中途别抜线、别退出；点「停止」整份作废，不留半截文件。\n" + way,
-                C_BLUE, () -> preBackup("整片", this::doBackupWholeFlash)));
-        menuSheet("单独备份哪一块？",
-                "这两样都不是日常要备份的东西，只有救砖、刷坏、换固件前才用。随便改信道用上面「备份信道」就够。",
-                items);
     }
 
     /** 我的备份：二级菜单列出来，点开看信息卡，长按改名。 */
@@ -5389,70 +5436,125 @@ public class MainActivity extends Activity {
      * 块大小先试到最大，读回来的短一截就按实际长度往后挪；连读两次都不给才报错。
      */
     byte[] readFlashCps(Port p, int area, int base, int total, Prog cb) throws FlashError {
+        return readFlashCpsFrom(p, area, base, total, 0, cb, null);
+    }
+
+    /**
+     * 从 from 处接着读，读到的每 128 KB 顺手写进 part（断点文件），这样线掉了也不白读。
+     * 返回的是「from 往后读到的这一段」，拼不拼成整片由调用方决定。
+     */
+    byte[] readFlashCpsFrom(Port p, int area, int base, int total, int from, Prog cb,
+                            java.io.RandomAccessFile partFile) throws FlashError {
         quietBulk = true;              // 整片读期间不记每一帧，只管进度和出错
         try {
-            return readFlashCpsBulk(p, area, base, total, cb);
+            return readFlashCpsBulk(p, area, base, total, from, cb, partFile);
         } finally {
             quietBulk = false;
         }
     }
 
-    byte[] readFlashCpsBulk(Port p, int area, int base, int total, Prog cb) throws FlashError {
+    byte[] readFlashCpsBulk(Port p, int area, int base, int total, int from, Prog cb,
+                            java.io.RandomAccessFile partFile) throws FlashError {
+        final java.io.RandomAccessFile part2 = partFile;
         DebugLink dl = new DebugLink(p, 3000);
         int chunk = cpsChunkOf(p);
+        // 上限不能等于「上一次降档后的块长」：以前这里写的是 chunk，256 被存下来以后
+        // 就再也没机会升回去（14:51 那次整片读整整 768 KB 都卡在 256 字节/帧，只有 3 KB/s）。
+        final int chunkMax = Math.max(chunk, 512);
+        int bad = 0, good = 0;
         long t0 = System.currentTimeMillis();
-        byte[] out = new byte[total];
+        byte[] out = new byte[Math.max(1, total - from)];
         int done = 0, miss = 0, fastMiss = 0;
-        while (done < total) {
+        while (done < total - from) {
             if (lockCancel) throw new FlashError("你自己点了停止，这次什么都没存");
-            int want = Math.min(chunk, total - done);
+            int want = Math.min(chunk, total - from - done);
+            int at = base + from + done;
             byte[] part = null;
             try {
                 // 先走不清缓冲的快路径；它自己校验首字节和长度，不对就返回 null，再退回慢路径
-                part = dl.readRangeFast(area, base + done, want);
-                if (part == null) { fastMiss++; part = dl.readRange(area, base + done, want); }
+                part = dl.readRangeFast(area, at, want);
+                if (part == null) { fastMiss++; part = dl.readRange(area, at, want); }
             } catch (FlashError e) {
+                String m = String.valueOf(e.getMessage());
+                // 线掉了 / 串口写不出去：降块长救不了，直接往上报，交给断点续读
+                if (m.contains("写串口失败") || m.contains("Error writing") || m.contains("USB")
+                        || m.contains("串口掉线")) throw e;
                 if (want <= 256) throw e;
-                // 大块不成：这一块退回 256 再试，同时把「这台能一次读多长」永久调小 ——
-                // 不然接下来每一块都要先失败一次，整片读下来白白多几百次往返。
-                chunk = Math.max(256, want / 2);
-                if (area == 2) cpsChunk2 = chunk; else cpsChunk = chunk;
-                say("  大块读不成，往后每次只读 " + chunk + " 字节");
-                want = Math.min(chunk, total - done);
-                try { part = dl.readRange(area, base + done, want); } catch (FlashError ignored) { }
+                // 真是「这一档读不下来」才降档；而且必须连着两次，偶发一次超时不该把速度砍半。
+                bad++;
+                if (bad >= 2) {
+                    chunk = Math.max(256, chunk / 2);
+                    if (area == 2) cpsChunk2 = chunk; else cpsChunk = chunk;
+                    say("  大块连着两次没成，降到 " + chunk + " 字节（稳一阵会自动升回去）");
+                    bad = 0;
+                    good = 0;
+                }
+                Loader.sleep(120);
+                continue;                        // 下一轮按当前块长重试，快路径优先
             }
             if (part == null || part.length == 0) {
                 miss++;
-                if (miss >= 3) throw new FlashError("区 " + area + " 读到 0x" + Integer.toHexString(base + done)
-                        + " 就不给了（连着三次没答）");
+                if (miss >= 3) {
+                    // 走到固件窗口尽头（或电台真不理了）。已经读到的部分是干净的，留着比整份作废有用：
+                    // 调用方按实际长度存，info.txt 里也会写清读到哪。
+                    if (done > 0) {
+                        say("  0x" + Integer.toHexString(at) + " 往后不给了：按固件窗口尽头处理，已读的 "
+                                + (done / 1024) + " KB 留着");
+                        return java.util.Arrays.copyOf(out, done);
+                    }
+                    throw new FlashError("区 " + area + " 读到 0x" + Integer.toHexString(at)
+                            + " 就不给了（连着三次没答）");
+                }
                 Loader.sleep(400);
                 continue;
             }
             miss = 0;
+            bad = 0;
+            good++;
+            if (chunk < chunkMax && good >= 128) {          // 连着 128 帧都顺：试着升回来
+                chunk = Math.min(chunkMax, chunk * 2);
+                if (area == 2) cpsChunk2 = chunk; else cpsChunk = chunk;
+                say("  连续顺了 128 帧，块长升回 " + chunk + " 字节");
+                good = 0;
+            }
             int use = Math.min(part.length, want);
             System.arraycopy(part, 0, out, done, use);
             done += use;
-            if (cb != null) cb.at(done, total);
-            if (done % 0x20000 < chunk || done >= total) {       // 每 128 KB 报一次，既看得出快慢也不刷瀑布
+            if (cb != null) cb.at(from + done, total);
+            if (done % 0x20000 < chunk || done >= total - from) {   // 每 128 KB 报一次，既看得出快慢也不刷瀑布
                 long ms = System.currentTimeMillis() - t0;
                 long kbs = ms <= 0 ? 0 : (long) done * 1000 / ms / 1024;
-                say("  读到 " + (done / 1024) + " / " + (total / 1024) + " KB（平均 " + kbs + " KB/s，"
+                say("  读到 " + ((from + done) / 1024) + " / " + (total / 1024) + " KB（平均 " + kbs + " KB/s，"
                         + "每帧 " + chunk + " 字节）");
+                if (part2 != null) {                                  // 顺手落断点，线掉了也不白读
+                    try {
+                        part2.seek(from);
+                        part2.write(out, 0, done);
+                    } catch (Throwable ignored) { }
+                }
             }
         }
         if (fastMiss > 0) say("  快路径有 " + fastMiss + " 帧没对上，都退回慢路径补齐了");
         // 区 1 的 0x7590–0x75FF 是电台在回包里替换掉的"活 VFO"，大块读会把它带进来。
         // 想拿到 flash 里的原字节，得按 32 字节一条读这一小段，再把它们贴回去。
-        if (area == 1 && base <= 0x7590 && base + total >= 0x7600) {
-            int at = 0x7590 - base;
+        int patch = 0x7590 - base - from;
+        if (area == 1 && patch >= 0 && patch + 0x70 <= out.length) {
             byte[] raw = new byte[0x70];
+            boolean okAll = true;
+            // 0x7590–0x75FF 正好 0x70 字节：3 整帧 32 字节 + 最后 16 字节。
+            // 以前按 o < 0x70 循环、每帧拷 0x20，最后一帧要从 0x60 拷 32 字节到 112 字节的数组里，必然越界。
             for (int o = 0; o < 0x70; o += 0x20) {
+                int n = Math.min(0x20, 0x70 - o);
                 byte[] q = dl.cpsRead(1, 0x7590 + o, 0x20, 2);
-                if (q == null || q.length < 0x20) { say("  0x7590 那 112 字节没读全，按电台给的原样存"); at = -1; break; }
-                System.arraycopy(q, 0, raw, o, 0x20);
+                if (q == null || q.length < n) {
+                    say("  0x7590 那 112 字节没读全（0x" + Integer.toHexString(o) + " 处缺 " + n + "），按电台给的原样存");
+                    okAll = false;
+                    break;
+                }
+                System.arraycopy(q, 0, raw, o, n);
             }
-            if (at >= 0) {
-                System.arraycopy(raw, 0, out, at, 0x70);
+            if (okAll) {
+                System.arraycopy(raw, 0, out, patch, 0x70);
                 say("  0x7590–0x75FF 按 32 字节重读了一遍（避开电台替换的活 VFO）");
             }
         }
@@ -5572,6 +5674,42 @@ public class MainActivity extends Activity {
         return "cps".equals(readPath()) || !dbgOk;
     }
 
+    /**
+     * 区 1 到底能读多长（固件窗口）。OpenDMR 系的窗口从物理 0x700000 起，16 MB 的芯片只剩 9 MB
+     * （0x900000）；地址一过界固件直接回 '-'。按芯片容量死读会让整片读到 9 MB 就断、整份作废，
+     * 所以这里先二分探一遍，再按探到的长度读。
+     */
+    int cpsWindow(Port p, DebugLink dl, int chipBytes) {
+        if (chipBytes <= 0x1000) return chipBytes;
+        int lo = 0, hi = chipBytes;                  // lo 读得到、hi 读不到
+        for (int i = 0; i < 14 && hi - lo > 0x1000; i++) {
+            int mid = ((lo + hi) / 2) & ~0xFFF;
+            if (mid <= lo) break;
+            byte[] q = null;
+            try { q = dl.cpsRead(1, mid, 0x20, 1); } catch (Throwable ignored) { }
+            if (q != null && q.length >= 0x20) lo = mid; else hi = mid;
+        }
+        int win = hi > 0 ? hi : chipBytes;
+        if (win < chipBytes) {
+            say("这版固件区 1 只开放 0x0–0x" + Integer.toHexString(win) + "（" + Firmware.pretty(win)
+                    + "），再往上回 '-'；下面 " + Firmware.pretty(chipBytes - win) + " 是原厂数据区，固件不给读");
+        }
+        if (win != cpsWinBytes) {
+            cpsWinBytes = win;
+            getSharedPreferences("dm32", MODE_PRIVATE).edit().putInt("cpsWin", win).apply();
+        }
+        return win;
+    }
+
+    /** 区 1 窗口（0 = 还没探过）。整片相关的文案按它说话，别写死 16 MB。 */
+    int cpsWinBytes;
+
+    /** 按实测 7.8 KB/s 估整片要读多久（分钟）。 */
+    int wholeMin(int bytes) {
+        if (bytes <= 0) return 1;
+        return (int) Math.max(1, (bytes / 8000L + 59) / 60);
+    }
+
     /** 芯片容量：先按当前通道问；问不到再用 CPS 问一次（没认电台时 A5 问不出来，CPS 往往能）。 */
     int chipKb(Port p, DebugLink dl) {
         int kb = 0;
@@ -5595,13 +5733,15 @@ public class MainActivity extends Activity {
         DebugLink dl = new DebugLink(p, 2000);
         int kb = chipKb(p, dl);
         if (kb <= 0 || kb > 32768) kb = 16384;
-        say("电台报的芯片容量 " + kb + " KB，开始读整片（别断电、别拔线）……");
-        lockOpen("正在备份 · 别动线", "正在读整片 " + (kb / 1024) + " MB",
-                "这次是这台机器最全的一份，读完之前别拔线、别切 App、别人为关机。");
+        int total = kb * 1024;
+        if (useCps()) total = cpsWindow(p, dl, total);
+        say("电台报的芯片容量 " + kb + " KB，这次能读 " + Firmware.pretty(total) + "，开始读（别断电、别拔线）……");
+        lockOpen("正在备份 · 别动线", "正在读整片 " + Firmware.pretty(total),
+                "这次是这台机器能拿到的最全一份，约 " + wholeMin(total) + " 分钟。读完之前别拔线、别切 App、别人为关机。");
         try {
             byte[] mem = useCps()
-                    ? readFlashCps(p, 1, 0, kb * 1024, this::lockAt)
-                    : readWithProgress(dl, 0x03000000, kb * 1024, this::lockAt);
+                    ? readFlashCps(p, 1, 0, total, this::lockAt)
+                    : readWithProgress(dl, 0x03000000, total, this::lockAt);
             clearFlashNoRead();                 // 读下来了就说明它不成立，顺手把这个旧标记清掉
             String name = bkFileName("整片备份", "bin");
             String where = save(name, mem);
@@ -5646,27 +5786,94 @@ public class MainActivity extends Activity {
         Port p = cable();
         if (p == null) { say("线没通，插好再来"); lockNoRadio("整机备份", this::backupWhole); return; }
         say("整机备份：先看这台能读什么……");
-        lockOpen("正在备份 · 别动线", "正在整机备份",
-                "能读的全读一遍再打包（16 MB 约一小时，这版固件一次只肯给一小段）。别拔线、别切 App、别人为关机。");
         DebugLink dl = new DebugLink(p, 2000);
         byte[] flash = null;
         int kb = chipKb(p, dl);
+        int total = (kb > 0 && kb <= 32768) ? kb * 1024 : 0;
+        // 区 1 只开放一段（这台 0x900000 = 9 MB）。不先问清楚，读到边界就整份作废。
+        if (total > 0 && useCps()) total = cpsWindow(p, dl, total);
+        lockOpen("正在备份 · 别动线", "正在整机备份",
+                "能读的全读一遍再打包（" + (total > 0 ? Firmware.pretty(total) + "，约 " + wholeMin(total) + " 分钟"
+                        : "按固件肯给的范围") + "，这版固件一次只肯给一小段）。别拔线、别切 App、别人为关机。");
         if (kb <= 0) say("两条路都问不到芯片容量，跳过整片，只存码表");
-        if (kb > 0 && kb <= 32768) {
+        if (total > 0) {
+            // 断点文件：20 分钟的读里线掉一次不该白读。上次读到哪，这次就从哪接着读。
+            final java.io.File pfile = new java.io.File(getFilesDir(), "整片.part");
+            int got = 0;
+            boolean partFull = false;              // 断点文件里已经是一整片（上次读满才出错的情况）
+            if (pfile.exists()) {
+                long pl = pfile.length();
+                int pt = getSharedPreferences("dm32", MODE_PRIVATE).getInt("partTotal", 0);
+                if (pl == total && pt == total) {
+                    partFull = true;
+                    got = (int) pl;
+                    say("断点文件里已经是一整片（" + (total / 1024) + " KB 都在），这次不用再读一遍");
+                } else if (pl > 0 && pl < total && pt == total) {
+                    got = (int) pl;
+                    say("找到断点：上次读到 " + (got / 1024) + " / " + (total / 1024) + " KB，从这儿接着读");
+                } else {
+                    pfile.delete();
+                    got = 0;
+                }
+            }
+            getSharedPreferences("dm32", MODE_PRIVATE).edit().putInt("partTotal", total).apply();
+            java.io.RandomAccessFile raf = null;
             try {
-                say("读整片 " + kb + " KB，按实测速度要半小时上下，别断电……");
-                flash = useCps()
-                        ? readFlashCps(p, 1, 0, kb * 1024, this::lockAt)
-                        : readWithProgress(dl, 0x03000000, kb * 1024, this::lockAt);
-                say("整片读到 " + flash.length + " 字节");
+                if (!partFull) {
+                    say("读整片 " + (total / 1024) + " KB（区 1 窗口 0x0–0x" + Integer.toHexString(total) + "）"
+                            + (got > 0 ? "，从 " + (got / 1024) + " KB 接着读" : "")
+                            + "，按实测速度要 " + wholeMin(total - got) + " 分钟，别断电……");
+                }
+                if (useCps()) {
+                    try {
+                        raf = new java.io.RandomAccessFile(pfile, "rw");
+                    } catch (java.io.IOException io) {
+                        throw new FlashError("断点文件打不开：" + io.getMessage());
+                    }
+                    byte[] tail = partFull ? new byte[0]
+                            : readFlashCpsFrom(p, 1, 0, total, got, this::lockAt, raf);
+                    byte[] all = new byte[got + tail.length];
+                    if (got > 0) {
+                        try { raf.seek(0); raf.readFully(all, 0, got); }
+                        catch (java.io.IOException io) { throw new FlashError("断点文件读不回来：" + io.getMessage()); }
+                    }
+                    System.arraycopy(tail, 0, all, got, tail.length);
+                    flash = all;
+                    if (flash.length >= total) {
+                        pfile.delete();                        // 读全了，断点文件作废
+                        say("整片读完 " + flash.length + " 字节，断点文件已清");
+                    } else {
+                        pfile.delete();                        // 正常收尾（走到窗口尽头）也别留着，免得下次误续
+                        say("整片只拿到 " + flash.length + " 字节（按固件窗口的尽头算）");
+                    }
+                } else {
+                    flash = readWithProgress(dl, 0x03000000, total, this::lockAt);
+                    say("整片读到 " + flash.length + " 字节");
+                }
             } catch (FlashError e) {
                 String why = e.getMessage() == null ? "" : e.getMessage();
+                long have = 0;
+                try { have = pfile.exists() ? pfile.length() : 0; } catch (Throwable ignored) { }
+                if (have > 0 && !why.contains("停止") && !dbgClosed(e)) {
+                    say("整片这次断了：" + why);
+                    say("已读的 " + (have / 1024) + " KB 已经在断点文件里；插好线再点「备份整机」会自己接着读，不重头来");
+                    lockEnd("读断了 · 断点留着", "已经读到 " + (have / 1024) + " KB",
+                            "这次不是固件不给读，是线/串口这边断了：\n" + why + "\n\n"
+                                    + "已读的 " + Firmware.pretty((int) have) + " 已经落到断点文件里，没白读。\n\n"
+                                    + "① 写频线两头插到底，手机那头的接头别晃\n"
+                                    + "② 电台保持正常开机\n"
+                                    + "③ 好了点下面「接着读」，从 " + (have / 1024) + " KB 处续上，剩下的约 "
+                                    + wholeMin((int) Math.max(0, total - have)) + " 分钟。",
+                            true, "接着读", this::backupWhole);
+                    return;
+                }
                 if (why.contains("停止")) {
                     // 用户自己按了停止：这是一次明确的中止，不能接着"只存码表"糊一份半截包出来
                     say("你点了停止：整机备份中止，这次什么都不存");
                     lockEnd("已停止", "这次什么都没存",
                             "点「停止」时整片还没读完。为了不留一个半截的包，这次一个字节都没写。\n\n"
-                                    + "想存就再来一次（16 MB 大约一小时，中途别拔线）。电台一点都没动。",
+                                    + "想存就再来一次（这份 " + Firmware.pretty(total > 0 ? total : 9 * 1024 * 1024)
+                                    + "，约 " + wholeMin(total > 0 ? total : 9 * 1024 * 1024) + " 分钟，中途别拔线）。电台一点都没动。",
                             false, () -> backupWhole());
                     return;
                 }
@@ -5677,6 +5884,22 @@ public class MainActivity extends Activity {
                 } else {
                     say("整片这次没读成：" + e.getMessage() + "——调试通道是通的，按偶发失败处理，这次只存码表");
                 }
+            } catch (Throwable t) {
+                // 读这段里除了 FlashError 还可能有别的运行时异常（以前 0x7590 补丁越界就是这样）。
+                // 那种情况下界面会一直挂着 100% 不结束，人以为读完了其实什么都没存。
+                say("整片读到收尾这一步出错：" + t);
+                long have = 0;
+                try { have = pfile.exists() ? pfile.length() : 0; } catch (Throwable ignored) { }
+                if (have > 0 && !lockCancel) {
+                    lockEnd("读完了但收尾出错 · 断点留着", "已经读到 " + (have / 1024) + " KB",
+                            "整片的字节已经落到断点文件里了，出错的是收尾那一步：\n" + t + "\n\n"
+                                    + "点「接着读」会直接用断点文件里的数据，不用再花 "
+                                    + wholeMin(total) + " 分钟重读。",
+                            false, "接着读", this::backupWhole);
+                    return;
+                }
+            } finally {
+                if (raf != null) { try { raf.close(); } catch (Throwable ignored) { } }
             }
         } else {
             say("这台问不到芯片容量（多半不带调试链路），跳过整片，只存码表");
@@ -5690,8 +5913,10 @@ public class MainActivity extends Activity {
         }
         if (flash == null && cp == null) {
             say("一片都没读到，这次什么都没存");
+            releaseRadio();                     // 读失败也要放电台回来，别让它一直挂在「CPS / 读取」
             lockEnd("没读到", "这次什么都没存",
-                    "这台的程序区和信道都没读出来：多半是固件把调试通道关着，而且串口没认到电台（正常开机、线插到底再试）。", false, null);
+                    "这台的程序区和信道都没读出来：多半是固件把调试通道关着，而且串口没认到电台（正常开机、线插到底再试）。"
+                            + radioIdleTip(), false, null);
             return;
         }
 
@@ -5712,6 +5937,9 @@ public class MainActivity extends Activity {
             secBuf.write(q, 0, q.length);
             secGot++;
         }
+        // 所有读都在上面做完了：先把电台放回来（'C' 5 关掉 CPS 屏、'C' 6 0 存设置后复位），再慢慢打包。
+        // 以前这里漏了这一步，读完整机屏幕就一直挂在「CPS / Reading」，只能手动关机再开。
+        releaseRadio();
         if (secGot > 0) security = secBuf.toByteArray();
 
         StringBuilder info = new StringBuilder();
@@ -5719,6 +5947,11 @@ public class MainActivity extends Activity {
         info.append("时间：").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append('\n');
         info.append("电台：").append(friendlyRadio()).append('\n');
         info.append("芯片容量：").append(kb > 0 ? kb + " KB" : "问不到").append('\n');
+        if (cpsWinBytes > 0 && kb > 0 && cpsWinBytes < kb * 1024) {
+            info.append("固件窗口：区 1 只开放 0x0–0x").append(Integer.toHexString(cpsWinBytes)).append("（")
+                    .append(Firmware.pretty(cpsWinBytes)).append("）；再往上固件回 '-'，下面 ")
+                    .append(Firmware.pretty(kb * 1024 - cpsWinBytes)).append(" 是原厂数据区，这套固件不给读\n");
+        }
         info.append("芯片 UID：").append(chipUid == null ? "未知" : chipUid).append('\n');
         info.append("\n文件：\n");
         if (flash != null) info.append("  flash.bin                ").append(flash.length).append(" 字节  sha256 ").append(Firmware.sha256(flash)).append('\n');
@@ -5731,14 +5964,16 @@ public class MainActivity extends Activity {
         if (security != null) info.append("  security-registers.bin   ").append(security.length).append(" 字节（区 10 的 ")
                 .append(secGot).append(" 段）  sha256 ").append(Firmware.sha256(security)).append('\n');
         info.append("  backup.json              每个文件的地址、大小、SHA-256（机器可读）\n");
-        info.append("\n说明：flash.bin 是整片（0x03000000 起，含校准与官方资源）；codeplug.bin 是码表那一块（区 1 的 0–0x8000）。\n");
+        info.append("\n说明：flash.bin 是数据 flash 能得到的那一段（区 1 的 0 起，物理 0x700000 起）；")
+            .append("芯片是 16 MB，低 7 MB 是原厂数据区，这版固件的 CPS 不给读，要读就得进下载模式直读，风险太大，App 不做。\n")
+            .append("     codeplug.bin 是码表那一块（区 1 的 0–0x8000）。\n");
         info.append("radio-info.bin / security-registers.bin 是这台机器独一份的凭据，官方网页工具也一并收。\n");
         info.append("要还原：码表用「备份」页的「从备份写回码表」（可以只勾信道）；整片只能刷回同一族的固件。\n");
 
         try {
             // 直接流式写进私有目录的 .part：整机包里有 16 MB 整片，先在内存里拼
             // ByteArrayOutputStream 会再翻一倍（低端机直接 OOM），而且中途被杀还会留半截。
-            String zn = bkFileName("整机备份", "zip");
+            String zn = bkFileName(flash != null ? "整机备份" : "部分备份", "zip");
             File tmp = new File(privDir(), zn + ".part");
             long size;
             java.util.zip.ZipOutputStream zo = new java.util.zip.ZipOutputStream(
@@ -5773,7 +6008,8 @@ public class MainActivity extends Activity {
                             + "\n存到：" + zw
                             + (cpShort ? "\n\n⚠ 码表只读到 " + cp.length + " 字节（正常 32768）：串口这次掉了包。"
                             + "这份存着看可以，别拿它写回电台。拔插一次线再备份一遍。"
-                            : "\n\n以后要写回：备份页「从备份写回码表」里勾要写的那几块。"),
+                            : "\n\n以后要写回：备份页「从备份写回码表」里勾要写的那几块。")
+                            + radioIdleTip(),
                     !cpShort, cpShort ? (Runnable) null : () -> showTab(1));
         } catch (Exception e) {
             say("打包失败：" + e.getMessage());
@@ -5827,7 +6063,8 @@ public class MainActivity extends Activity {
         return "DM32 原生工具箱 · 整机备份包\n"
                 + "==============================\n\n"
                 + "包里有什么：\n"
-                + "  flash.bin                整片 flash（0x03000000 起）。含校准、官方资源，是这台机器的原件。\n"
+                + "  flash.bin                数据 flash 的可得段（区 1 的 0 起，物理 0x700000 起，9 MB）。\n"
+                + "                           芯片是 16 MB；低 7 MB 是原厂数据区，这版固件不给读，强读要进下载模式，会弄成砖，不做。\n"
                 + "  codeplug.bin             码表 32 KB。0x0–0x3790 设置、0x3790–0x6000 信道 1–128、0x6000–0x8000 选项。\n"
                 + "  radio-info.bin           区 9 的电台信息（机型、固件版本、芯片容量）。\n"
                 + "  security-registers.bin   区 10 的安全寄存器 3×256 字节（出厂校准，换台就没了）。\n"
@@ -5929,8 +6166,8 @@ public class MainActivity extends Activity {
                         + (chSum[1].isEmpty() ? "" : "：\n" + chSum[1])
                         + "\n\n信息卡（同目录 " + cardName + "）里记了这台机型、固件版本、SHA-256，以后一眼能分清是哪台存的。"
                         + (flashNoRead
-                        ? "\n程序区/整片：这台调试链路关着，得走 CPS 慢通道（几分钟到一小时），一样能存。"
-                        : "\n程序区/整片：调试链路是通的，点「单独备份」就能存，几分钟。")
+                        ? "\n固件本体（程序区）：这台调试链路关着，只能走 CPS 慢通道，几分钟能存。"
+                        : "\n固件本体（程序区）：想留一份就在「备份电台」卡最下面点「导出当前固件」。")
                         + radioIdleTip(), true, null);
         Codeplug.Table t = Codeplug.parse(all);
         if (t != null) say("这份备份里能找到频道块（0x" + Integer.toHexString(t.pageAddr) + "），" + t.channels.size() + " 条，能当还原底稿。");
