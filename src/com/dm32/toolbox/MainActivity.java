@@ -3302,7 +3302,7 @@ public class MainActivity extends Activity {
             help = "来源清单里都没有的固件从这儿进：手机上已经有 .bin 就点第一个；拿到的是 http/https 直链（GitHub、群文件、网盘）就粘第二个。选完一样认族、再问你一次。";
         } else if ("local".equals(mode)) {
             label = "本机已有";
-            help = "手机上（App 的 firmware 目录）已经下好的固件，点一行就选它。想加新的，回刷写页点「自定义 / 直链」。";
+            help = "手机上（App 的 firmware 目录）已经下好的固件，点一行就选它；长按一行可以删掉那份镜像。想加新的，回刷写页点「自定义 / 直链」。";
         } else if (pickProject != null) {
             label = pickProject;
             help = "这一家的全部版本都在下面，最新那条排最上面、标着「最新」。\n"
@@ -3353,7 +3353,7 @@ public class MainActivity extends Activity {
             cus.addView(button("下这个地址", v -> downloadFromField(cl)));
             body.addView(cus);
         } else if ("local".equals(mode)) {
-            LinearLayout c = cardH("已经下好的固件", "App 的 firmware 目录里的 .bin，点一行就选它。");
+            LinearLayout c = cardH("已经下好的固件", "App 的 firmware 目录里的 .bin，点一行就选它；长按一行删掉它（只删手机上的文件，电台不碰）。");
             localInto(c);
             body.addView(c);
         } else {
@@ -4122,8 +4122,35 @@ public class MainActivity extends Activity {
                         say("已选中本地镜像：" + f.getName());
                         showTab(1);
                     }));
+            // 长按删掉这份镜像：本机固件越攒越多，占地方又碍事；删的只是手机上的文件
+            final File lf = f;
+            row.setOnLongClickListener(v -> {
+                delLocalFw(lf);
+                return true;
+            });
             c.addView(row);
         }
+    }
+
+    /** 删掉 firmware 目录里的一份镜像。只动手机上的文件，电台一点不碰。 */
+    void delLocalFw(final File f) {
+        themed()
+                .setTitle("删掉这份镜像？")
+                .setMessage("文件：" + f.getName() + "\n大小：" + Firmware.pretty((int) f.length())
+                        + "\n\n以后再刷它得重新下。电台里的固件和信道都不受影响。")
+                .setNegativeButton("算了", null)
+                .setPositiveButton("删除", (d, w) -> {
+                    boolean ok = f.delete();
+                    say((ok ? "删了本地镜像：" : "删不掉：") + f.getName());
+                    if (!ok) {
+                        lockEnd("删不掉", "文件删不动", "可能被系统占着，过一会儿再试。", false, null);
+                        return;
+                    }
+                    scanLocal();
+                    body.removeAllViews();
+                    tabFwPicker("local");
+                })
+                .show();
     }
 
     void pickFile() {
@@ -4446,12 +4473,19 @@ public class MainActivity extends Activity {
         body.addView(one);
 
         final int n = myBackupFiles().size();
+        final java.util.List<File> whs = myWholeBackups();
+        long whBytes = 0;
+        for (File f : whs) whBytes += f.length();
         LinearLayout mine = cardH("我的备份",
                 "App 自己存过的码表备份都在这儿（现在 " + n + " 份，都在 App 自己的备份目录里）。\n"
-                + "点一条看信息卡：哪台、什么固件、几条信道、SHA-256。长按一条可以改名。\n"
+                + "点一条看信息卡：哪台、什么固件、几条信道、SHA-256。长按一条可以改名或删除。\n"
+                + "整机备份的 .zip 另有一栏：每份 5～6 MB，旧的可以从那儿删。\n"
                 + "不列在页面上，是为了不把上面两个备份按钮挤下去。");
         mine.addView(bigButton(n == 0 ? "还没有备份" : "看我的备份（" + n + " 份）",
                 n == 0 ? C_GREY : C_GREY, v -> pickMyBackup()));
+        mine.addView(bigButton(whs.isEmpty() ? "还没有整机包"
+                        : "看整机备份（" + whs.size() + " 份 · " + Firmware.pretty((int) whBytes) + "）",
+                C_GREY, v -> pickWholeBackups()));
         body.addView(mine);
 
         LinearLayout red = cardH("危险操作",
@@ -4700,6 +4734,122 @@ public class MainActivity extends Activity {
 
     final String MYBK_HELP = "都是 App 自己存过的码表备份。「写回前_码表_…」这种自动保底快照不列在这儿，它们只在写回时自动生成。";
 
+    /** 长按一条码表备份：改名 / 删除。两件都只动手机上的文件，电台一点不碰。 */
+    void backupActions(final File f) {
+        java.util.List<MenuItem> items = new java.util.ArrayList<>();
+        items.add(new MenuItem("改名", "只改文件名，内容和「哪台、几信道」这些信息都不动。", C_GREY,
+                () -> renameBackup(f)));
+        items.add(new MenuItem("删除这份", "删掉 " + f.getName() + "（" + Firmware.pretty((int) f.length()) + "）。\n"
+                + "删了就找不回来（没有回收站）；电台里的信道和设置不受影响。", C_RED,
+                () -> delBackup(f)));
+        menuSheet("这一条怎么办", "「" + f.getName() + "」", items);
+    }
+
+    void delBackup(final File f) {
+        themed()
+                .setTitle("删除这份备份？")
+                .setMessage("文件：" + f.getName() + "\n大小：" + Firmware.pretty((int) f.length())
+                        + "\n\n删了就找不回来；电台里的信道和设置一点不受影响。")
+                .setNegativeButton("算了", null)
+                .setPositiveButton("删除", (d, w) -> {
+                    boolean ok = f.delete();
+                    say((ok ? "删了备份：" : "删不掉：") + f.getName());
+                    if (!ok) {
+                        lockEnd("删不掉", "文件删不动", "可能被系统占着，过一会儿或重启 App 再试。", false, null);
+                        return;
+                    }
+                    pickMyBackup();
+                })
+                .show();
+    }
+
+    /** App 自己目录里的整机包（.zip）：整机备份 / 部分备份压出来的那些。 */
+    java.util.List<File> myWholeBackups() {
+        java.util.List<File> out = new java.util.ArrayList<>();
+        File[] zs = privDir().listFiles((dir, n) -> n.toLowerCase().endsWith(".zip"));
+        if (zs != null) {
+            java.util.Arrays.sort(zs, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+            out.addAll(java.util.Arrays.asList(zs));
+        }
+        return out;
+    }
+
+    void pickWholeBackups() {
+        final java.util.List<File> all = myWholeBackups();
+        if (all.isEmpty()) {
+            lockEnd("还没有整机包", "一份都没有", "回上一页点「整机备份」存一份，回来这里就能删旧的。", false, null);
+            return;
+        }
+        java.util.List<MenuItem> items = new java.util.ArrayList<>();
+        for (final File f : all) {
+            items.add(new MenuItem(f.getName() + " · " + Firmware.pretty((int) f.length()),
+                    "存于 " + new SimpleDateFormat("MM-dd HH:mm", Locale.US).format(new Date(f.lastModified()))
+                            + "\n点开看包里有什么、在哪个目录；长按直接删（一份 5～6 MB，旧的删掉腾地方）。",
+                    C_GREY,
+                    () -> bg(() -> showWholeCard(f)),
+                    () -> delWhole(f)));
+        }
+        menuSheet("整机备份（" + all.size() + " 份）",
+                "「整机备份 / 部分备份」压出来的 .zip，每份 5～6 MB。最早那份留作基线，中间的可按需删。", items);
+    }
+
+    void showWholeCard(final File f) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("大小：").append(Firmware.pretty((int) f.length())).append('\n');
+        sb.append("时间：").append(new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+                .format(new Date(f.lastModified()))).append('\n');
+        sb.append("目录：").append(f.getParentFile() == null ? "?" : f.getParentFile().getAbsolutePath()).append('\n');
+        try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(f)) {
+            java.util.Enumeration<? extends java.util.zip.ZipEntry> es = z.entries();
+            sb.append("\n包里：\n");
+            while (es.hasMoreElements()) {
+                java.util.zip.ZipEntry e = es.nextElement();
+                sb.append("· ").append(e.getName()).append("  ").append(Firmware.pretty((int) e.getSize())).append('\n');
+            }
+        } catch (Throwable t) {
+            sb.append("\n（包打不开：").append(t.getMessage()).append("）");
+        }
+        themed()
+                .setTitle(f.getName())
+                .setMessage(sb.toString())
+                .setNegativeButton("算了", null)
+                .setPositiveButton("删除这份", (d, w) -> delWhole(f))
+                .show();
+    }
+
+    void delWhole(final File f) {
+        themed()
+                .setTitle("删除整机包？")
+                .setMessage("文件：" + f.getName() + "\n大小：" + Firmware.pretty((int) f.length())
+                        + "\n\n删了就找不回来；电台一点不受影响。")
+                .setNegativeButton("算了", null)
+                .setPositiveButton("删除", (d, w) -> {
+                    boolean ok = f.delete();
+                    boolean pub = ok && deletePublicCopy(f.getName());
+                    say((ok ? "删了整机包：" : "删不掉：") + f.getName() + (pub ? "（下载/DM32 那份也一起删了）" : ""));
+                    if (!ok) {
+                        lockEnd("删不掉", "文件删不动", "可能被系统占着，过一会儿或重启 App 再试。", false, null);
+                        return;
+                    }
+                    pickWholeBackups();
+                })
+                .show();
+    }
+
+    /** 顺手把「下载/DM32」里同名的那份也删掉（29 以上走 MediaStore，删不掉就算了）。 */
+    boolean deletePublicCopy(String name) {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                String sel = MediaStore.MediaColumns.DISPLAY_NAME + "=? AND "
+                        + MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?";
+                String[] args = {name, Environment.DIRECTORY_DOWNLOADS + "/DM32%"};
+                int n = getContentResolver().delete(MediaStore.Downloads.EXTERNAL_CONTENT_URI, sel, args);
+                return n > 0;
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
     /** 把一批备份文件变成菜单条目（点开看信息卡、长按改名）。 */
     java.util.List<MenuItem> backupItems(java.util.List<File> list) {
         java.util.List<MenuItem> items = new java.util.ArrayList<>();
@@ -4709,10 +4859,10 @@ public class MainActivity extends Activity {
                     ? new SimpleDateFormat("MM-dd HH:mm", Locale.US).format(new Date(f.lastModified()))
                     : base;
             items.add(new MenuItem(label + " · " + Firmware.pretty((int) f.length()),
-                    "点开看信息卡：哪台存的、什么固件、几条信道、SHA-256。\n长按这一条可以改名（只改文件名，内容和信息卡都不动）。",
+                    "点开看信息卡：哪台存的、什么固件、几条信道、SHA-256。\n长按这一条：改名或删除。",
                     C_GREY,
                     () -> bg(() -> showCpCard(f)),
-                    () -> renameBackup(f)));
+                    () -> backupActions(f)));
         }
         return items;
     }
