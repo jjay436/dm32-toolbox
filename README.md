@@ -89,3 +89,7 @@ bash build.sh    # 产出 dm32-native.apk
 ## 许可证
 
 GPL-3.0，全文见 `LICENSE`。
+## 下载
+
+- 最新安装包：`dist/dm32-2.19.58.apk`（点开文件页的 Download 即可，不用编译）
+- 自己编：装好 Android SDK + JDK 8，跑 `bash build.sh`，产物是 `dm32-native.apk`
