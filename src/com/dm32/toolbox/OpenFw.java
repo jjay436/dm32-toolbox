@@ -51,6 +51,8 @@ public final class OpenFw {
         public int kind, number, addr;
         /** 用户动过这一条：整表同步只写 dirty 的，没动过的一个字节都不碰。 */
         public boolean dirty;
+        /** 位图说这一条在用，可单读回来还是解不出频率：多半是读歪了，界面得说清楚，别当成空槽。 */
+        public boolean bad;
         public String name = "";
         public int rxHz, txHz;
         public int mode;                    // modes(kind) 的下标
@@ -194,7 +196,53 @@ public final class OpenFw {
             scanBank(dl, kind, base, b, out, cb, done, cap);
         }
         if (cb != null) cb.at(cap, cap);
+        fillMissed(dl, kind, base, out);
         return out;
+    }
+
+    /**
+     * 整段读偶尔会错位：这 7 KB 是连着发的 28 个 256 字节请求，电台晚回一个包，
+     * 后面切出来的记录就整段歪掉，界面上看着像「一阵空槽」。位图才是权威：
+     * 位图说在用的，这里逐条单读补回来；单读还解不出的才标 bad，交给界面说「读歪了」。
+     */
+    static void fillMissed(DebugLink dl, int kind, int base, List<Ch> out) throws FlashError {
+        java.util.Map<Integer, Ch> have = new java.util.HashMap<>();
+        for (Ch c : out) have.put(c.number, c);
+        for (int bank = 0; bank < BANKS; bank++) {
+            byte[] bm;
+            try { bm = bitmap(dl, base, bank); } catch (FlashError e) { continue; }
+            if (bm == null || bm.length < 16) continue;
+            boolean any = false;
+            for (int i = 0; i < 16; i++) if (bm[i] != 0) { any = true; break; }
+            if (!any) continue;
+            for (int i = 0; i < BANK; i++) {
+                if ((bm[i / 8] & (1 << (i % 8))) == 0) continue;
+                int no = bank * BANK + i + 1;
+                if (have.containsKey(no)) continue;
+                byte[] rec;
+                try { rec = dl.cpsRead(1, base + channelAddr(no), CH_SIZE, 3); }
+                catch (FlashError e) { rec = null; }
+                Ch c = rec == null ? null : decode(kind, no, rec, base);
+                if (c != null) { out.add(c); have.put(no, c); continue; }
+                Ch bad = new Ch();
+                bad.kind = kind; bad.number = no; bad.addr = base + channelAddr(no); bad.bad = true;
+                out.add(bad); have.put(no, bad);
+            }
+        }
+        java.util.Collections.sort(out, new java.util.Comparator<Ch>() {
+            public int compare(Ch a, Ch b) { return Integer.compare(a.number, b.number); }
+        });
+    }
+
+    /** 位图读两遍取一致的那份；两次不一致再读第三遍取多数（位图一歪，整段判断就跟着歪）。 */
+    static byte[] bitmap(DebugLink dl, int base, int bank) throws FlashError {
+        byte[] a = dl.cpsRead(1, base + headerAddr(bank), 16, 3);
+        byte[] b = dl.cpsRead(1, base + headerAddr(bank), 16, 3);
+        if (a != null && b != null && java.util.Arrays.equals(a, b)) return a;
+        byte[] c = dl.cpsRead(1, base + headerAddr(bank), 16, 3);
+        if (a != null && c != null && java.util.Arrays.equals(a, c)) return a;
+        if (b != null && c != null && java.util.Arrays.equals(b, c)) return b;
+        return c != null ? c : (a != null ? a : b);
     }
 
     /** 这个 bank 有没有在用的条（头 16 字节位图非零）。读不动就当空。 */
@@ -521,5 +569,55 @@ public final class OpenFw {
      */
     public static boolean writeIfChanged(Port p, Ch c, byte[] record) throws FlashError {
         return putRecord(new DebugLink(p, 3000), c.addr, record);
+    }
+
+    /**
+     * 删掉一条信道。这族固件（OpenDMR / RadioFoundry）判断「有没有这条」看两处，缺一处就删不干净：
+     * bank 前那 16 字节位图（codeplug_channel_in_use() 查的就是它），
+     * 以及这条 56 字节记录本身（channel_erased() 认「全 0xFF」= 从来没写过）。
+     *
+     * 顺序是先清位图、再把记录整条写 0xFF：中途掉电最多变成「数据还在、但不算这条」（还能救回来）；
+     * 反过来会留下一条位图说在用、记录却读不出频率的空记录。
+     *
+     * 返回 {位图是否真动了, 记录是否真写了}，调用方拿去写日志。
+     */
+    public static int[] erase(Port p, Ch c) throws FlashError {
+        DebugLink dl = new DebugLink(p, 3000);
+        int index = c.number - 1;
+        int bank = index / BANK;
+        int bit = index % BANK;
+        int hAddr = headerAddr(bank);
+        int hSector = hAddr & ~0xFFF;
+        int hAt = hAddr - hSector + bit / 8;
+        byte[] hPage = dl.cpsReadBig(1, hSector, 4096, 3);
+        if (hPage == null || hPage.length < 4096) {
+            throw new FlashError("读不到 bank 位图（0x" + Integer.toHexString(hSector) + "），这条没动");
+        }
+        int before = hPage[hAt] & 0xFF;
+        int after = before & ~(1 << (bit % 8));
+        boolean bitCleared = false;
+        if (before != after) {
+            hPage[hAt] = (byte) after;
+            if (!putSector(dl, hSector, hPage)) {
+                throw new FlashError("电台拒绝了位图写入（0x" + Integer.toHexString(hSector) + "），记录没动");
+            }
+            byte[] bk = dl.cpsRead(1, hAddr + bit / 8, 1, 3);
+            if (bk == null || bk.length < 1 || (bk[0] & 0xFF) != after) {
+                throw new FlashError("位图回读不一致，记录没动");
+            }
+            bitCleared = true;
+        }
+        byte[] blank = new byte[CH_SIZE];
+        java.util.Arrays.fill(blank, (byte) 0xFF);
+        boolean recErased = putRecord(dl, c.addr, blank);
+        byte[] back = dl.cpsRead(1, c.addr, CH_SIZE, 3);
+        if (back == null || back.length < CH_SIZE) throw new FlashError("删完回读这条失败");
+        for (int i = 0; i < CH_SIZE; i++) {
+            if ((back[i] & 0xFF) != 0xFF) {
+                throw new FlashError("删完回读第 " + (i + 1) + " 个字节不是 FF（"
+                        + String.format("%02X", back[i]) + "），别再拿这条上机");
+            }
+        }
+        return new int[]{bitCleared ? 1 : 0, recErased ? 1 : 0};
     }
 }

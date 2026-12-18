@@ -258,21 +258,95 @@ public final class DebugLink {
      * 原厂固件封顶 2045，RadioFoundry 系能整段流回来；试不出来就按 256 走。
      */
     public int probeChunk(int area) throws FlashError {
+        return probeChunk(area, null);
+    }
+
+    /**
+     * 同上，但把每个候选的结果交给 note 一句一句说出来。
+     * 只有「试多大、回多长、为什么不成」都能看见，才知道这台固件到底卡在哪一档。
+     */
+    public int probeChunk(int area, java.util.List<String> note) {
         if (chunk > 0) return chunk;
-        int[] cand = {32768, 16384, 8192, 4096, 2045, 1024, 512, 256};
+        int[] cand = {32768, 16384, 8192, 4096, 2048, 1024, 512, 256};
         for (int c : cand) {
+            long t0 = System.currentTimeMillis();
             try {
                 byte[] b = cpsRead(area, 0, c, 1, 1200 + c / 8);
-                if (b != null && b.length >= c) { chunk = c; return c; }
-            } catch (Throwable ignored) { }
+                long ms = System.currentTimeMillis() - t0;
+                if (b != null && b.length >= c) {
+                    chunk = c;
+                    if (note != null) note.add("试 " + c + " → 回来了 " + b.length + " 字节，用 " + ms + " ms");
+                    return c;
+                }
+                if (note != null) note.add("试 " + c + " → 只回了 " + (b == null ? 0 : b.length) + " 字节（要 " + c + "），"
+                        + ms + " ms → 这一档不行");
+            } catch (Throwable t) {
+                if (note != null) note.add("试 " + c + " → " + (t.getMessage() == null ? t.toString() : t.getMessage())
+                        + "，" + (System.currentTimeMillis() - t0) + " ms → 这一档不行");
+            }
         }
         chunk = 256;
         return 256;
     }
 
+    /**
+     * 大块读出来的东西到底可不可信：同一段分别用 chunk 和 512 各读一遍，逐字节比。
+     * 相等才敢让整片备份用它——不然「读得飞快但中间错了几百字节」比慢一百倍更糟。
+     */
+    public boolean chunkMatches(int area, int addr, int len, int chunk, int ref) {
+        try {
+            byte[] a = new byte[len];
+            for (int off = 0; off < len; off += chunk) {
+                int n = Math.min(chunk, len - off);
+                byte[] p = cpsRead(area, addr + off, n, 2, 1200 + n / 8);
+                if (p == null || p.length < n) return false;
+                System.arraycopy(p, 0, a, off, n);
+            }
+            byte[] b = new byte[len];
+            for (int off = 0; off < len; off += ref) {
+                int n = Math.min(ref, len - off);
+                byte[] p = cpsRead(area, addr + off, n, 2, 1200 + n / 8);
+                if (p == null || p.length < n) return false;
+                System.arraycopy(p, 0, b, off, n);
+            }
+            return java.util.Arrays.equals(a, b);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /** 同上，但不试探：直接按给定长度读，读多长算多长（整片备份中途也想调整块大小时用）。 */
     public byte[] readRange(int area, int addr, int len) throws FlashError {
         return cpsRead(area, addr, len, 2, 1200 + len / 8);
+    }
+
+    /**
+     * 连续整片读用的快路径：不清输入缓冲，只发一条、等一条，回得对不对自己校验。
+     * 清缓冲（purgeHwBuffers）每帧都要花十几毫秒，16 MB 读下来就是好几分钟白等。
+     * 校验不过（首字节不是 0x52、或长度对不上）就返回 null，让调用方走带清缓冲的慢路径重来——
+     * 宁可偶尔慢一次，也不拿错位的数据当备份。
+     */
+    public byte[] readRangeFast(int area, int addr, int len) {
+        try {
+            byte[] req = new byte[8];
+            req[0] = 0x52; req[1] = (byte) area;
+            req[2] = (byte) (addr >>> 24); req[3] = (byte) (addr >> 16);
+            req[4] = (byte) (addr >> 8); req[5] = (byte) addr;
+            req[6] = (byte) (len >> 8); req[7] = (byte) len;
+            port.write(req);
+            byte[] b = collect(1200 + len / 8);
+            if (b.length >= 3 && (b[0] & 0xFF) == 0x52) {
+                int n = ((b[1] & 0xFF) << 8) | (b[2] & 0xFF);
+                if (n == len && b.length >= 3 + n) {
+                    byte[] out = new byte[n];
+                    System.arraycopy(b, 3, out, 0, n);
+                    return out;
+                }
+            }
+            return null;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /** 直接发一条写 / 控制命令，返回它认不认（给 C 0 这类"回不给回都在意料内"的命令用）。 */

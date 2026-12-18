@@ -275,7 +275,7 @@ public class MainActivity extends Activity {
                     radioMode = "运行固件 · OpenDMR 系";
                     chKind = 1;
                     ofKind = OpenFw.KIND_OPENDMR;
-                    ofBase = 0;
+                    ofBase = probeOfBase(p);
                     saveKind();
                     refreshStatus();
                     refreshIdentifyPage();
@@ -378,6 +378,12 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    /**
+     * 整片读的时候置上：一帧 512 字节、一秒七八帧，每帧都往日志栏塞 TX/RX 两行的话，
+     * 主线程被刷屏拖住，日志文件也能涨到几 MB。整片读期间不记帧，只在进度行和出错时说话。
+     */
+    volatile boolean quietBulk;
+
     /** 把收发原样记进日志的 Port 包装：TX/RX 各一行，长的只记头尾。 */
     final class TracePort implements Port {
         private final Port in;
@@ -402,6 +408,7 @@ public class MainActivity extends Activity {
 
         @Override public void write(byte[] b) throws FlashError {
             if (b != null && b.length > 0) lastTx = b.clone();
+            if (quietBulk) { in.write(b); return; }
             if (quietSectors && b.length >= 512) { in.write(b); return; }
             say("TX " + dump(b));
             long t0 = System.currentTimeMillis();
@@ -413,6 +420,7 @@ public class MainActivity extends Activity {
         @Override public byte[] readExact(int n, int timeoutMs) {
             long t0 = System.currentTimeMillis();
             byte[] r = in.readExact(n, timeoutMs);
+            if (quietBulk) return r;
             if (quietSectors && n <= 5) return r;
             if (r.length > 0) {
                 say("RX " + dump(r) + "  [等 " + (System.currentTimeMillis() - t0) + " ms，要 " + n + " 字节]");
@@ -552,6 +560,8 @@ public class MainActivity extends Activity {
 
     LinearLayout tabRow;
     LinearLayout logBox;
+    FrameLayout logOverlay;           // 竖屏：日志浮层（盖住内容，不挤页面）
+    TextView logHead;
     String pickProject;               // 挑固件二级菜单：null=来源列表，非空=正在看这一家的版本
 
     View vline2() {
@@ -585,13 +595,13 @@ public class MainActivity extends Activity {
     /** 对话框皮肤：圆角卡片 + iOS 的字色。
      *  AlertDialog 的标题和按钮是 show() 时才建出来的，create() 之后取不到，
      *  所以同一套上色要挂在显示之后补两遍（等按钮真正挂上去）。 */
-    /** 会动电台内容的按钮（刷、写、写回、清空、恢复）按危险色走，别的用主题蓝。 */
+    /** 会动电台内容的按钮（刷、写、写回、清空、恢复、删）按危险色走，别的用主题蓝。 */
     static boolean dangerLabel(CharSequence cs) {
         if (cs == null) return false;
         String t = cs.toString().trim();
         return t.equals("刷") || t.equals("刷吧") || t.equals("写") || t.equals("写回电台")
                 || t.startsWith("清空") || t.startsWith("恢复") || t.startsWith("刷写")
-                || t.startsWith("强行") || t.startsWith("覆盖");
+                || t.startsWith("强行") || t.startsWith("覆盖") || t.startsWith("删");
     }
 
     void skin(final AlertDialog d) {
@@ -776,27 +786,54 @@ public class MainActivity extends Activity {
         logBox.setOrientation(LinearLayout.VERTICAL);
         logBox.setBackgroundColor(Theme.card());
         TextView lh = new TextView(this);
-        lh.setText("看日志  \u25BE");
+        lh.setText(l ? "看日志  \u25BE" : "看日志  \u25B8");
         lh.setTextColor(Theme.sub2());
         lh.setTextSize(12);
         lh.setPadding(dp(14), dp(9), dp(14), dp(9));
+        logHead = lh;
         lh.setOnClickListener(v -> {
+            if (!land()) {
+                // 竖屏：日志是浮层，点开盖在内容上；再点一下收起。不占正文高度。
+                FrameLayout ov = logOverlay;
+                if (ov == null) return;
+                boolean show = ov.getVisibility() != View.VISIBLE;
+                ov.setVisibility(show ? View.VISIBLE : View.GONE);
+                lh.setText(show ? "看日志  \u25BE" : "看日志  \u25B8");
+                if (show) refreshLogView();
+                return;
+            }
             boolean vis = logScroll.getVisibility() == View.VISIBLE;
             logScroll.setVisibility(vis ? View.GONE : View.VISIBLE);
             lh.setText(vis ? "看日志  \u25B8" : "看日志  \u25BE");
-            ViewGroup.LayoutParams lp2 = logBox.getLayoutParams();
-            if (lp2 != null) {
-                lp2.height = vis ? ViewGroup.LayoutParams.WRAP_CONTENT : dp(land() ? 300 : 150);
-                logBox.setLayoutParams(lp2);
-            }
             if (!vis) refreshLogView();
         });
         logBox.addView(lh, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        logBox.addView(logScroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        // 竖屏默认收起（新手先看内容和按钮），横屏默认展开（右边那条本来就是留给它的）
-        logScroll.setVisibility(l ? View.VISIBLE : View.GONE);
+        if (l) {
+            logBox.addView(logScroll, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            logScroll.setVisibility(View.VISIBLE);   // 横屏右边那条本来就是留给它的
+        } else {
+            // 竖屏：正文区不再被日志挤压，日志做成从底部弹上来的浮层
+            logOverlay = new FrameLayout(this);
+            logOverlay.setVisibility(View.GONE);
+            View scrim = new View(this);
+            scrim.setBackgroundColor(0x99000000);
+            scrim.setOnClickListener(x -> {
+                logOverlay.setVisibility(View.GONE);
+                if (logHead != null) logHead.setText("看日志  \u25B8");
+            });
+            logOverlay.addView(scrim, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            FrameLayout panel = new FrameLayout(this);
+            panel.setBackgroundColor(Theme.card());
+            panel.setPadding(0, dp(6), 0, dp(6));
+            panel.addView(logScroll, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(460), Gravity.BOTTOM);
+            logOverlay.addView(panel, plp);
+        }
 
         if (l) {
             LinearLayout row = new LinearLayout(this);
@@ -825,6 +862,10 @@ public class MainActivity extends Activity {
         FrameLayout wrap = new FrameLayout(this);
         wrap.addView(root, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (logOverlay != null) {
+            wrap.addView(logOverlay, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
         lock = buildLock();
         wrap.addView(lock, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -865,6 +906,11 @@ public class MainActivity extends Activity {
             }
         }
         if (body == null) return;
+        // 换页就把日志浮层收起来：切页以后人在看新页面，别让上面那层挡着
+        if (logOverlay != null && logOverlay.getVisibility() == View.VISIBLE) {
+            logOverlay.setVisibility(View.GONE);
+            if (logHead != null) logHead.setText("看日志  \u25B8");
+        }
         body.removeAllViews();
         if (body.getParent() instanceof ScrollView) ((ScrollView) body.getParent()).scrollTo(0, 0);
         if (i == 0) tabHome();
@@ -1268,6 +1314,8 @@ public class MainActivity extends Activity {
                 + "· 信道：" + chan + "\n"
                 + "· 卫星：" + sat + "\n\n"
                 + "镜像认亲在刷写页：选好 .bin 会告诉你这是哪一族、刷完整台变成什么。";
+        if (radioDetail != null && !radioDetail.trim().isEmpty()) help += "\n\n" + radioDetail.trim();
+        if (chipUid != null) help += "\n\n芯片 UID：" + chipUid;
 
         String summary;
         if (loader) summary = "在更新模式：只能刷固件，读不了信道";
@@ -1278,6 +1326,25 @@ public class MainActivity extends Activity {
         TextView sum = text(summary, (loader || od || wx || rf) ? Theme.txt() : Theme.warn(), 13);
         sum.setPadding(0, dp(8), 0, dp(2));
         c.addView(sum);
+        // 版本号只在这张卡上说一次（高级页不再单开一张「已识别」卡）
+        if (radioMode != null) {
+            String ver = "";
+            if (radioDetail != null) {
+                java.util.regex.Matcher mt = java.util.regex.Pattern
+                        .compile("v[0-9]+\\.[0-9]+[^\\s，]*").matcher(radioDetail);
+                if (mt.find()) ver = "固件 " + mt.group();
+            }
+            if (chipUid != null && chipUid.length() > 8) {
+                ver += (ver.isEmpty() ? "" : " · ") + "芯片 " + chipUid.substring(0, 8) + "…";
+            }
+            if (!ver.isEmpty()) {
+                TextView vt = text(ver, Theme.sub2(), 12);
+                vt.setPadding(0, dp(4), 0, 0);
+                c.addView(vt);
+            }
+            if ("更新模式".equals(radioMode)) c.addView(button("去刷写页 →", v -> showTab(1)));
+            else if (cps || od || wx || rf) c.addView(button("去信道页读码表 →", v -> showTab(2)));
+        }
         return c;
     }
 
@@ -1296,17 +1363,19 @@ public class MainActivity extends Activity {
     void tabHome() {
         final boolean wired = port != null;
         final boolean known = radioMode != null;
+        final boolean loop = wired && !known && linkLoop;
 
         LinearLayout st = new LinearLayout(this);
         st.setOrientation(LinearLayout.VERTICAL);
-        st.setBackground(round(known ? Theme.okBg() : Theme.warnBg(), 16));
+        // 颜色只表达一件事：认到了才是绿；线没通 / 回环是黄；连上了还没读是中性灰
+        st.setBackground(round((known && wired && !loop) ? Theme.okBg()
+                : (!wired || loop) ? Theme.warnBg() : Theme.card(), 16));
         st.setPadding(dp(16), dp(14), dp(16), dp(14));
         LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         stlp.bottomMargin = dp(12);
         st.setLayoutParams(stlp);
 
-        final boolean loop = wired && !known && linkLoop;
         TextView big = text(known ? "电台认到了"
                 : (loop ? "线通了，但信号没进电台"
                 : (wired ? "线插好了，还差一步" : "还没插写频线")), Theme.txt(), 21);
@@ -1320,16 +1389,17 @@ public class MainActivity extends Activity {
         fwNowView = fwT;
         st.addView(fwT);
 
-        TextView sub = text(known ? friendlyRadio()
+        // 认到以后「现在装的」和下面这行本来会重复两遍同一句话，这里只说一句「什么时候认的」
+        TextView sub = text(known ? "插着线就会自己认，换过固件再点一次「重读」"
                 : (loop ? "App 发出去的字节原样弹回来了：数据没走进电台。插头插到底，或者换一条带串口的写频线。"
                 : (wired ? "点下面第 2 步那个按钮，让它读一下" : "写频线一头插电台侧面，另一头插手机")), Theme.sub(), 13);
         sub.setPadding(0, dp(6), 0, 0);
         st.addView(sub);
 
-        // 换了固件以后不用猜「读完它会不会自己退」：这一行直接说到底能怎么收尾
-        TextView tail = text(rebootSupport(), known ? Theme.sub2() : Theme.sub3(), 12);
+        // 收尾那句只留一行结论；「到底发了哪些命令」收进刷写页的「!」里，不在首页占地方
+        TextView tail = text(known ? "读完 / 写完会自己重启，不用你关机" : "", Theme.sub2(), 12);
         tail.setPadding(0, dp(4), 0, 0);
-        st.addView(tail);
+        if (!tail.getText().toString().isEmpty()) st.addView(tail);
 
         TextView line = text(!wired ? "写频线：没连上"
                         : (loop ? "写频线：插着，但在回环（数据弹回来了）" : "写频线：已连上（" + cable + "）"),
@@ -1338,8 +1408,8 @@ public class MainActivity extends Activity {
         st.addView(line);
         body.addView(st);
 
-        // ---- 刷固件四步：说明都收在「!」里
-        LinearLayout steps = cardH("刷固件就四步", "四步走完，电台里就是新固件了。哪一步不明白，点它右边的「!」。");
+        // ---- 首页只留「插线、读固件」这两步：挑件、刷入是刷写页的事，别在两页各讲一遍
+        LinearLayout steps = cardH("先做这两步", "插好线、读一次固件，这台是什么就清楚了。哪一步不明白，点它右边的「!」。");
 
         stepHead(steps, "第 1 步　插线",
                 "写频线插到底（电台侧面那个口），另一头插手机。插上以后上面那行会变成「写频线：已连上」。");
@@ -1360,7 +1430,7 @@ public class MainActivity extends Activity {
                 + "（在线升级还是更新模式）。读的时候电台不用关机、不用按键。");
         steps.addView(text(known ? "✔ 已经是：" + nowFwText() : "还没读。点下面这个按钮，1~3 秒。",
                 known ? Theme.ok() : Theme.sub(), 13));
-        steps.addView(bigButton(known ? "重读一次固件" : "读固件", C_BLUE, v -> bg(() -> {
+        steps.addView(bigButton(known ? "重读一次固件" : "读固件", known ? C_GREY : C_BLUE, v -> bg(() -> {
             Port p = cable();
             TextView out = fwNowView;
             if (p == null) {
@@ -1371,22 +1441,18 @@ public class MainActivity extends Activity {
             identify(out);
         })));
 
-        stepHead(steps, "第 3 步　挑一份新固件",
-                "去刷写页，四个入口：官方原厂 / 开源固件 / 自定义·直链 / 本机已有。"
-                + "有直链的点了当场下，只给网页的开官方刷写页；选完会再问你一次「就选这个？」，点了才回来。");
-        steps.addView(bigButton("去刷写页挑固件", C_BLUE, v -> showTab(1)));
-
-        stepHead(steps, "第 4 步　点「一键刷入」",
-                "点下去先问你备份做好了没有（没备份可以先去备份页）；再说清楚这一份是开着刷（在线升级）"
-                + "还是进更新模式刷；你确认了才动字节。\n全程别拔线、别断电，也别把 App 从后台清掉。");
-        steps.addView(text("刷完电台会自己重启，回到这台就是新固件了。", Theme.sub(), 13));
         body.addView(steps);
 
-        LinearLayout todo = cardH("还要做别的？",
-                "备份：把电台现在的东西整份存到手机里，刷坏了能救回来，第一次先做这个。\n"
-                + "信道：看/改名字、频率、模式，改完写回去。");
-        todo.addView(bigButton("备份电台（第一次先做这个）", C_GREEN, v -> showTab(4)));
-        todo.addView(bigButton("读 / 写信道", C_GREY, v -> showTab(2)));
+        // ---- 入口卡：认完电台，接下来要做哪件事
+        LinearLayout todo = cardH("接下来做哪件事",
+                "· 刷固件：去刷写页挑一份，官方原厂 / 开源固件 / 自定义·直链 / 本机已有 四个入口；选完再问你一次才动手。\n"
+                + "· 备份电台：把现在这颗电台的东西整份存到手机里，刷坏了能救回来，第一次先做这个。\n"
+                + "· 读 / 写信道：看、改名字频率模式，改完写回电台。\n"
+                + "· 卫星：看、改这颗星历表。");
+        todo.addView(bigButton("刷固件", C_GREY, v -> showTab(1)));
+        todo.addView(bigButton(known ? "备份电台（第一次先做这个）" : "备份电台", known ? C_GREEN : C_GREY, v -> showTab(4)));
+        todo.addView(quadRow(bigButton("读 / 写信道", C_GREY, v -> showTab(2)),
+                bigButton("卫星", C_GREY, v -> showTab(3))));
         body.addView(todo);
 
         LinearLayout tip = cardH("怕搞错？记住三句",
@@ -1563,50 +1629,15 @@ public class MainActivity extends Activity {
     }
 
     void tabIdentify() {
-        if (radioMode != null) {
-            String help = (radioDetail == null || radioDetail.isEmpty()
-                    ? "这台电台回话了，型号和固件版本在卡面那行。" : radioDetail)
-                    + (chipUid != null ? "\n\n芯片 UID：" + chipUid : "");
-            if ("更新模式".equals(radioMode)) {
-                help += "\n\n这台停在更新模式：只能刷固件，读不到信道。刷完它会自己重启回正常开机。";
-            } else if (radioMode.startsWith("运行固件 · 支持")) {
-                help += "\n\n在线升级（stub 路线）已经做好了：电台就照现在这样开着，插着线去刷写页点「一键刷入」。";
-            } else {
-                help += "\n\n刷固件不用关机：去刷写页点「一键刷入」（镜像里得带 loader 标记）。";
-            }
-            LinearLayout r = cardH("已识别：" + radioMode, help);
-            r.setBackground(round(Theme.okBg(), 16));
-            String sum = "";
-            if (radioDetail != null) {
-                java.util.regex.Matcher mt = java.util.regex.Pattern
-                        .compile("v[0-9]+\\.[0-9]+[^\\s，]*").matcher(radioDetail);
-                if (mt.find()) sum = "固件 " + mt.group();
-            }
-            if (chipUid != null && chipUid.length() > 8) {
-                sum += (sum.isEmpty() ? "" : " · ") + "芯片 " + chipUid.substring(0, 8) + "…";
-            }
-            if (sum.isEmpty()) sum = "启动时自动认的 · 这条路现在就能用";
-            {
-                TextView rs = text(sum, Theme.txt(), 13);
-                rs.setPadding(0, dp(8), 0, dp(2));
-                r.addView(rs);
-            }
-            if ("更新模式".equals(radioMode)) {
-                r.addView(button("去刷写页 →", v -> showTab(1)));
-            } else if (radioMode.startsWith("运行固件 · 支持")) {
-                r.addView(text("开着电台就能刷：去刷写页点「一键刷入」。", Theme.ok(), 12));
-            } else {
-                r.addView(button("去备份页读信道 →", v -> showTab(2)));
-            }
-            body.addView(r);
-        }
+        // 原来这里还单开一张「已识别」绿卡，跟下面「现在这台能做什么」说的是同一件事：
+        // 版本、芯片、去刷写/去信道的入口现在都并进那张卡了。
         body.addView(capabilityCard());
 
         LinearLayout c = cardH("先认电台，再动手",
                 "三条路依次问：① 更新模式（loader，只能刷）② 调试链路 A5 5A（RadioFoundry 系）"
                         + " ③ CPS 串口协议（原厂/中文优化/OpenDMR，开机就能读信道；OpenDMR 系还能在线升级）。正常开机和更新模式都能认。\n"
                         + "认出来以后，上面那张「现在这台能做什么」会跟着变。");
-        TextView out = text(radioMode == null ? "还没识别。" : "已识别：" + radioMode + "（启动时自动认的）", Theme.sub2(), 12);
+        TextView out = text(radioMode == null ? "还没识别：点下面 ① 静听 3 秒。" : "已经认过了，不用再点。", Theme.sub2(), 12);
         identifyOut = out;
         out.setPadding(0, dp(10), 0, 0);
         c.addView(out);
@@ -1917,7 +1948,8 @@ public class MainActivity extends Activity {
             }
             if (od != null) {
                 radioMode = "运行固件 · OpenDMR 系";
-                chKind = 1; ofKind = OpenFw.KIND_OPENDMR; ofBase = 0;
+                chKind = 1; ofKind = OpenFw.KIND_OPENDMR;
+                ofBase = probeOfBase(p);
                 saveKind(); refreshStatus();
                 famAuto = "OpenDMR 系" + (after(od, "版本：").isEmpty() ? "" : " " + after(od, "版本："));
                 return true;
@@ -2126,8 +2158,11 @@ public class MainActivity extends Activity {
                 + "· 每次打开这一页都会联网取一次最新版本号；镜像不预下，最新版点了那一行才下，旧版要点「挑旧版本」再选；\n"
                 + "· 自定义 / 直链：别人给的、自己编的 .bin，从手机里挑一个，或者粘一个 http/https 直链；\n"
                 + "· 本机已有：手机上已经下好的固件，直接点一行。\n"
-                + "不管从哪进，选完都会再问你一次「就选这个？」，点了才回刷写页。");
-        TextView cur1 = text(target == null ? "现在还没选固件" : "现在选的是：" + target,
+                + "不管从哪进，选完都会再问你一次「就选这个？」，点了才回刷写页。\n"
+                + "选中的那一行后面会标出这份镜像属于哪一族（认不出族就是签名串没找到，可能是自编译或改过的）。");
+        Firmware.Ident idSel = picked != null ? Firmware.identify(picked) : Firmware.identOfCatalog(selFw);
+        TextView cur1 = text(target == null ? "现在还没选固件"
+                        : "现在选的是：" + target + (idSel == null ? "" : "（" + idSel.label + "）"),
                 target == null ? Theme.warn() : Theme.ok(), 15);
         cur1.setTypeface(Typeface.DEFAULT_BOLD);
         cur1.setPadding(0, dp(10), 0, dp(4));
@@ -2137,9 +2172,9 @@ public class MainActivity extends Activity {
         LinearLayout online = new LinearLayout(this);
         online.setOrientation(LinearLayout.HORIZONTAL);
         online.setGravity(Gravity.CENTER_VERTICAL);
-        TextView ost = text(rmanLoading ? "在线清单：正在联网取最新版本…"
-                        : rmanNote.isEmpty() ? "在线清单：还没取" : "在线清单：" + rmanNote,
-                rmanLoading ? Theme.warn() : Theme.sub2(), 12);
+        TextView ost = text(rmanLoading ? "清单：正在联网取最新版本…"
+                        : rmanNote.isEmpty() ? "清单：还没取" : "清单：" + rmanNote,
+                rmanLoading ? Theme.warn() : Theme.sub2(), 11);
         online.addView(ost, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView retry = text("重取", Theme.acc(), 12);
         retry.setPadding(dp(10), dp(2), 0, dp(2));
@@ -2151,15 +2186,10 @@ public class MainActivity extends Activity {
         online.addView(retry);
         c.addView(online);
 
-        Firmware.Ident id = picked != null ? Firmware.identify(picked) : Firmware.identOfCatalog(selFw);
-        if (selFw != null || picked != null) {
-            String fam = id == null ? "这一份认不出族（签名串都没找到，可能是自编译或改过的）"
-                    : "镜像是：" + id.label;
-            c.addView(text(fam, id == null ? Theme.warn() : Theme.ok(), 12));
-        }
+        // 四个入口都是次要动作：一屏只留「② 固件刷入」那一颗红的当主行动
         boolean lz = land();
-        c.addView(quadRow(bigButton("官方原厂", C_BLUE, v -> openPicker("official")),
-                bigButton("开源固件", C_BLUE, v -> openPicker("open"))));
+        c.addView(quadRow(bigButton("官方原厂", C_GREY, v -> openPicker("official")),
+                bigButton("开源固件", C_GREY, v -> openPicker("open"))));
         c.addView(quadRow(bigButton(lz ? "自定义" : "自定义 / 直链", C_GREY, v -> openPicker("custom")),
                 bigButton("本机已有", C_GREY, v -> openPicker("local"))));
 
@@ -2185,12 +2215,13 @@ public class MainActivity extends Activity {
         }
 
         // ---------- ② 固件刷入 ----------
-        LinearLayout one = cardH(land() ? "② 固件刷入"
-                        : "② 固件刷入" + (target == null ? "" : " · " + shortName(target, 20)),
+        LinearLayout one = cardH("② 固件刷入",
                 "点「一键刷入」以后：先要你确认这台的程序区（1 MB）和整片（16 MB）都备份过了 —— 没存过就先把人引到备份页；再说清楚这一份走哪条路；你点了确认才动字节。\n"
                 + "在线升级：电台照现在这样开着，不用关机、不用按键；只写变了的扇区，屏幕会黑一下、按键暂时没反应。\n"
                 + "更新模式：关机 → 按住 PTT+SK1（PTT 下面那个侧键）→ 开机，绿 LED 亮、屏幕黑。\n"
-                + "全程别拔线、别断电，也别把 App 从后台清掉。真出事还能进更新模式救回来。");
+                + "全程别拔线、别断电，也别把 App 从后台清掉。真出事还能进更新模式救回来。\n\n"
+                + "下面那个「改用 …」是干嘛的：内置的宝锋原厂没带在线升级，只能进更新模式刷；"
+                + "手机上要是有别的带 loader 的镜像，点它会换成那一份，就能开着电台刷。", true);
         if (target == null) {
             TextView tl = text("还没选固件：先点上面四个里的一个", Theme.warn(), 15);
             tl.setTypeface(Typeface.DEFAULT_BOLD);
@@ -2221,8 +2252,7 @@ public class MainActivity extends Activity {
         // 内置原厂不带在线升级：本机要是有一份带 loader 的，给条换路的快捷入口
         final File mk = picked == null && !um && radioMode != null ? bestMarkedLocal() : null;
         if (mk != null && cur != null && cur.asset != null) {
-            one.addView(text("小提示：本机「" + mk.getName() + "」带 loader，能开着电台刷。", Theme.warn(), 12));
-            one.addView(bigButton("改用 " + mk.getName(), C_GREY, v -> bg(() -> {
+            one.addView(bigButton("改用 " + shortName(mk.getName(), 26), C_GREY, v -> bg(() -> {
                 try {
                     byte[] d = readAll(mk);
                     picked = d;
@@ -2236,7 +2266,8 @@ public class MainActivity extends Activity {
                 }
             })));
         }
-        one.addView(bigButton(target == null ? "先选固件" : "一键刷入 · " + shortName(target, 18), C_GREEN, v -> {
+        one.addView(bigButton(target == null ? "先选固件" : "一键刷入 · " + shortName(target, 18),
+                target == null ? C_GREY : C_RED, v -> {
             if (picked == null && Firmware.byId(selFw) == null) {
                 say("还没选固件：先点上面四个里的一个");
                 showTab(1);
@@ -2249,7 +2280,7 @@ public class MainActivity extends Activity {
         String bkLine = "底稿：程序区 " + (bp ? hhmm(bkProgAt) + " ✓" : bkProgAt > 0 ? "文件不在了" : flashNoRead ? "还没存（走慢通道）" : "还没存")
                 + " · 整片 " + (bf ? hhmm(bkFlashAt) + " ✓" : bkFlashAt > 0 ? "文件不在了" : flashNoRead ? "还没存（走慢通道）" : "还没存")
                 + ((bp && bf) ? "" : "　→ 点这里去备份");
-        TextView bkv = text(bkLine, (bp && bf) ? Theme.sub() : C_RED, 12);
+        TextView bkv = text(bkLine, (bp && bf) ? Theme.sub() : Theme.red(), 12);
         bkv.setPadding(dp(4), dp(10), 0, 0);
         bkv.setOnClickListener(x -> showTab(4));
         one.addView(bkv);
@@ -2295,6 +2326,9 @@ public class MainActivity extends Activity {
         String ext = dot > 0 ? n.substring(dot) : "";
         String base = dot > 0 ? n.substring(0, dot) : n;
         String keep = base.substring(0, Math.max(4, max - ext.length() - 1));
+        // 别把名字截在「.」上，截成 OpenDMR-0.12.…bin 这种看着像坏了
+        while (keep.length() > 4 && (keep.endsWith(".") || keep.endsWith("-") || keep.endsWith("_")))
+            keep = keep.substring(0, keep.length() - 1);
         return keep + "…" + ext;
     }
 
@@ -2481,6 +2515,7 @@ public class MainActivity extends Activity {
         lockDone = 0;
         lockTotal = 0;
         lockStartAt = System.currentTimeMillis();
+        lockLastUi = 0;
         if (lock == null) return;
         ui(() -> {
             lockTag.setText(tag);
@@ -2502,6 +2537,7 @@ public class MainActivity extends Activity {
             lockActRun = () -> {
                 lockCancel = true;
                 lockPct.setText("正在停……别再点");
+                say("用户点了停止：置位 lockCancel");
             };
             lock.setVisibility(View.VISIBLE);
             lock.postDelayed(() -> {           // 三秒半还没进度：多半电台没回话，直接说出来
@@ -2517,6 +2553,12 @@ public class MainActivity extends Activity {
         lockDone = done;
         lockTotal = total;
         if (lock == null) return;
+        // 串口一帧只有几百字节，一秒能来七八次。每帧都往主线程塞一次刷新，主线程会被喂死，
+        // 表现就是「备份跑起来以后「停止」怎么点都没反应」。这里限到 4 次/秒，点停止立刻能进。
+        long now = System.currentTimeMillis();
+        if (done < total && now - lockLastUi < 250) return;
+        lockLastUi = now;
+        if (lockCancel) return;             // 已经点了停止：别再刷进度去盖掉「正在停……」
         final int pct = (int) Math.min(1000, done * 1000 / Math.max(1, total));
         final long sec = etaSec(done, total);
         final String txt = Firmware.pretty((int) done) + " / " + Firmware.pretty((int) total)
@@ -2543,6 +2585,7 @@ public class MainActivity extends Activity {
     }
 
     long lockStartAt;
+    long lockLastUi;
 
     /** 结束（ok=true 走完成卡，false 走失败卡）。任何线程可调。 */
     void lockEnd(String tag, String title, String body, boolean ok, Runnable after) {
@@ -2766,7 +2809,7 @@ public class MainActivity extends Activity {
                 : flashNoRead ? "· 程序区（约 1 MB）：还没存（这台调试链路关着，得走 CPS 慢通道，约几分钟）\n"
                 : "· 程序区（约 1 MB）：还没存\n");
         if (hasFlash) miss.append("· 整片：已存\n");
-        else if (flashNoRead) miss.append("· 整片（约 16 MB）：还没存（走慢通道，约十几分钟，一样能存）\n");
+        else if (flashNoRead) miss.append("· 整片（约 16 MB）：还没存（走慢通道，约一小时，一样能存）\n");
         else miss.append("· 整片（约 16 MB，按芯片实际容量）：还没存\n");
         String goneNote = bkGone()
                 ? "\n注意：上次存过底稿，但文件已经不在手机里了（被删了、清了缓存、或者换了手机）。那份不算数，重新存一份再刷。\n"
@@ -2776,7 +2819,7 @@ public class MainActivity extends Activity {
                 .setMessage("你这台电台里的程序区（约 1 MB）和整片（约 16 MB）是这台机器独一份的：序列号、型号校准、出厂参数都在里面。\n\n"
                         + "刷进去一覆盖，原来的样子就没了。这一点谁都没法帮你找回来 —— 官方不按序列号补发原厂镜像，别人手里的同型号 bin 也不是你这台的。\n\n"
                         + "现在：\n" + miss
-                        + (flashNoRead ? "\n· 这台调试链路关着，备份会走 CPS 慢通道：程序区约几分钟，整片约十几分钟，能存下来的都值得存；\n"
+                        + (flashNoRead ? "\n· 这台调试链路关着，备份会走 CPS 慢通道：程序区约几分钟，整片约一小时，能存下来的都值得存；\n"
                         : "\n· 「备份程序区」约 1 分钟，「备份整片」约 12 分钟（原厂固件只能读码表）；\n")
                         + goneNote
                         + "· 已经把这台备份到电脑、或者卖家给过你这台的原厂 bin，点左下「已经备份过了」。")
@@ -4326,7 +4369,7 @@ public class MainActivity extends Activity {
         LinearLayout solo = cardH("单独备份",
                 "程序区和整片不是日常要备份的东西，收进二级菜单，免得跟上面两个混着点错。\n"
                 + "· 备份程序区：约 1 MB，只有调试链路或 CPS 读命令肯给的时候能读。\n"
-                + "· 备份整片：按芯片容量读满（16 MB 约 25 分钟），救砖就靠它。\n"
+                + "· 备份整片：按芯片容量读满（16 MB 半小时到 1 小时，看串口快慢），救砖就靠它。\n"
                 + "族是「" + famOf() + "」：菜单里会先写清这一族哪条通、哪条八成读不动。");
         solo.addView(bigButton("选一项来备份 · 程序区 / 整片", C_BLUE, v -> pickSoloBackup()));
         body.addView(solo);
@@ -4575,9 +4618,9 @@ public class MainActivity extends Activity {
         items.add(new MenuItem("备份程序区 · 约 1 MB",
                 "只读 MCU 程序区那 1 MB，救「刷一半断电」这种。\n" + way,
                 C_BLUE, () -> preBackup("程序区", () -> doBackupProgram(1024))));
-        items.add(new MenuItem("备份整片 · 16 MB · 约 25 分钟",
+        items.add(new MenuItem("备份整片 · 16 MB · 半小时到 1 小时",
                 "按电台报的芯片容量整片读满，含引导、校准、程序区、码表，救砖就靠它。\n"
-                + "16 MB 机型大约 25 分钟，中途别抜线、别退出；点「停止」整份作废，不留半截文件。\n" + way,
+                + "16 MB 机型按串口快慢要 25–60 分钟（这版固件一次只肯给 512 字节），中途别抜线、别退出；点「停止」整份作废，不留半截文件。\n" + way,
                 C_BLUE, () -> preBackup("整片", this::doBackupWholeFlash)));
         menuSheet("单独备份哪一块？",
                 "这两样都不是日常要备份的东西，只有救砖、刷坏、换固件前才用。随便改信道用上面「备份信道」就够。",
@@ -5144,20 +5187,47 @@ public class MainActivity extends Activity {
         // 0x700000 排前面且用 >=：两个基址都“像信道”时按新构建选（写入口 0x700000 才是真的，
         // 0 那一份是原厂码表留下来的旧拷贝，写它电台根本不认）
         for (int b : new int[]{0, 0x700000}) {
-            int sc = -1;
-            try {
-                byte[] r = dl.cpsRead(1, b + 0x3790, OpenFw.CH_SIZE, 2);
-                if (r != null && r.length >= OpenFw.CH_SIZE) sc = chScore(r);
-            } catch (Throwable t) {
-                say("  码表基址试 0x" + Integer.toHexString(b) + "：" + t.getMessage());
+            int sc = -1, hit = 0;
+            // 只试第 1 条不够：第 1 条被用户删掉（整条 FF）时这一处必然「不像信道」，
+            // 于是两个基址都判 0 分，回落到 0 全靠运气。前 4 条里有一条像就算这一边有码表。
+            for (int k = 0; k < 4; k++) {
+                int off = 0x3790 + OpenFw.CH_SIZE * k;
+                try {
+                    byte[] r = dl.cpsRead(1, b + off, OpenFw.CH_SIZE, 2);
+                    if (r != null && r.length >= OpenFw.CH_SIZE) {
+                        int s1 = chScore(r);
+                        if (s1 > sc) sc = s1;
+                        if (s1 > 0) hit++;
+                    }
+                } catch (Throwable t) {
+                    say("  码表基址试 0x" + Integer.toHexString(b) + "：" + t.getMessage());
+                    break;
+                }
             }
-            say("  码表基址试 0x" + Integer.toHexString(b) + " → " + (sc < 0 ? "不像信道" : "像信道（" + sc + "）"));
+            say("  码表基址试 0x" + Integer.toHexString(b) + " → "
+                    + (sc < 0 ? "前 4 条都不像信道" : "前 4 条里 " + hit + " 条像信道（最好 " + sc + "）"));
             if (sc > bestScore) { bestScore = sc; best = b; }
         }
         if (bestScore < 0) { best = 0; say("两个基址都不像信道，先按 0 处理"); }
         cpBaseOff = best;
         say("码表基址 0x" + Integer.toHexString(best));
         return best;
+    }
+
+    /**
+     * 信道页、刷写页、备份页必须用同一颗基址：备份走的是 cpBaseOf（会探 0 / 0x700000），
+     * 信道页以前写死 0，于是「备份读得到、信道页读出来一片空槽」——读错地方只是难看，
+     * 写到错地方就是事故，所以这里统一走探测。
+     */
+    int probeOfBase(Port p) {
+        for (int i = 0; i < 2; i++) {
+            try { return cpBaseOf(new DebugLink(p, 2200)); }
+            catch (Throwable t) {
+                if (i == 1) say("码表基址没探成（" + t.getMessage() + "），先按 0 走");
+                try { Thread.sleep(300); } catch (InterruptedException ignored) { }
+            }
+        }
+        return 0;
     }
 
     /** 一条 56 字节记录像不像信道：收发频率都得落在 30 MHz–1 GHz，名字得是可读字符。 */
@@ -5217,13 +5287,23 @@ public class MainActivity extends Activity {
         if (area == 2 && cpsChunk2 > 0) return cpsChunk2;
         if (area != 2 && cpsChunk > 0) return cpsChunk;
         int c;
+        DebugLink dl = new DebugLink(p, 3000);
         try {
-            c = new DebugLink(p, 3000).probeChunk(area);
+            java.util.List<String> note = new java.util.ArrayList<>();
+            c = dl.probeChunk(area, note);
+            for (String n : note) say("  " + n);
         } catch (Throwable t) {
             say("试大块读没成：" + t.getMessage());
             c = 256;
         }
         if (c <= 0) c = 256;
+        // 一档比 512 大，就得先证明它读得对：同一段跟 512 各读一遍，逐字节比。
+        // 快是好事，快而错位是灾难——不一致就老老实实退回 512。
+        if (c > 512) {
+            boolean same = dl.chunkMatches(area, 0, 8192, c, 512);
+            say(same ? "  大块自校验通过：和 512 分块逐字节一致" : "  大块自校验不一致 → 退回 512（慢但不读错）");
+            if (!same) c = 512;
+        }
         if (area == 2) cpsChunk2 = c; else cpsChunk = c;
         say("这台 CPS 区 " + area + " 一次能读 " + c + " 字节");
         return c;
@@ -5309,16 +5389,28 @@ public class MainActivity extends Activity {
      * 块大小先试到最大，读回来的短一截就按实际长度往后挪；连读两次都不给才报错。
      */
     byte[] readFlashCps(Port p, int area, int base, int total, Prog cb) throws FlashError {
+        quietBulk = true;              // 整片读期间不记每一帧，只管进度和出错
+        try {
+            return readFlashCpsBulk(p, area, base, total, cb);
+        } finally {
+            quietBulk = false;
+        }
+    }
+
+    byte[] readFlashCpsBulk(Port p, int area, int base, int total, Prog cb) throws FlashError {
         DebugLink dl = new DebugLink(p, 3000);
         int chunk = cpsChunkOf(p);
+        long t0 = System.currentTimeMillis();
         byte[] out = new byte[total];
-        int done = 0, miss = 0;
+        int done = 0, miss = 0, fastMiss = 0;
         while (done < total) {
             if (lockCancel) throw new FlashError("你自己点了停止，这次什么都没存");
             int want = Math.min(chunk, total - done);
             byte[] part = null;
             try {
-                part = dl.readRange(area, base + done, want);
+                // 先走不清缓冲的快路径；它自己校验首字节和长度，不对就返回 null，再退回慢路径
+                part = dl.readRangeFast(area, base + done, want);
+                if (part == null) { fastMiss++; part = dl.readRange(area, base + done, want); }
             } catch (FlashError e) {
                 if (want <= 256) throw e;
                 // 大块不成：这一块退回 256 再试，同时把「这台能一次读多长」永久调小 ——
@@ -5341,10 +5433,14 @@ public class MainActivity extends Activity {
             System.arraycopy(part, 0, out, done, use);
             done += use;
             if (cb != null) cb.at(done, total);
-            if (done % 0x10000 < chunk || done >= total) {
-                say("  读到 " + (done / 1024) + " / " + (total / 1024) + " KB");
+            if (done % 0x20000 < chunk || done >= total) {       // 每 128 KB 报一次，既看得出快慢也不刷瀑布
+                long ms = System.currentTimeMillis() - t0;
+                long kbs = ms <= 0 ? 0 : (long) done * 1000 / ms / 1024;
+                say("  读到 " + (done / 1024) + " / " + (total / 1024) + " KB（平均 " + kbs + " KB/s，"
+                        + "每帧 " + chunk + " 字节）");
             }
         }
+        if (fastMiss > 0) say("  快路径有 " + fastMiss + " 帧没对上，都退回慢路径补齐了");
         // 区 1 的 0x7590–0x75FF 是电台在回包里替换掉的"活 VFO"，大块读会把它带进来。
         // 想拿到 flash 里的原字节，得按 32 字节一条读这一小段，再把它们贴回去。
         if (area == 1 && base <= 0x7590 && base + total >= 0x7600) {
@@ -5551,21 +5647,31 @@ public class MainActivity extends Activity {
         if (p == null) { say("线没通，插好再来"); lockNoRadio("整机备份", this::backupWhole); return; }
         say("整机备份：先看这台能读什么……");
         lockOpen("正在备份 · 别动线", "正在整机备份",
-                "能读的全读一遍再打包，可能要十几分钟。别拔线、别切 App、别人为关机。");
+                "能读的全读一遍再打包（16 MB 约一小时，这版固件一次只肯给一小段）。别拔线、别切 App、别人为关机。");
         DebugLink dl = new DebugLink(p, 2000);
         byte[] flash = null;
         int kb = chipKb(p, dl);
         if (kb <= 0) say("两条路都问不到芯片容量，跳过整片，只存码表");
         if (kb > 0 && kb <= 32768) {
             try {
-                say("读整片 " + kb + " KB，约十几分钟，别断电……");
+                say("读整片 " + kb + " KB，按实测速度要半小时上下，别断电……");
                 flash = useCps()
                         ? readFlashCps(p, 1, 0, kb * 1024, this::lockAt)
                         : readWithProgress(dl, 0x03000000, kb * 1024, this::lockAt);
                 say("整片读到 " + flash.length + " 字节");
             } catch (FlashError e) {
+                String why = e.getMessage() == null ? "" : e.getMessage();
+                if (why.contains("停止")) {
+                    // 用户自己按了停止：这是一次明确的中止，不能接着"只存码表"糊一份半截包出来
+                    say("你点了停止：整机备份中止，这次什么都不存");
+                    lockEnd("已停止", "这次什么都没存",
+                            "点「停止」时整片还没读完。为了不留一个半截的包，这次一个字节都没写。\n\n"
+                                    + "想存就再来一次（16 MB 大约一小时，中途别拔线）。电台一点都没动。",
+                            false, () -> backupWhole());
+                    return;
+                }
                 if (dbgClosed(e)) {
-                    say("整片没读动：" + e.getMessage() + "——这台不带调试链路，只存码表");
+                    say("整片没读动：" + why + "——这台不带调试链路，只存码表");
                     flashNoRead = true;
                     getSharedPreferences("dm32", MODE_PRIVATE).edit().putBoolean("flashNoRead", true).apply();
                 } else {
@@ -5588,6 +5694,11 @@ public class MainActivity extends Activity {
                     "这台的程序区和信道都没读出来：多半是固件把调试通道关着，而且串口没认到电台（正常开机、线插到底再试）。", false, null);
             return;
         }
+
+        // 码表这块正常是 32 KB（区 1 的 0–0x8000）。只读到一半必须说清楚：
+        // 半截码表拿去写回，等于拿残缺数据盖电台，比压根没备份更糟。
+        final boolean cpShort = cp != null && cp.length < 0x8000;
+        if (cpShort) say("码表只读到 " + cp.length + " 字节（正常 32768），这份不完整，不能拿去写回");
 
         // 官方备份里除了整片和码表，还有两小块：区 9 的 radio-info 和区 10 的安全寄存器。
         // 它们不占多少时间，却是"这台机器独一份"的凭据，一并收进包里。
@@ -5653,14 +5764,17 @@ public class MainActivity extends Activity {
                     + (radioInfo != null ? "radio-info + " : "") + (security != null ? "安全寄存器 + " : "")
                     + "backup.json + info.txt + README.txt");
             if (flash != null) markBackup("whole", zn, size);
-            if (cp != null) markBackup("cp", zn, size);
-            lockEnd("备份完成", "整机已经打包存好",
+            if (cp != null && !cpShort) markBackup("cp", zn, size);
+            lockEnd(cpShort ? "备份不全" : "备份完成", cpShort ? "码表只读到一半" : "整机已经打包存好",
                     "文件：" + zn + "\n大小：" + Firmware.pretty((int) size)
                             + "\n包里：" + (flash != null ? "整片 + " : "") + (cp != null ? "码表 + " : "")
                             + (radioInfo != null ? "radio-info + " : "") + (security != null ? "安全寄存器 + " : "")
                             + "清单和说明"
                             + "\n存到：" + zw
-                            + "\n\n以后要写回：备份页「从备份写回码表」里勾要写的那几块。", true, () -> showTab(1));
+                            + (cpShort ? "\n\n⚠ 码表只读到 " + cp.length + " 字节（正常 32768）：串口这次掉了包。"
+                            + "这份存着看可以，别拿它写回电台。拔插一次线再备份一遍。"
+                            : "\n\n以后要写回：备份页「从备份写回码表」里勾要写的那几块。"),
+                    !cpShort, cpShort ? (Runnable) null : () -> showTab(1));
         } catch (Exception e) {
             say("打包失败：" + e.getMessage());
         }
@@ -5815,7 +5929,7 @@ public class MainActivity extends Activity {
                         + (chSum[1].isEmpty() ? "" : "：\n" + chSum[1])
                         + "\n\n信息卡（同目录 " + cardName + "）里记了这台机型、固件版本、SHA-256，以后一眼能分清是哪台存的。"
                         + (flashNoRead
-                        ? "\n程序区/整片：这台调试链路关着，得走 CPS 慢通道（几分钟到十几分钟），一样能存。"
+                        ? "\n程序区/整片：这台调试链路关着，得走 CPS 慢通道（几分钟到一小时），一样能存。"
                         : "\n程序区/整片：调试链路是通的，点「单独备份」就能存，几分钟。")
                         + radioIdleTip(), true, null);
         Codeplug.Table t = Codeplug.parse(all);
@@ -6142,6 +6256,8 @@ public class MainActivity extends Activity {
     byte[] wxImg;                     // WaveX 信道区整片映像
     java.util.List<WaveX.Rec> wxList;
     LinearLayout chBox;
+    EditText chSearch;                 // 信道表上的筛输入框
+    String chFilter = "";              // 当前筛的内容（换页保留）
 
     void tabChannels() {
         familyCard("信道");
@@ -6173,8 +6289,32 @@ public class MainActivity extends Activity {
                     ? "读完已经把串口放开。收尾时串口反复出错，重启命令没发出去；先按一下任意键，还停着再关机开。"
                     : "读完已经把串口放开。这版固件没有重启命令，按一下电台任意键就能退出「PC 连接」画面。"))));
         })));
-        c.addView(bigButton("② 写入电台 · 按 " + famOf() + " 写", C_GREEN,
+        c.addView(bigButton("② 写入电台 · 按 " + famOf() + " 写", C_RED,
                 v -> confirmWriteChannels()));
+        // 一张表几十上百条，先给一条「筛一下」：输名字、频率或编号都行，清空就恢复
+        EditText sf = new EditText(this);
+        sf.setHint("筛一下：名称 / 频率 / 编号（留空 = 全显示）");
+        sf.setTextSize(13);
+        sf.setTextColor(Theme.txt());
+        sf.setHintTextColor(Theme.sub3());
+        sf.setSingleLine(true);
+        sf.setBackground(round(Theme.inner(), 10));      // 跟卡片协调，不用系统那条下划线
+        sf.setPadding(dp(12), dp(10), dp(12), dp(10));
+        sf.setText(chFilter);
+        sf.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            public void afterTextChanged(android.text.Editable e) {
+                String v = e == null ? "" : e.toString();
+                if (v.equals(chFilter)) return;
+                chFilter = v;
+                renderChannels();
+            }
+        });
+        chSearch = sf;
+        c.addView(sf, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         chBox = new LinearLayout(this);
         chBox.setOrientation(LinearLayout.VERTICAL);
         chBox.setPadding(0, dp(10), 0, 0);
@@ -6193,7 +6333,7 @@ public class MainActivity extends Activity {
             if (p == null) return;
             if (chKind != 1 && chKind != 3) { say("先在上面读一次信道，让它认出是 OpenDMR 还是 RadioFoundry。"); return; }
             try {
-                int base = chKind == 3 ? ofBase : 0;
+                int base = ofBase;
                 say("开始读联系人表（24 KB，按 256 字节一段）……");
                 ctList = Cps.contacts(p, base, (d, t) -> { if (d % 4096 == 0 || d == t) say("  " + d + "/" + t); });
                 say("读出 " + ctList.size() + " 个联系人");
@@ -6217,7 +6357,7 @@ public class MainActivity extends Activity {
             if (chKind != 1 && chKind != 3) { say("先在上面读一次信道，确认固件族。"); return; }
             if (p == null) { say("先插线、允许 USB，再读。"); return; }
             try {
-                rlList = Cps.rxLists(p, chKind == 3 ? ofBase : 0,
+                rlList = Cps.rxLists(p, ofBase,
                         (d, t) -> { if (d % 8 == 0 || d == t) say("  第 " + d + "/" + t + " 条"); });
                 say("读出 " + rlList.size() + " 个接收组");
                 showRxLists();
@@ -6239,7 +6379,7 @@ public class MainActivity extends Activity {
             if (chKind != 1 && chKind != 3) { say("先在上面读一次信道，确认固件族。"); return; }
             if (p == null) { say("先插线、允许 USB，再读。"); return; }
             try {
-                dtList = Cps.dtmfContacts(p, chKind == 3 ? ofBase : 0);
+                dtList = Cps.dtmfContacts(p, ofBase);
                 say("读出 " + dtList.size() + " 个 DTMF 联系人");
                 showDtmf();
             } catch (FlashError e) {
@@ -6260,7 +6400,7 @@ public class MainActivity extends Activity {
             if (chKind != 1 && chKind != 3) { say("先读一次信道，确认固件族。"); return; }
             if (p == null) { say("先插线、允许 USB，再读。"); return; }
             try {
-                znList = Cps.zones(p, chKind == 3 ? ofBase : 0);
+                znList = Cps.zones(p, ofBase);
                 say("读出 " + znList.size() + " 个区域");
                 showZones();
             } catch (FlashError e) {
@@ -6452,8 +6592,9 @@ public class MainActivity extends Activity {
                 radioMode = "运行固件 · OpenDMR 系";
                 refreshStatus();
                 ofKind = OpenFw.KIND_OPENDMR;
-                ofBase = 0;
+                ofBase = probeOfBase(p);
                 saveKind();
+                say("码表基址 0x" + Integer.toHexString(ofBase) + "（跟备份同一套探测）");
                 java.util.List<OpenFw.Ch> list = OpenFw.list(p, ofKind, ofBase,
                         (d, tot) -> { if (d % 8 == 0 || d == tot) say("  信道 " + d + "/" + tot); });
                 ofList = list;
@@ -6513,12 +6654,24 @@ public class MainActivity extends Activity {
         String what = chKind == 2 ? "WaveX 自己的信道区（48 扇区，只写变了的扇区）"
                 : chKind == 0 ? "原厂码表那一页（4 KB 整页）"
                 : "OpenGD77 码表（" + ofList.size() + " 条，逐条比对）";
+        // 写之前先把「这次到底会动什么」摊开：改了几条、几条原样、有没有空的
+        String diff = "";
+        if (chKind == 1 || chKind == 3) {
+            int touched = 0;
+            for (OpenFw.Ch c : ofList) if (c.dirty) touched++;
+            diff = "\n· 这次会改 " + touched + " 条，另外 " + (ofList.size() - touched) + " 条原样不动";
+            if (touched == 0) diff += "（现在一条都没改过，点下去也不会写任何字节）";
+        } else if (chKind == 0) {
+            diff = "\n· 这一页 4 KB 整页比对：和电台里一样就一个字节都不写";
+        } else {
+            diff = "\n· 整片按扇区比对：只写和电台不一样的那几块";
+        }
         String tail = chKind == 0 || chKind == 2
                 ? "写完只放开串口（这一族没有重启命令，可能要手动关一下再开）。"
                 : "写完按这台固件的方式让它重启。";
         themed()
                 .setTitle("把信道写进电台？")
-                .setMessage("会写：" + what + "。\n\n"
+                .setMessage("会写：" + what + "。" + diff + "\n\n"
                         + "· 写之前先把电台现在的信道读出来存一份到「" + bkWhere() + "」，写坏了拿它回；\n"
                         + "· 只有真变了的扇区才写，不盲写；每条写完回读逐字节比对；\n"
                         + "· " + tail)
@@ -6795,12 +6948,34 @@ public class MainActivity extends Activity {
     /** 名字空着的记录还是要显示出来（电台里确实有没起名的信道）。 */
     static String nmText(String name) { return name == null || name.trim().isEmpty() ? "（未命名）" : name; }
 
-    void chTable(java.util.List<String[]> rows, java.util.List<Runnable> taps) {
+    void chTable(java.util.List<String[]> allRows, java.util.List<Runnable> allTaps) {
         chBox.removeAllViews();
-        if (rows.isEmpty()) {
+        if (allRows.isEmpty()) {
             chBox.addView(text("没有可显示的信道。", Theme.warn(), 12));
             return;
         }
+        // 筛：名称 / 频率 / 编号任意对得上就留；筛空了不报错，只说清怎么恢复
+        final String q = chFilter == null ? "" : chFilter.trim().toLowerCase(Locale.US);
+        java.util.List<String[]> rows = allRows;
+        java.util.List<Runnable> taps = allTaps;
+        if (!q.isEmpty()) {
+            java.util.List<String[]> fr = new java.util.ArrayList<>();
+            java.util.List<Runnable> ft = new java.util.ArrayList<>();
+            for (int i = 0; i < allRows.size(); i++) {
+                String[] f = allRows.get(i);
+                String hay = (f[0] + " " + f[1] + " " + f[2] + " " + f[3] + " " + f[5]).toLowerCase(Locale.US);
+                if (hay.contains(q)) { fr.add(f); ft.add(allTaps.get(i)); }
+            }
+            if (fr.isEmpty()) {
+                chBox.addView(text("没有名称、频率或编号里有「" + chFilter.trim() + "」的信道。把上面的筛清空就全回来。",
+                        Theme.warn(), 12));
+                return;
+            }
+            rows = fr;
+            taps = ft;
+        }
+        final java.util.List<String[]> showRows = rows;
+        final java.util.List<Runnable> showTaps = taps;
         int avail = chBox.getWidth() - dp(12);
         if (avail > 0) chPx = avail;
         boolean l = land();
@@ -6815,9 +6990,9 @@ public class MainActivity extends Activity {
         more.setPadding(dp(8), dp(12), dp(8), dp(12));
         chBox.addView(more);
         int[] from = {0};
-        more.setOnClickListener(v -> chChunk(list, rows, taps, from, more));
-        chChunk(list, rows, taps, from, more);
-        if (avail <= 0) chBox.post(() -> chTable(rows, taps)); // 量到宽度后重画一次
+        more.setOnClickListener(v -> chChunk(list, showRows, showTaps, from, more));
+        chChunk(list, showRows, showTaps, from, more);
+        if (avail <= 0) chBox.post(() -> chTable(showRows, showTaps)); // 量到宽度后重画一次
     }
 
     /** 开放固件码表（OpenDMR / RadioFoundry 共用）：chKind 1 和 3 都走这里。 */
@@ -6829,11 +7004,34 @@ public class MainActivity extends Activity {
             return;
         }
         String fam = ofKind == OpenFw.KIND_RF ? "RadioFoundry" : "OpenDMR";
-        chBox.addView(text(fam + " · 基址 0x" + Integer.toHexString(ofBase) + " · 共 "
-                + ofList.size() + " 条 · 点一行改", Theme.sub2(), 11));
+        int maxNo = 0, blank = 0, prev = 0, bad = 0;
+        for (OpenFw.Ch c : ofList) {
+            if (c.number > maxNo) maxNo = c.number;
+            if (c.number > prev + 1) blank += c.number - prev - 1;
+            if (c.bad) bad++;
+            prev = c.number;
+        }
+        chBox.addView(text(fam + " · 基址 0x" + Integer.toHexString(ofBase) + " · 共 " + ofList.size()
+                + " 条 · 编号 1–" + maxNo + (blank > 0 ? " · 空槽 " + blank : "")
+                + (bad > 0 ? " · 读歪 " + bad : "")
+                + " · 点一行改", Theme.sub2(), 11));
         java.util.List<String[]> rows = new java.util.ArrayList<>();
         java.util.List<Runnable> taps = new java.util.ArrayList<>();
+        int last = 0;
         for (final OpenFw.Ch c : ofList) {
+            // 删过的那几号还留着空位：补一行灰的，别让编号跳着看着像丢了数据
+            for (int g = last + 1; g < c.number; g++) {
+                final int slot = g;
+                rows.add(new String[]{String.valueOf(slot), "（空槽）", "—", "—", "", "", ""});
+                taps.add(() -> say("第 " + slot + " 号槽位是空的：位图那一位没置位，电台里没有这一条。"));
+            }
+            last = c.number;
+            if (c.bad) {
+                rows.add(new String[]{String.valueOf(c.number), "（读歪了）", "—", "—", "", "", "点这行看怎么办"});
+                taps.add(() -> say("第 " + c.number + " 号：位图说这一条在用，可读回来解不出频率（串口偶尔会掉一个包）。"
+                        + "数据多半还在，点上面「① 读取信道表」再读一遍就行。"));
+                continue;
+            }
             String tone = c.rxTone.isEmpty() && c.txTone.isEmpty() ? "无"
                     : c.rxTone + "/" + (c.txTone.isEmpty() ? "无" : c.txTone);
             String extra = (OpenFw.digital(c.kind, c.mode) ? "CC" + c.colour + "/TS" + c.slot + " " : "")
@@ -7115,7 +7313,7 @@ public class MainActivity extends Activity {
             bg(() -> {
                 Port p = port != null ? port : cable();
                 if (p == null) return;
-                int base = chKind == 3 ? ofBase : 0;
+                int base = ofBase;
                 if (!saveSector(p, base + Cps.LISTS + l.index * Cps.LIST_SIZE)) return;
                 try {
                     Cps.writeRxList(p, base, l);
@@ -7499,13 +7697,33 @@ public class MainActivity extends Activity {
         final Spinner a1F = a1, a2F = a2, roleF = sf[0], frameF = sf[1], inbF = sf[2], hangF = sf[3],
                 ccSetF = sf[4], ccOutF = sf[5];
 
+        // 删除不放系统按钮栏（系统按钮只留「取消 / 保存到电台」两个），
+        // 改成表单最上面一行红字：真要删的人会看到它，随手点的人不会误触。
+        final AlertDialog[] dlgRef = new AlertDialog[1];
+        LinearLayout shell = new LinearLayout(this);
+        shell.setOrientation(LinearLayout.VERTICAL);
+        TextView delRow = text("删除这条（第 " + c.number + " 条）", Theme.red(), 13);
+        delRow.setGravity(Gravity.END);
+        delRow.setPadding(dp(6), dp(4), dp(6), dp(10));
+        delRow.setOnClickListener(v -> {
+            AlertDialog cur = dlgRef[0];
+            if (cur != null) cur.dismiss();
+            confirmDeleteChannel(c);
+        });
+        shell.addView(delRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        shell.addView(f.view(), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         AlertDialog dlg = themed()
                 .setTitle((rf ? "RadioFoundry" : "OpenDMR") + " 信道 " + c.number)
-                .setView(scroll(f.view()))
+                .setView(scroll(shell))
                 .setNegativeButton("取消", null)
                 .setPositiveButton("保存到电台", null)
                 .create();
-        dlg.setOnShowListener(d -> dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        dlgRef[0] = dlg;
+        dlg.setOnShowListener(d -> {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             OpenFw.Ch w = c.copy();
             w.name = name.getText().toString();
             int rx = Codeplug.mhzToHz(ft[0].getText().toString()), tx = Codeplug.mhzToHz(ft[1].getText().toString());
@@ -7584,9 +7802,68 @@ public class MainActivity extends Activity {
                     say("写入出错：" + t);
                 }
             });
-        }));
+            });
+        });
         dlg.show();
         sizeDialog(dlg);
+    }
+
+    /** 删一条之前先问：这族固件「有没有这条」看位图 + 记录全 FF 两处，两处都得动才算真删。 */
+    void confirmDeleteChannel(OpenFw.Ch c) {
+        themed()
+                .setTitle("删掉第 " + c.number + " 条？")
+                .setMessage("「" + (c.name == null || c.name.isEmpty() ? "（无名）" : c.name) + "」  "
+                        + c.freqText() + "\n\n"
+                        + "删法是这台固件自己的：bank 位图里那一位清 0，这条 56 字节整条写成 0xFF，"
+                        + "固件就把这个编号当成从没写过。\n\n"
+                        + "删之前先把这条所在的 4 KB 扇区存一份 .bin；删完电台会重启，回正常收发界面。")
+                .setNegativeButton("不删", null)
+                .setPositiveButton("删掉", (d, w) -> doDeleteChannel(c))
+                .show();
+    }
+
+    void doDeleteChannel(OpenFw.Ch c) {
+        final Port p = port != null ? port : cable();
+        if (p == null) { say("先插线、允许 USB，再删。"); return; }
+        lockOpen("删除信道", "删掉第 " + c.number + " 条「" + c.name + "」",
+                "位图清位 + 记录写 0xFF，两处都回读核对。中途别拔线。");
+        bg(() -> {
+            try {
+                byte[] sector = OpenFw.readSector(p, c.addr);
+                String snap = "没存";
+                if (sector != null && sector.length == 4096) {
+                    snap = save((c.kind == OpenFw.KIND_RF ? "RadioFoundry扇区_0x" : "OpenDMR扇区_0x")
+                            + Integer.toHexString(c.addr & ~0xFFF) + "_" + stamp() + ".bin", sector);
+                }
+                lockAt(1, 2);
+                int[] r = OpenFw.erase(p, c);
+                lockAt(2, 2);
+                releaseRadio();
+                lockClose();
+                final String sp = snap, nm = c.name;
+                final int num = c.number, r1 = r[0], r2 = r[1];
+                runOnUiThread(() -> {
+                    // 表里也把它拿掉：不然再点 ② 写入电台，这条的底稿还在，会被整表同步又写回去。
+                    if (ofList != null) ofList.remove(c);
+                    renderChannels();
+                    textSheet("第 " + num + " 条已删除",
+                            "「" + nm + "」\n\n"
+                                    + "位图：" + (r1 == 1 ? "那一位清 0 了" : "本来就没置位") + "；"
+                                    + "记录：" + (r2 == 1 ? "整条写成 FF 了" : "本来就已经是 FF") + "。两处都回读核对过。\n"
+                                    + "删前扇区快照：" + sp + "\n\n"
+                                    + "表里已经去掉这一条。回 ① 再读一遍，就是电台里现在的样子。要找回就用这份快照走「写回」。");
+                });
+            } catch (FlashError e) {
+                lockClose();
+                final String m = e.getMessage();
+                runOnUiThread(() -> textSheet("没删成", m
+                        + "\n\n记录和位图的当前状态都回读过，按上面这句看是哪一步没成。"));
+            } catch (Throwable t) {
+                lockClose();
+                final String m = String.valueOf(t);
+                runOnUiThread(() -> textSheet("删出错", m));
+            }
+        });
     }
 
     void renderWaveX() {
