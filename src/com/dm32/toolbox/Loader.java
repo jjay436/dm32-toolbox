@@ -42,12 +42,63 @@ public final class Loader {
         boolean cancelled();
     }
 
+    /**
+     * 控制 DTR / RTS 两根信号线。真机上一起改；自检时为 null（不改）。
+     *
+     * 为什么要扫描：RadioFoundry 的网页刷写器（WebSerial）压根不动这两根线，用驱动默认的「都高」，
+     * 而它的 baofeng loader 协议和我们的字节级一致，却能在同一台机器上握手成功。
+     * 我们的 AndroidPort.tune() 一打开就把两根都拉低（怕 RTS 接 PTT），这是两边唯一系统性的差异。
+     */
+    public interface Signals {
+        void set(boolean dtr, boolean rts) throws Exception;
+    }
+
+    /** 试的顺序：先照网页刷写器的默认（都高），再三种组合。 */
+    static final boolean[][] SIGNAL_COMBOS = {{true, true}, {true, false}, {false, true}, {false, false}};
+
     private final Port port;
     private final Model model;
     private final Listener cb;
+    private final Signals sig;
+
+    /**
+     * 这颗 loader 每次上电只答一次 0x52。谁先问（识别电台 / 等 loader / 一键刷入的预检）就把那一次用掉了，
+     * 后面再问就永远沉默。所以握过手的状态挂在串口对象上：同一个串口、没重新开关机，就不再问第二遍。
+     */
+    private static Object armedPort;
+    private static long armedAt;
+    private static final long ARMED_TTL = 300000L;
+
+    static boolean armedFor(Port p) {
+        return p != null && armedPort == p && System.currentTimeMillis() - armedAt < ARMED_TTL;
+    }
+
+    static void disarm() {
+        armedPort = null; armedAt = 0;
+    }
 
     public Loader(Port port, Model model, Listener cb) {
-        this.port = port; this.model = model; this.cb = cb;
+        this(port, model, cb, null);
+    }
+
+    public Loader(Port port, Model model, Listener cb, Signals sig) {
+        this.port = port; this.model = model; this.cb = cb; this.sig = sig;
+    }
+
+    /** 换一组信号线；失败就当这组不可用（有的驱动不认）。 */
+    private boolean applySignals(boolean dtr, boolean rts) {
+        if (sig == null) return false;
+        try {
+            sig.set(dtr, rts);
+            sleep(120);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static String comboText(boolean[] c) {
+        return "DTR " + (c[0] ? "高" : "低") + "、RTS " + (c[1] ? "高" : "低");
     }
 
     // ---- 纯逻辑：帧构造 ----------------------------------------------------------------
@@ -95,6 +146,25 @@ public final class Loader {
     }
 
     public void handshake() throws FlashError {
+        if (sig == null) { handshakeOnce(); return; }
+        String last = null;
+        for (boolean[] c : SIGNAL_COMBOS) {
+            if (cb.cancelled()) throw new FlashError("已取消");
+            if (!applySignals(c[0], c[1])) continue;
+            cb.log("试信号线：" + comboText(c) + "，问 loader……");
+            try {
+                handshakeOnce();
+                cb.log("loader 认这组信号线：" + comboText(c));
+                return;
+            } catch (FlashError e) {
+                last = e.getMessage();
+                cb.log("这组不行：" + brief(e.getMessage()));
+            }
+        }
+        throw new FlashError("四种 DTR/RTS 组合全试过了，loader 一个字都没回。最后一次：" + last);
+    }
+
+    private void handshakeOnce() throws FlashError {
         port.resetInput();
         boolean acked = false;
         StringBuilder stray = new StringBuilder();
@@ -124,7 +194,16 @@ public final class Loader {
         boolean acked = false;
         String last = "";
         int i = 0;
+        int combo = -1;
+        long nextCombo = 0;
         while (!acked && System.currentTimeMillis() < end && !cb.cancelled()) {
+            if (sig != null && System.currentTimeMillis() >= nextCombo) {
+                combo = (combo + 1) % SIGNAL_COMBOS.length;
+                boolean[] c = SIGNAL_COMBOS[combo];
+                if (applySignals(c[0], c[1])) cb.log("等 loader，这 6 秒用：" + comboText(c));
+                port.resetInput();
+                nextCombo = System.currentTimeMillis() + 6000;
+            }
             port.write(new byte[]{0x52});
             byte[] got = port.readExact(1, 400);
             int n = 0;
@@ -156,6 +235,7 @@ public final class Loader {
         exchange(4, new byte[]{0x45, 0, 0, 0, 0}, new byte[]{ACK}, STEP_TIMEOUT, "");
         exchange(5, new byte[]{0x31}, new byte[]{CRC_REQ}, STEP_TIMEOUT, "");
         exchange(6, new byte[]{SOH}, new byte[]{CRC_REQ}, STEP_TIMEOUT, "");
+        armedPort = port; armedAt = System.currentTimeMillis();
     }
 
     /** 没握手成时，按线上看到的字节给出能照做的解释。2D = '-' = 电台在正常运行、拒绝了 CPS 命令。 */
@@ -257,23 +337,49 @@ public final class Loader {
 
         int total = blocksNeeded(raw.length);
         cb.log("镜像 " + raw.length + " 字节，" + total + " 块");
-        handshake();
-        cb.log("loader 已握手（" + model.magic + "）");
-        sendHeader(name, raw.length);
-        for (int i = 0; i < total; i++) {
-            if (cb.cancelled()) throw new FlashError("已取消（应用区已擦，重刷才能开机）");
-            int off = i * BLOCK;
-            int len = Math.min(BLOCK, raw.length - off);
-            sendBlock((i + 1) & 0xFF, raw, off, len);
-            cb.progress(i + 1, total);
+        if (armedFor(port)) {
+            cb.log("loader 刚才已经握手过了（" + ((System.currentTimeMillis() - armedAt) / 1000)
+                    + " 秒前），不再重复发 0x52，直接开写");
+        } else {
+            try {
+                handshake();
+                cb.log("loader 已握手（" + model.magic + "）");
+            } catch (FlashError e) {
+                // 线上还哑着：别直接判死。给 25 秒窗口，让用户此刻开关机进更新模式，握手一成就接着写。
+                cb.log("第一次握手没成（" + e.getMessage() + "）");
+                cb.log("现在开始等 loader：关机 → 按住 PTT+SK1 → 开机（绿 LED 亮、屏幕黑），最多等 25 秒，进去就自动接着写");
+                handshakeWaiting(25);
+                cb.log("loader 已握手（" + model.magic + "），开始写");
+            }
         }
-        port.write(new byte[]{EOT});
-        port.readExact(1, 500);      // 电台可能先回一个 ACK 再重启，不强制
+        try {
+            sendHeader(name, raw.length);
+            for (int i = 0; i < total; i++) {
+                if (cb.cancelled()) throw new FlashError("已取消（应用区已擦，重刷才能开机）");
+                int off = i * BLOCK;
+                int len = Math.min(BLOCK, raw.length - off);
+                sendBlock((i + 1) & 0xFF, raw, off, len);
+                cb.progress(i + 1, total);
+            }
+            port.write(new byte[]{EOT});
+            port.readExact(1, 500);  // 电台可能先回一个 ACK 再重启，不强制
+        } catch (FlashError e) {
+            disarm();                // 这一轮废了：下次从头握手，别拿旧状态硬写
+            throw e;
+        }
+        disarm();
         cb.log("写完，电台正在重启");
     }
 
-    static String hex(byte[] b) {
-        if (b == null || b.length == 0) return "（空）";
+    /** 日志里只留一句，别把整段「按住 PTT+SK1」的说明贴进扫描循环。 */
+    static String brief(String s) {
+        if (s == null) return "（无）";
+        int nl = s.indexOf('\n');
+        String one = nl > 0 ? s.substring(0, nl) : s;
+        return one.length() <= 46 ? one : one.substring(0, 46) + "…";
+    }
+
+    static String hex(byte[] b) {        if (b == null || b.length == 0) return "（空）";
         StringBuilder s = new StringBuilder();
         for (int i = 0; i < b.length && i < 24; i++) s.append(String.format("%02X ", b[i]));
         return s.toString().trim();

@@ -70,17 +70,49 @@ public final class SerialUpdate {
         return false;
     }
 
-    /** 厂商外观头（BFUV32-V2 开头那 256 字节）剥掉，再补齐到 4 KB。 */
+    /** 一句话说清这份镜像会落在哪、写多长、剩下的不动：给确认卡用。 */
+    public static String shape(byte[] raw) {
+        if (raw == null || raw.length == 0) return "空镜像";
+        int total = (raw.length + SECTOR - 1) / SECTOR;
+        int end = FLASH_BASE + total * SECTOR;
+        int rest = Math.max(0, FLASH_END - end);
+        String s = "程序区镜像 " + total + " 个 4 KB 扇区，落点 0x" + Integer.toHexString(FLASH_BASE).toUpperCase()
+                + "–0x" + Integer.toHexString(end).toUpperCase();
+        if (rest > 0) s += "；0x" + Integer.toHexString(end).toUpperCase() + " 以上 " + (rest / 1024) + " KB 原样不动";
+        if (raw.length > FLASH_END - FLASH_BASE) s += "（超出程序区，会被拒绝）";
+        return s;
+    }
+
+    /** 镜像里有没有 'DUUPD!' 这段字符串：有，说明它自己也支持在线升级，刷进去以后在线通道还在。 */
+    public static boolean hasUpdater(byte[] image) {
+        if (image == null) return false;
+        byte[] m = bs("DUUPD!");
+        for (int i = 0; i + m.length <= image.length; i++) {
+            boolean same = true;
+            for (int k = 0; k < m.length; k++) if (image[i + k] != m[k]) { same = false; break; }
+            if (same) return true;
+        }
+        return false;
+    }
+
+    /** 厂商外观头（BFUV32-V2 开头那 256 字节）剥掉，再补齐到 4 KB（要求镜像自带在线升级 loader）。 */
     public static byte[] prepare(byte[] data) throws FlashError {
+        return prepare(data, true);
+    }
+
+    /**
+     * 同上，但 canBorrow=true 时允许镜像里没有 loader 标记：这时借电台正在跑的那份固件自带的
+     * 写入器（updater.bin 是独立的扇区写入程序，不挑目标镜像），只写 [0xC000, 0x100000) 这段。
+     */
+    public static byte[] prepare(byte[] data, boolean requireMarker) throws FlashError {
         if (data == null || data.length == 0) throw new FlashError("文件是空的");
         byte[] img = data;
         if (img.length > 0x100 && new String(img, 0, 9).equals("BFUV32-V2")) {
             img = new byte[data.length - 0x100];
             System.arraycopy(data, 0x100, img, 0, img.length);
         }
-        if (!hasMarker(img)) {
-            throw new FlashError("这个镜像里没有在线升级的 loader 标记（" + MARKER + "）：这台固件刷不了它，"
-                    + "只能进更新模式（关机 → 按住 PTT+SK1 → 开机）用 loader 那条路。");
+        if (requireMarker && !hasMarker(img)) {
+            throw new FlashError("这个镜像里没有在线升级的 loader 标记（" + MARKER + "）：这台固件刷不了它。");
         }
         int pad = (SECTOR - (img.length % SECTOR)) % SECTOR;
         if (pad != 0) {
@@ -321,7 +353,12 @@ public final class SerialUpdate {
 
     /** 从「电台正常开着」到「新固件在跑」，返回真正写下去的扇区数。 */
     public int update(byte[] raw, byte[] updater) throws FlashError {
-        byte[] image = prepare(raw);
+        return update(raw, updater, true);
+    }
+
+    /** 借电台当前固件自带的写入器刷任意镜像（目标镜像可以没有 loader 标记）。 */
+    public int update(byte[] raw, byte[] updater, boolean requireMarker) throws FlashError {
+        byte[] image = prepare(raw, requireMarker);
         int total = image.length / SECTOR;
         cb.log("镜像 " + image.length + " 字节，" + total + " 个 4 KB 扇区（只写不一样的那些）");
         enterLoader();
