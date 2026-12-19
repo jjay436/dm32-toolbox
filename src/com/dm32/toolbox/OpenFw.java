@@ -115,8 +115,8 @@ public final class OpenFw {
     public static final int ADDR_ID = 0x00E8;
 
     /** 8 字节 ASCII，0xFF 或 0 结尾。 */
-    public static String readCall(Port p) throws FlashError {
-        byte[] b = new DebugLink(p, 3000).cpsRead(1, ADDR_CALL, 8, 2);
+    public static String readCall(Port p, int base) throws FlashError {
+        byte[] b = new DebugLink(p, 3000).cpsRead(1, base + ADDR_CALL, 8, 2);
         if (b == null) throw new FlashError("读不到呼号（0x00E0）");
         StringBuilder sb = new StringBuilder();
         for (byte x : b) {
@@ -128,8 +128,8 @@ public final class OpenFw {
     }
 
     /** 4 字节大端 BCD（固件做的是 swap32(int_to_bcd(id))，落到 flash 上就是大端 BCD）。 */
-    public static long readId(Port p) throws FlashError {
-        byte[] b = new DebugLink(p, 3000).cpsRead(1, ADDR_ID, 4, 2);
+    public static long readId(Port p, int base) throws FlashError {
+        byte[] b = new DebugLink(p, 3000).cpsRead(1, base + ADDR_ID, 4, 2);
         if (b == null || b.length < 4) throw new FlashError("读不到 DMR ID（0x00E8）");
         long v = 0;
         for (int i = 0; i < 4; i++) {
@@ -152,10 +152,10 @@ public final class OpenFw {
      * 改呼号和 DMR ID：整扇区 0x0000 读回来、只动这 16 个字节、写回去、再回读比对。
      * 这一扇区里还有这台机器自己的设置，所以必须是「读—改—写」而不是「拼一页交上去」。
      */
-    public static void writeUser(Port p, String call, long id) throws FlashError {
+    public static void writeUser(Port p, int base, String call, long id) throws FlashError {
         if (call != null && call.getBytes().length > 8) throw new FlashError("呼号最多 8 个字符");
         DebugLink dl = new DebugLink(p, 3000);
-        byte[] page = dl.cpsReadBig(1, 0, 4096, 3);
+        byte[] page = dl.cpsReadBig(1, base, 4096, 3);
         if (page == null || page.length < 4096) throw new FlashError("读不到 0x0000 扇区（改之前得先把它原样取回来）");
         byte[] want = page.clone();
         if (call != null) {
@@ -167,8 +167,8 @@ public final class OpenFw {
         boolean diff = false;
         for (int i = 0; i < 16; i++) if (want[ADDR_CALL + i] != page[ADDR_CALL + i]) { diff = true; break; }
         if (!diff) return;
-        if (!putSector(dl, 0, want)) throw new FlashError("电台拒绝了写入（扇区 0x0000）");
-        byte[] back = dl.cpsReadBig(1, 0, 4096, 3);
+        if (!putSector(dl, base, want)) throw new FlashError("电台拒绝了写入（扇区 0x" + Integer.toHexString(base) + "）");
+        byte[] back = dl.cpsReadBig(1, base, 4096, 3);
         if (back == null || back.length < 4096) throw new FlashError("回读 0x0000 扇区失败");
         for (int i = 0; i < 16; i++) {
             if (back[ADDR_CALL + i] != want[ADDR_CALL + i]) {
@@ -596,7 +596,7 @@ public final class OpenFw {
         int index = c.number - 1;
         int bank = index / BANK;
         int bit = index % BANK;
-        int hAddr = headerAddr(bank);
+        int hAddr = (c.addr - channelAddr(c.number)) + headerAddr(bank);
         int hSector = hAddr & ~0xFFF;
         int hAt = hAddr - hSector + bit / 8;
         byte[] hPage = dl.cpsReadBig(1, hSector, 4096, 3);
@@ -631,7 +631,7 @@ public final class OpenFw {
         int index = c.number - 1;
         int bank = index / BANK;
         int bit = index % BANK;
-        int hAddr = headerAddr(bank);
+        int hAddr = (c.addr - channelAddr(c.number)) + headerAddr(bank);
         int hSector = hAddr & ~0xFFF;
         int hAt = hAddr - hSector + bit / 8;
         byte[] hPage = dl.cpsReadBig(1, hSector, 4096, 3);

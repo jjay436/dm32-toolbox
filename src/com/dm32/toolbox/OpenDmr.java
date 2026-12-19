@@ -21,6 +21,8 @@ public final class OpenDmr {
     public static final int AREA_INFO = 9;
     /** custom data 块在 flash 段开头（0x20000）。 */
     public static final int CUSTOM_DATA_BASE = OpenFw.FL;
+    /** 这一族的自定义数据区实际地址：OpenDMR 就是 0x20000，RadioFoundry 要加它自己的码表基址 0x700000。 */
+    public static int customBase(int ofBase) { return ofBase + OpenFw.FL; }
 
     // ---- 机型信息：区域 9，'R' 9 → 52 字节 ---------------------------------------------
     public static String info(Port p) throws FlashError {
@@ -64,18 +66,18 @@ public final class OpenDmr {
      * OpenDMR 用的是 OpenGD77 的 custom data 块链，不是 RadioFoundry 那套 A5 5A 0x26，
      * 所以对 OpenDMR 发 0x26 一定被回 0x2D（拒），不能拿它当"这台不支持卫星"的证据。
      */
-    public static String protocol(Port p) throws FlashError {
+    public static String protocol(Port p, int cd) throws FlashError {
         DebugLink dl = new DebugLink(p, 3000);
-        byte[] head = dl.cpsRead(1, CUSTOM_DATA_BASE, 12, 2);
+        byte[] head = dl.cpsRead(1, cd, 12, 2);
         if (head == null || head.length < 12) throw new FlashError("读不到自定义数据区头部");
         String magic = new String(head, 0, 8);
         if (!magic.startsWith("OpenGD77"))
-            throw new FlashError("0x20000 处不是 OpenGD77 头（读到 " + magic.trim() + "）");
+            throw new FlashError("自定义数据区（0x" + Integer.toHexString(cd) + "）不是 OpenGD77 头（读到 " + magic.trim() + "）");
 
         int off = CD_FIRST, seen = 0, satOff = -1, satLen = 0, emptyAt = -1;
         StringBuilder list = new StringBuilder();
         while (off + 8 <= CD_END) {
-            byte[] h = dl.cpsRead(1, CUSTOM_DATA_BASE + off, 8, 2);
+            byte[] h = dl.cpsRead(1, cd + off, 8, 2);
             if (h == null || h.length < 8) break;
             int type = le32(h, 0), len = le32(h, 4);
             if (len == 0 || type == -1) { emptyAt = off; break; }   // 空块：链到头了
@@ -95,7 +97,7 @@ public final class OpenDmr {
         }
         StringBuilder sb = new StringBuilder();
         sb.append("OpenDMR 系：卫星放在自定义数据区 0x")
-                .append(Integer.toHexString(CUSTOM_DATA_BASE))
+                .append(Integer.toHexString(cd))
                 .append(" 的块链里，用 'R 1' 直读 flash，不走 A5 5A 的 0x26 命令。\n");
         if (seen == 0) sb.append("  这条链是空的：这份码表还没建自定义数据。\n");
         else sb.append("  链上 ").append(seen).append(" 个块：\n").append(list);
@@ -113,22 +115,22 @@ public final class OpenDmr {
     }
 
     /** 读电台里的卫星列表（只读；TLE 是 4 bit 压缩存的，写回去需要 CPS 的压缩规则，暂不动）。 */
-    public static String satellites(Port p) throws FlashError {
+    public static String satellites(Port p, int cd) throws FlashError {
         DebugLink dl = new DebugLink(p, 3000);
-        byte[] head = dl.cpsRead(1, CUSTOM_DATA_BASE, 12, 2);
+        byte[] head = dl.cpsRead(1, cd, 12, 2);
         if (head == null || head.length < 12) throw new FlashError("读不到码表头部");
         String magic = new String(head, 0, 8);
         if (!magic.startsWith("OpenGD77")) return "码表头部不是 OpenGD77（读到 " + magic.trim() + "），这套布局对不上。";
 
         int off = CD_FIRST;
         while (off + 8 <= CD_END) {
-            byte[] h = dl.cpsRead(1, CUSTOM_DATA_BASE + off, 8, 2);
+            byte[] h = dl.cpsRead(1, cd + off, 8, 2);
             if (h == null || h.length < 8) break;
             int type = (h[0] & 0xFF) | ((h[1] & 0xFF) << 8) | ((h[2] & 0xFF) << 16) | ((h[3] & 0xFF) << 24);
             int len = (h[4] & 0xFF) | ((h[5] & 0xFF) << 8) | ((h[6] & 0xFF) << 16) | ((h[7] & 0xFF) << 24);
             if (len == 0 || type == -1 || len < 0 || len > 0x8000) break;   // 空块/链尾：后面不用看了
             if (type == CD_TYPE_SATELLITE && len >= SAT_RECORD) {
-                return parseSatellites(dl, CUSTOM_DATA_BASE + off + 8, len);
+                return parseSatellites(dl, cd + off + 8, len);
             }
             off += 8 + len;
         }
@@ -181,17 +183,17 @@ public final class OpenDmr {
      * 把卫星写进 custom data 的 type 3 块。
      * 只改块头 8 字节 + 2520 字节块体，并且只写内容真的变了的 4 KB 扇区，写完回读逐字节核对。
      */
-    public static String writeSatellites(Port p, List<SatIn> list, Peek cb) throws FlashError {
+    public static String writeSatellites(Port p, int cd, List<SatIn> list, Peek cb) throws FlashError {
         if (list == null || list.isEmpty()) throw new FlashError("没有要写的卫星");
         if (list.size() > 25) throw new FlashError("一次最多写 25 颗，这里有 " + list.size());
         DebugLink dl = new DebugLink(p, 3000);
-        byte[] region = dl.cpsReadBig(1, CUSTOM_DATA_BASE, CD_SPAN, 3);
+        byte[] region = dl.cpsReadBig(1, cd, CD_SPAN, 3);
         if (region == null || region.length < CD_SPAN) {
-            throw new FlashError("读不到自定义数据区（0x" + Integer.toHexString(CUSTOM_DATA_BASE) + " 起 12 KB）");
+            throw new FlashError("读不到自定义数据区（0x" + Integer.toHexString(cd) + " 起 12 KB）");
         }
         String magic = new String(region, 0, 8);
         if (!magic.startsWith("OpenGD77")) {
-            throw new FlashError("0x20000 处不是 OpenGD77 头（读到 " + magic.trim() + "），不敢写");
+            throw new FlashError("自定义数据区（0x" + Integer.toHexString(cd) + "）不是 OpenGD77 头（读到 " + magic.trim() + "），不敢写");
         }
 
         int pos = CD_FIRST;
@@ -235,21 +237,21 @@ public final class OpenDmr {
             if (!diff) continue;
             byte[] page = new byte[4096];
             System.arraycopy(next, i, page, 0, 4096);
-            if (!dl.writeSector(CUSTOM_DATA_BASE + i, page)) {
+            if (!dl.writeSector(cd + i, page)) {
                 throw new FlashError("电台拒绝了扇区 0x"
-                        + Integer.toHexString(CUSTOM_DATA_BASE + i) + " 的写入（" + dl.lastStep + "）");
+                        + Integer.toHexString(cd + i) + " 的写入（" + dl.lastStep + "）");
             }
             sectors++;
         }
 
-        byte[] back = dl.cpsReadBig(1, CUSTOM_DATA_BASE + pos, 8 + BLOCK_LEN, 3);
+        byte[] back = dl.cpsReadBig(1, cd + pos, 8 + BLOCK_LEN, 3);
         if (back == null || back.length < 8 + BLOCK_LEN) throw new FlashError("写完回读失败");
         for (int i = 0; i < 8 + BLOCK_LEN; i++) {
             if (back[i] != next[pos + i]) {
                 throw new FlashError("回读不一致（块内偏移 " + i + "）：别拔线，重新点「② 读电台现有卫星列表」看一眼");
             }
         }
-        return "写了 " + n + " 颗卫星，块在 0x" + Integer.toHexString(CUSTOM_DATA_BASE + pos)
+        return "写了 " + n + " 颗卫星，块在 0x" + Integer.toHexString(cd + pos)
                 + "，动了 " + sectors + " 个 4 KB 扇区，回读逐字节一致。";
     }
 
