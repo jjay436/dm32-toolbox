@@ -8807,6 +8807,14 @@ public class MainActivity extends Activity {
     void openListPage(final String title, final String sub,
                       final java.util.List<String[]> allRows, final java.util.List<Runnable> allTaps,
                       final java.util.List<Runnable> allDels, final boolean chan) {
+        openListPage(title, sub, allRows, allTaps, allDels, chan, null, null);
+    }
+
+    /** addAction = 标题栏「＋ 新增」干什么；onBack = 点返回除了关页还要做什么（比如回到编辑弹窗）。 */
+    void openListPage(final String title, final String sub,
+                      final java.util.List<String[]> allRows, final java.util.List<Runnable> allTaps,
+                      final java.util.List<Runnable> allDels, final boolean chan,
+                      final Runnable addAction, final Runnable onBack) {
         if (wrapRoot == null) return;
         closePage();
         final FrameLayout ov = new FrameLayout(this);
@@ -8826,7 +8834,10 @@ public class MainActivity extends Activity {
         head.setPadding(dp(6), dp(8), dp(10), dp(4));
         TextView back = text("\u2039 返回", Theme.acc(), 15);
         back.setPadding(dp(8), dp(8), dp(12), dp(8));
-        back.setOnClickListener(v -> closePage());
+        back.setOnClickListener(v -> {
+            closePage();
+            if (onBack != null) onBack.run();
+        });
         head.addView(back);
         LinearLayout tt = new LinearLayout(this);
         tt.setOrientation(LinearLayout.VERTICAL);
@@ -8843,7 +8854,8 @@ public class MainActivity extends Activity {
             add.setTypeface(Typeface.DEFAULT_BOLD);
             add.setPadding(dp(10), dp(6), dp(4), dp(6));
             add.setOnClickListener(v -> {
-                if (chan) newOfChannel(-1);
+                if (addAction != null) addAction.run();
+                else if (chan) newOfChannel(-1);
             });
             head.addView(add);
         }
@@ -8883,13 +8895,13 @@ public class MainActivity extends Activity {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 chChunk(list, rows, taps, from, more);
             } else {
-                ctChunk(list, rows, taps, from, more);
+                ctChunk(list, rows, taps, dels, from, more);
             }
             sv.scrollTo(0, 0);
         };
         more.setOnClickListener(v -> {
             if (chan) chChunk(list, rows, taps, from, more);
-            else ctChunk(list, rows, taps, from, more);
+            else ctChunk(list, rows, taps, dels, from, more);
         });
 
         if (chan) {
@@ -8934,15 +8946,42 @@ public class MainActivity extends Activity {
     /** 联系人那种「一行一整句」的列表也按 80 条一批画，几百个联系人也不会卡。 */
     void ctChunk(LinearLayout list, java.util.List<String[]> rows, java.util.List<Runnable> taps,
                  int[] from, TextView more) {
+        ctChunk(list, rows, taps, null, from, more);
+    }
+
+    /** 一行一整句的列表；dels 非空时行尾多一个红色 ✕（联系人删条目用）。 */
+    void ctChunk(LinearLayout list, java.util.List<String[]> rows, java.util.List<Runnable> taps,
+                 java.util.List<Runnable> dels, int[] from, TextView more) {
         int end = Math.min(rows.size(), from[0] + 80);
         for (int i = from[0]; i < end; i++) {
-            TextView row = text(rows.get(i)[0], Theme.txt(), 13);
-            row.setPadding(dp(10), dp(11), dp(10), dp(11));
-            row.setBackgroundColor(i % 2 == 0 ? Theme.zebra() : Theme.bg2());
+            boolean zebra = i % 2 == 0;
             final Runnable tap = taps.get(i);
-            row.setOnClickListener(v -> tap.run());
-            list.addView(row, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            Runnable del = (dels != null && i < dels.size()) ? dels.get(i) : null;
+            if (del == null) {
+                TextView row = text(rows.get(i)[0], Theme.txt(), 13);
+                row.setPadding(dp(10), dp(11), dp(10), dp(11));
+                row.setBackgroundColor(zebra ? Theme.zebra() : Theme.bg2());
+                row.setOnClickListener(v -> tap.run());
+                list.addView(row, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            } else {
+                final Runnable delTap = del;
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(10), dp(11), dp(6), dp(11));
+                row.setBackgroundColor(zebra ? Theme.zebra() : Theme.bg2());
+                TextView t = text(rows.get(i)[0], Theme.txt(), 13);
+                row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                TextView x = text("\u2715", Theme.red(), 14);
+                x.setGravity(Gravity.CENTER);
+                x.setLayoutParams(new LinearLayout.LayoutParams(dp(34), ViewGroup.LayoutParams.WRAP_CONTENT));
+                x.setOnClickListener(v -> delTap.run());
+                row.addView(x);
+                row.setOnClickListener(v -> tap.run());
+                list.addView(row, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
         }
         from[0] = end;
         if (end >= rows.size()) {
@@ -9169,20 +9208,40 @@ public class MainActivity extends Activity {
 
     LinearLayout ctBox, znBox, rlBox, dtBox, stBox;
 
+    /** 联系人整屏列表（新建/删除/改完都重开一遍，页头的「共 N 条」才不会停在上一次的数）。 */
+    void openContactsPage() {
+        if (ctList == null) return;
+        final java.util.List<String[]> rows = new java.util.ArrayList<>();
+        final java.util.List<Runnable> taps = new java.util.ArrayList<>();
+        final java.util.List<Runnable> dels = new java.util.ArrayList<>();
+        for (final Cps.Contact c : ctList) {
+            rows.add(new String[]{(c.index + 1) + ". " + c.name + "\u3000" + c.id + "\u3000"
+                    + c.typeName() + " " + c.tsText()});
+            taps.add(() -> editContact(c));
+            dels.add(() -> confirmDeleteContact(c));
+        }
+        openListPage("联系人表", "点一个人改，✕ 删掉", rows, taps, dels, false, this::newContact, null);
+    }
+
     void showContacts() {
-        refreshMbLabels();
         runOnUiThread(() -> {
+            refreshMbLabels();
             if (ctBox == null) return;
             ctBox.removeAllViews();
             if (ctList == null) return;
-            ctBox.addView(text("共 " + ctList.size() + " 个（点一个改）", Theme.sub2(), 11));
-            java.util.List<String[]> rows = new java.util.ArrayList<>();
-            java.util.List<Runnable> taps = new java.util.ArrayList<>();
+            ctBox.addView(text("共 " + ctList.size() + " 个（点一个改，✕ 删掉）", Theme.sub2(), 11));
+            final java.util.List<String[]> rows = new java.util.ArrayList<>();
+            final java.util.List<Runnable> taps = new java.util.ArrayList<>();
+            final java.util.List<Runnable> dels = new java.util.ArrayList<>();
             for (final Cps.Contact c : ctList) {
                 rows.add(new String[]{(c.index + 1) + ". " + c.name + "　" + c.id + "　"
                         + c.typeName() + " " + c.tsText()});
                 taps.add(() -> editContact(c));
+                dels.add(() -> confirmDeleteContact(c));
             }
+            ctBox.addView(button("＋ 新建联系人（写进电台）", v -> newContact()),
+                    new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT));
             Button open = new Button(this);
             open.setText("打开联系人列表（" + rows.size() + " 个）  \u203A");
             open.setAllCaps(false);
@@ -9190,7 +9249,7 @@ public class MainActivity extends Activity {
             open.setTextColor(Theme.acc());
             open.setBackground(round(Theme.inner(), 12));
             open.setPadding(0, dp(13), 0, dp(13));
-            open.setOnClickListener(v -> openListPage("联系人表", "点一个人改", rows, taps, false));
+            open.setOnClickListener(v -> openContactsPage());
             ctBox.addView(open, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         });
@@ -9254,8 +9313,8 @@ public class MainActivity extends Activity {
     // ---- 接收组列表（开放固件） --------------------------------------------------------
 
     void showRxLists() {
-        refreshMbLabels();
         runOnUiThread(() -> {
+            refreshMbLabels();
             if (rlBox == null) return;
             rlBox.removeAllViews();
             if (rlList == null) return;
@@ -9314,50 +9373,93 @@ public class MainActivity extends Activity {
     }
 
     /** 接收组成员：一行一个，↑↓ 调先后，✕ 删掉。 */
-    void renderRxMem(final java.util.ArrayList<Integer> mem, final LinearLayout listBox, final TextView count) {
-        listBox.removeAllViews();
-        if (mem.isEmpty()) {
-            TextView t = text("这个组还是空的：点下面「＋ 加联系人」勾几个进来。", Theme.sub2(), 12);
-            t.setPadding(dp(10), dp(9), dp(10), dp(9));
-            listBox.addView(t);
-        }
+    /** 挑信道之前必须有信道表：没读就先问一句，读完接着刚才那步（不让人对着没反应发呆）。 */
+    void ensureChTable(final Runnable after) {
+        if (ofList != null && !ofList.isEmpty()) { if (after != null) after.run(); return; }
+        themed().setTitle("先把信道表读上来")
+                .setMessage("还没读信道表，这里只能看到信道序号，挑不了名字。\n现在读一遍？大约 1 分钟，读完接着刚才那步。")
+                .setNegativeButton("先不读", null)
+                .setPositiveButton("现在就读", (d, w) -> bgLine("读信道", () -> {
+                    Port p = port != null ? port : cable();
+                    if (p == null) { noCable(); return; }
+                    busyShow("正在读取信道表（" + famOf() + "）……");
+                    doReadChannels();
+                    releaseRadio();
+                    runOnUiThread(() -> { if (after != null) after.run(); });
+                })).show();
+    }
+
+    /** 挑联系人之前必须有联系人表，同上（没认出固件就先读信道表认出基站）。 */
+    void ensureContacts(final Runnable after) {
+        if (ctList != null && !ctList.isEmpty()) { if (after != null) after.run(); return; }
+        if (chKind != 1 && chKind != 3) { ensureChTable(() -> ensureContacts(after)); return; }
+        themed().setTitle("先把联系人读上来")
+                .setMessage("还没读联系人表，不知道电台里有哪些联系人。\n现在读一遍？大约十几秒，读完接着刚才那步。")
+                .setNegativeButton("先不读", null)
+                .setPositiveButton("现在就读", (d, w) -> bgLine("读写电台", () -> {
+                    Port p = port != null ? port : cable();
+                    if (p == null) { noCable(); return; }
+                    busyShow("正在读取联系人表……");
+                    final int base = ofBase;
+                    try {
+                        ctList = Cps.contacts(p, base, (dd, t) -> { });
+                    } catch (FlashError e) {
+                        say("读联系人失败：" + e.getMessage());
+                        return;
+                    }
+                    runOnUiThread(() -> {
+                        showContacts();
+                        if (after != null) after.run();
+                    });
+                })).show();
+    }
+
+    /** 调顺序的小菜单：点一行弹「上移一位 / 下移一位」。 */
+    void moveMenu(String title, boolean canUp, boolean canDown, Runnable up, Runnable down) {
+        final java.util.List<String> items = new java.util.ArrayList<>();
+        if (canUp) items.add("上移一位");
+        if (canDown) items.add("下移一位");
+        if (items.isEmpty()) return;
+        themed().setTitle(title)
+                .setItems(items.toArray(new String[0]), (d, which) -> {
+                    if (items.get(which).startsWith("上")) up.run();
+                    else down.run();
+                })
+                .setNegativeButton("不改", null)
+                .show();
+    }
+
+    /** 接收组成员：整屏二级页。点一行调顺序，✕ 从组里删掉，右上「＋」勾人加进来。 */
+    void rxMemberPage(final Cps.RxList l, final java.util.ArrayList<Integer> mem, final String nameDraft) {
+        final java.util.List<String[]> rows = new java.util.ArrayList<>();
+        final java.util.List<Runnable> taps = new java.util.ArrayList<>();
+        final java.util.List<Runnable> dels = new java.util.ArrayList<>();
         for (int i = 0; i < mem.size(); i++) {
             final int at = i;
             final int no = mem.get(i);
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(8), dp(1), dp(4), dp(1));
-            row.addView(text((i + 1) + ". " + ctLabel(no), Theme.txt(), 12),
-                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            row.addView(memBtn("\u2191", v -> {
-                if (at > 0) {
-                    java.util.Collections.swap(mem, at, at - 1);
-                    renderRxMem(mem, listBox, count);
-                }
-            }));
-            row.addView(memBtn("\u2193", v -> {
-                if (at < mem.size() - 1) {
-                    java.util.Collections.swap(mem, at, at + 1);
-                    renderRxMem(mem, listBox, count);
-                }
-            }));
-            row.addView(memBtn("\u2715", v -> {
-                mem.remove(at);
-                renderRxMem(mem, listBox, count);
-            }));
-            listBox.addView(row);
+            String rn = ctLabel(no);
+            rows.add(new String[]{(i + 1) + ". " + (rn.startsWith("#") ? ("\u8054\u7cfb\u4eba " + no) : rn)});
+            taps.add(() -> moveMenu("第 " + (at + 1) + " 个 · " + ctLabel(no), at > 0, at < mem.size() - 1,
+                    () -> { java.util.Collections.swap(mem, at, at - 1); rxMemberPage(l, mem, nameDraft); },
+                    () -> { java.util.Collections.swap(mem, at, at + 1); rxMemberPage(l, mem, nameDraft); }));
+            dels.add(() -> { mem.remove(at); rxMemberPage(l, mem, nameDraft); });
         }
-        count.setText("共 " + mem.size() + " 个 · 最多 32 个 · 顺序就是电台那边的先后（↑↓ 调、✕ 删）");
-        count.setTextColor(Theme.sub2());
+        if (mem.isEmpty()) {
+            rows.add(new String[]{"（这个组还是空的 · 点右上「＋」勾几个联系人进来）"});
+            taps.add(() -> { });
+            dels.add(null);
+        }
+        boolean noCt = (ctList == null || ctList.isEmpty());
+        openListPage("接收组 " + (l.index + 1) + " · 成员",
+                mem.size() + "/32 个 · " + (noCt ? "未读联系人，只有编号" : "点一行调顺序，✕ 删"),
+                rows, taps, dels, false,
+                () -> pickRxContacts(mem, () -> rxMemberPage(l, mem, nameDraft)),
+                () -> editRxList(l, nameDraft, mem));
     }
 
     /** 勾选式加联系人：只列还没进这个组的，勾上的接到尾巴上。 */
-    void pickRxContacts(final java.util.ArrayList<Integer> mem, final LinearLayout listBox, final TextView count) {
-        if (ctList == null || ctList.isEmpty()) {
-            say("先点上面「① 读联系人」：不知道电台里有哪些联系人，就没法勾。");
-            return;
-        }
+    void pickRxContacts(final java.util.ArrayList<Integer> mem, final Runnable after) {
+        if (ctList == null || ctList.isEmpty()) { ensureContacts(() -> pickRxContacts(mem, after)); return; }
         final java.util.List<CheckBox> boxes = new java.util.ArrayList<>();
         final java.util.List<Integer> nos = new java.util.ArrayList<>();
         LinearLayout box = new LinearLayout(this);
@@ -9369,8 +9471,8 @@ public class MainActivity extends Activity {
         for (Cps.Contact c : ctList) {
             if (mem.contains(c.index + 1)) continue;
             CheckBox cb = new CheckBox(this);
-            cb.setText((c.index + 1) + "\u3000" + (c.name == null || c.name.trim().isEmpty() ? "（没名字）" : c.name.trim())
-                    + "\u3000" + c.id);
+            cb.setText((c.index + 1) + "　" + (c.name == null || c.name.trim().isEmpty() ? "（没名字）" : c.name.trim())
+                    + "　" + c.id);
             cb.setTextSize(13);
             cb.setTextColor(Theme.txt());
             cb.setPadding(0, dp(3), 0, dp(3));
@@ -9378,7 +9480,12 @@ public class MainActivity extends Activity {
             boxes.add(cb);
             nos.add(c.index + 1);
         }
-        if (boxes.isEmpty()) { say("联系人表里的人都已在这个组里了。"); return; }
+        if (boxes.isEmpty()) {
+            say("联系人表里的人都已在这个组里了。");
+            toastLong("能加的联系人都已经在这个组里了");
+            if (after != null) after.run();
+            return;
+        }
         final Runnable upd = () -> {
             int n = 0;
             for (CheckBox b : boxes) if (b.isChecked()) n++;
@@ -9402,22 +9509,22 @@ public class MainActivity extends Activity {
                 mem.add(nos.get(i));
                 add++;
             }
-            renderRxMem(mem, listBox, count);
-            say(add == 0 ? "一个都没勾，组没动。" : ("加了 " + add + " 个联系人进这个组（还没写电台）"));
             d.dismiss();
+            say(add == 0 ? "一个都没勾，组没动。" : ("加了 " + add + " 个联系人进这个组（还没写电台）"));
+            if (after != null) after.run();
         }));
         d.show();
         sizeDialog(d);
     }
 
     /** 熟手用的：直接填联系人序号，顺序就是组里的先后。 */
-    void rxMemByText(final java.util.ArrayList<Integer> mem, final LinearLayout listBox, final TextView count) {
+    void rxMemByText(final java.util.ArrayList<Integer> mem, final Runnable after) {
         Form f = new Form(this);
         Form.Group g = f.group("按序号填（高级）");
         int[] cur = new int[mem.size()];
         for (int i = 0; i < cur.length; i++) cur[i] = mem.get(i);
         final EditText e = g.text("联系人序号", joinNums(cur), "1,3,5 … 顺序＝组里的先后");
-        g.note("填「联系人表」里的序号（联系人卡列表左边的数字），不是信道号。");
+        g.note("填「联系人表」里的序号（联系人列表左边的数字），不是信道号。");
         AlertDialog d = themed()
                 .setTitle("直接填成员序号")
                 .setView(scroll(f.view()))
@@ -9432,46 +9539,37 @@ public class MainActivity extends Activity {
             if (nl.size() > 32) { say("一个接收组最多 32 个，你填了 " + nl.size() + " 个。"); return; }
             mem.clear();
             mem.addAll(nl);
-            renderRxMem(mem, listBox, count);
-            say("成员按你填的顺序排好了：" + mem.size() + " 个（还没写电台）");
             d.dismiss();
+            say("成员按你填的顺序排好了：" + mem.size() + " 个（还没写电台）");
+            if (after != null) after.run();
         }));
         d.show();
         sizeDialog(d);
     }
 
-    void editRxList(Cps.RxList l) {
-        final java.util.ArrayList<Integer> mem = new java.util.ArrayList<>();
-        for (int c : l.contacts) if (c > 0 && !mem.contains(c)) mem.add(c);
+    void editRxList(Cps.RxList l) { editRxList(l, l.name, null); }
+
+    /** 接收组弹窗：只剩名字与「成员」入口，成员在整屏二级页里调（不再塞在弹窗里滚）。 */
+    void editRxList(final Cps.RxList l, final String nameDraft, java.util.ArrayList<Integer> memDraft) {
+        final java.util.ArrayList<Integer> mem = memDraft != null ? memDraft : new java.util.ArrayList<>();
+        if (memDraft == null) for (int c : l.contacts) if (c > 0 && !mem.contains(c)) mem.add(c);
 
         Form f = new Form(this);
-        Form.Group g = f.group("接收组 " + (l.index + 1));
-        EditText name = g.text("名字", l.name, "≤16 字节（8 个汉字）");
-
-        final TextView count = text("", Theme.sub2(), 11);
-        count.setPadding(0, dp(6), 0, dp(4));
-        g.box.addView(count);
-        final LinearLayout listBox = new LinearLayout(this);
-        listBox.setOrientation(LinearLayout.VERTICAL);
-        InnerScroll ms = new InnerScroll(this);
-        ms.setBackground(round(Theme.inner(), 10));
-        ms.addView(listBox);
-        g.box.addView(ms, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(land() ? 190 : 250)));
-        renderRxMem(mem, listBox, count);
-
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.addView(button("＋ 加联系人", v -> pickRxContacts(mem, listBox, count)),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(button("高级：填序号", v -> rxMemByText(mem, listBox, count)),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlp.topMargin = dp(6);
-        g.box.addView(row, rlp);
-        g.note("加 / 删 / 排序都在上面那块里点；✕ 就是从组里删掉。\n"
-                + "点「写回电台」这一条接收组就真写进电台。");
+        Form.Group g = f.group("填名字、调成员");
+        final EditText name = g.text("名字", nameDraft, "≤16 字节（8 个汉字）");
+        final AlertDialog[] ref = new AlertDialog[1];
+        g.box.addView(button("成员 " + mem.size() + " 个 · 点开整页调顺序 \u203A", v -> {
+            final String nm = name.getText().toString();
+            if (ref[0] != null) ref[0].dismiss();
+            rxMemberPage(l, mem, nm);
+        }));
+        g.box.addView(button("高级：按序号一次填完", v -> {
+            final String nm = name.getText().toString();
+            if (ref[0] != null) ref[0].dismiss();
+            rxMemByText(mem, () -> rxMemberPage(l, mem, nm));
+        }));
+        g.note("成员在下一页里点：点一行调顺序，✕ 从组里删掉，右上「＋」加人。\n"
+                + "回来点「写回电台」，这一条接收组才真写进电台。");
 
         AlertDialog dlg = themed()
                 .setTitle("接收组 " + (l.index + 1))
@@ -9479,6 +9577,7 @@ public class MainActivity extends Activity {
                 .setNegativeButton("取消", null)
                 .setPositiveButton("写回电台", null)
                 .create();
+        ref[0] = dlg;
         dlg.setOnShowListener(d -> dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             int[] ms2 = new int[mem.size()];
             int i = 0;
@@ -9583,51 +9682,37 @@ public class MainActivity extends Activity {
         return "#" + no;
     }
 
-    /** 区域成员：一行一条信道，↑↓ 调旋钮顺序，✕ 从区里删。 */
-    void renderZoneMem(final java.util.ArrayList<Integer> mem, final LinearLayout listBox, final TextView count) {
-        listBox.removeAllViews();
-        if (mem.isEmpty()) {
-            TextView t = text("这个区还是空的：点下面「＋ 加信道」勾几条进来。", Theme.sub2(), 12);
-            t.setPadding(dp(10), dp(9), dp(10), dp(9));
-            listBox.addView(t);
-        }
+    /** 区域成员：整屏二级页。点一行调顺序，✕ 从区里删掉，右上「＋」勾信道加进来。 */
+    void zoneMemberPage(final Cps.Zone z, final java.util.ArrayList<Integer> mem, final String nameDraft) {
+        final java.util.List<String[]> rows = new java.util.ArrayList<>();
+        final java.util.List<Runnable> taps = new java.util.ArrayList<>();
+        final java.util.List<Runnable> dels = new java.util.ArrayList<>();
         for (int i = 0; i < mem.size(); i++) {
             final int at = i;
             final int no = mem.get(i);
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(8), dp(1), dp(4), dp(1));
-            row.addView(text((i + 1) + ". " + no + "\u3000" + chLabel(no), Theme.txt(), 12),
-                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            row.addView(memBtn("\u2191", v -> {
-                if (at > 0) {
-                    java.util.Collections.swap(mem, at, at - 1);
-                    renderZoneMem(mem, listBox, count);
-                }
-            }));
-            row.addView(memBtn("\u2193", v -> {
-                if (at < mem.size() - 1) {
-                    java.util.Collections.swap(mem, at, at + 1);
-                    renderZoneMem(mem, listBox, count);
-                }
-            }));
-            row.addView(memBtn("\u2715", v -> {
-                mem.remove(at);
-                renderZoneMem(mem, listBox, count);
-            }));
-            listBox.addView(row);
+            String zn = chLabel(no);
+            rows.add(new String[]{(i + 1) + ". \u4FE1\u9053 " + no + (zn.startsWith("#") ? "" : ("\u3000" + zn))});
+            taps.add(() -> moveMenu("第 " + (at + 1) + " 条 · " + chLabel(no), at > 0, at < mem.size() - 1,
+                    () -> { java.util.Collections.swap(mem, at, at - 1); zoneMemberPage(z, mem, nameDraft); },
+                    () -> { java.util.Collections.swap(mem, at, at + 1); zoneMemberPage(z, mem, nameDraft); }));
+            dels.add(() -> { mem.remove(at); zoneMemberPage(z, mem, nameDraft); });
         }
-        count.setText("共 " + mem.size() + " 条 · 最多 80 条 · 上面的顺序就是电台旋钮的顺序（↑↓ 调、✕ 删）");
-        count.setTextColor(Theme.sub2());
+        if (mem.isEmpty()) {
+            rows.add(new String[]{"（这个区还是空的 · 点右上「＋」勾几条信道进来）"});
+            taps.add(() -> { });
+            dels.add(null);
+        }
+        boolean noCh = (ofList == null || ofList.isEmpty());
+        openListPage("区 " + (z.index + 1) + " · 成员",
+                mem.size() + "/80 条 · " + (noCh ? "未读信道表，只有序号" : "点一行调顺序，✕ 删"),
+                rows, taps, dels, false,
+                () -> pickZoneChannels(mem, () -> zoneMemberPage(z, mem, nameDraft)),
+                () -> editZone(z, nameDraft, mem));
     }
 
     /** 勾选式加信道：只列还不在这个区里的，勾上的按信道号顺序接到尾巴上。 */
-    void pickZoneChannels(final java.util.ArrayList<Integer> mem, final LinearLayout listBox, final TextView count) {
-        if (ofList == null || ofList.isEmpty()) {
-            say("先点「① 读取信道表」：不知道电台里有哪些信道，就没法勾。");
-            return;
-        }
+    void pickZoneChannels(final java.util.ArrayList<Integer> mem, final Runnable after) {
+        if (ofList == null || ofList.isEmpty()) { ensureChTable(() -> pickZoneChannels(mem, after)); return; }
         final java.util.List<CheckBox> boxes = new java.util.ArrayList<>();
         final java.util.List<Integer> nos = new java.util.ArrayList<>();
         LinearLayout box = new LinearLayout(this);
@@ -9648,7 +9733,12 @@ public class MainActivity extends Activity {
             boxes.add(cb);
             nos.add(c.number);
         }
-        if (boxes.isEmpty()) { say("信道表里能加的都加到这个区里了。"); return; }
+        if (boxes.isEmpty()) {
+            say("信道表里能加的都加到这个区里了。");
+            toastLong("信道表里的信道都已经在这个区里了");
+            if (after != null) after.run();
+            return;
+        }
         final Runnable upd = () -> {
             int n = 0;
             for (CheckBox b : boxes) if (b.isChecked()) n++;
@@ -9672,22 +9762,22 @@ public class MainActivity extends Activity {
                 mem.add(nos.get(i));
                 add++;
             }
-            renderZoneMem(mem, listBox, count);
-            say(add == 0 ? "一条都没勾，区没动。" : ("加了 " + add + " 条信道进这个区（还没写电台）"));
             d.dismiss();
+            say(add == 0 ? "一条都没勾，区没动。" : ("加了 " + add + " 条信道进这个区（还没写电台）"));
+            if (after != null) after.run();
         }));
         d.show();
         sizeDialog(d);
     }
 
     /** 熟手用的：直接填信道序号，顺序就是旋钮顺序。 */
-    void zoneMemByText(final java.util.ArrayList<Integer> mem, final LinearLayout listBox, final TextView count) {
+    void zoneMemByText(final java.util.ArrayList<Integer> mem, final Runnable after) {
         Form f = new Form(this);
         Form.Group g = f.group("按序号填（高级）");
         int[] cur = new int[mem.size()];
         for (int i = 0; i < cur.length; i++) cur[i] = mem.get(i);
         final EditText e = g.text("信道序号", joinNums(cur), "2,4,3,5 … 顺序＝旋钮顺序");
-        g.note("填信道表里的序号（信道卡列表左边的数字），排在前面的先转。");
+        g.note("填信道表里的序号（信道列表左边的数字），排在前面的先转。");
         AlertDialog d = themed()
                 .setTitle("直接填成员序号")
                 .setView(scroll(f.view()))
@@ -9702,46 +9792,37 @@ public class MainActivity extends Activity {
             if (nl.size() > 80) { say("一个区最多 80 条信道，你填了 " + nl.size() + " 条。"); return; }
             mem.clear();
             mem.addAll(nl);
-            renderZoneMem(mem, listBox, count);
-            say("成员按你填的顺序排好了：" + mem.size() + " 条（还没写电台）");
             d.dismiss();
+            say("成员按你填的顺序排好了：" + mem.size() + " 条（还没写电台）");
+            if (after != null) after.run();
         }));
         d.show();
         sizeDialog(d);
     }
 
-    void editZone(Cps.Zone z) {
-        final java.util.ArrayList<Integer> mem = new java.util.ArrayList<>();
-        for (int c : z.channels) if (c > 0 && !mem.contains(c)) mem.add(c);
+    void editZone(Cps.Zone z) { editZone(z, z.name, null); }
+
+    /** 区域弹窗：只剩名字与「成员」入口，成员在整屏二级页里调。 */
+    void editZone(final Cps.Zone z, final String nameDraft, java.util.ArrayList<Integer> memDraft) {
+        final java.util.ArrayList<Integer> mem = memDraft != null ? memDraft : new java.util.ArrayList<>();
+        if (memDraft == null) for (int c : z.channels) if (c > 0 && !mem.contains(c)) mem.add(c);
 
         Form f = new Form(this);
-        Form.Group g = f.group("区域 " + (z.index + 1));
-        EditText name = g.text("名字", z.name, "≤16 字节（8 个汉字）");
-
-        final TextView count = text("", Theme.sub2(), 11);
-        count.setPadding(0, dp(6), 0, dp(4));
-        g.box.addView(count);
-        final LinearLayout listBox = new LinearLayout(this);
-        listBox.setOrientation(LinearLayout.VERTICAL);
-        InnerScroll ms = new InnerScroll(this);
-        ms.setBackground(round(Theme.inner(), 10));
-        ms.addView(listBox);
-        g.box.addView(ms, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(land() ? 190 : 270)));
-        renderZoneMem(mem, listBox, count);
-
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.addView(button("＋ 加信道", v -> pickZoneChannels(mem, listBox, count)),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(button("高级：填序号", v -> zoneMemByText(mem, listBox, count)),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlp.topMargin = dp(6);
-        g.box.addView(row, rlp);
-        g.note("加 / 删 / 排序都在上面那块里点；✕ 就是从区里删掉。\n"
-                + "点「写回电台」这一条区就真写进电台（区域表是单独一块，不走信道那边的「② 写入电台」）。");
+        Form.Group g = f.group("填名字、调成员");
+        final EditText name = g.text("名字", nameDraft, "≤16 字节（8 个汉字）");
+        final AlertDialog[] ref = new AlertDialog[1];
+        g.box.addView(button("成员 " + mem.size() + " 条 · 点开整页调顺序 \u203A", v -> {
+            final String nm = name.getText().toString();
+            if (ref[0] != null) ref[0].dismiss();
+            zoneMemberPage(z, mem, nm);
+        }));
+        g.box.addView(button("高级：按序号一次填完", v -> {
+            final String nm = name.getText().toString();
+            if (ref[0] != null) ref[0].dismiss();
+            zoneMemByText(mem, () -> zoneMemberPage(z, mem, nm));
+        }));
+        g.note("成员在下一页里点：点一行调顺序，✕ 从区里删掉，右上「＋」加信道。\n"
+                + "回来点「写回电台」，这一条区才真写进电台（区域表是单独一块，不走信道那边的「② 写入电台」）。");
 
         AlertDialog dlg = themed()
                 .setTitle("区域 " + (z.index + 1))
@@ -9749,6 +9830,7 @@ public class MainActivity extends Activity {
                 .setNegativeButton("取消", null)
                 .setPositiveButton("写回电台", null)
                 .create();
+        ref[0] = dlg;
         dlg.setOnShowListener(d -> dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             int[] ms2 = new int[mem.size()];
             int i = 0;
@@ -9836,9 +9918,127 @@ public class MainActivity extends Activity {
         sizeDialog(dlg);
     }
 
+    /** 新建联系人：找第一个空槽（名字首字节 0xFF）写 24 字节，写前存扇区备份、写完回读比对。 */
+    void newContact() {
+        if (ofBase <= 0) { say("先点「① 读取信道表」认出基站，再新建联系人。"); ensureChTable(this::newContact); return; }
+        Form f = new Form(this);
+        Form.Group g = f.group("填这几项");
+        final EditText name = g.text("名字", "新联系人", "≤16 字节（8 个汉字，中文写 GB18030）");
+        final EditText id = g.text("号码 DMR ID", "1000001", "1–16776415；全呼不用填");
+        final Spinner type = g.spin("类型", Cps.Contact.TYPES, 0);
+        final Spinner ts = g.spin("时隙", new String[]{"不指定", "时隙 1", "时隙 2"}, 0);
+        g.note("写进第一个空格（固件认定的空槽＝名字首字节 0xFF，联系人表没有位图）。\n"
+                + "写之前先把这一格所在的 4 KB 扇区存到 下载/DM32，写完回读比对；不满意可以用那份备份还原。");
+        final AlertDialog dlg = themed()
+                .setTitle("新建联系人")
+                .setView(scroll(f.view()))
+                .setNegativeButton("取消", null)
+                .setPositiveButton("写进电台", null)
+                .create();
+        dlg.setOnShowListener(d -> dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            final String nm = name.getText().toString().trim();
+            if (nm.isEmpty()) { say("名字不能为空。"); return; }
+            if (Text.encode(nm).length > 16) { say(Text.tooLong(Text.encode(nm).length, 16)); return; }
+            final int ty = type.getSelectedItemPosition();
+            int parsed = 0xFFFFFF;
+            if (ty != 2) {
+                try { parsed = Integer.parseInt(id.getText().toString().trim()); }
+                catch (NumberFormatException e) { say("号码要填数字。"); return; }
+                if (parsed < 1 || parsed > 16776415) { say("号码范围 1–16776415。"); return; }
+            }
+            final int fid = parsed, fts = ts.getSelectedItemPosition();
+            dlg.dismiss();
+            bgLine("读写电台", () -> {
+                Port p = port != null ? port : cable();
+                if (p == null) { noCable(); return; }
+                try {
+                    int base = ofBase;
+                    int slot = Cps.contactFreeSlot(p, base);
+                    if (slot < 0) throw new FlashError("联系人表 1024 格全满，先删掉几个再新建。");
+                    final int addr = base + Cps.CONTACTS_OFF + slot * Cps.CONTACT_SIZE;
+                    if (!saveSector(p, addr)) return;
+                    byte[] rec = Cps.contactRecord(nm, fid, ty, fts);
+                    Cps.writeContactRecord(p, addr, rec);
+                    Cps.Contact c = Cps.decodeContact(slot, addr, rec);
+                    if (c != null) {
+                        if (ctList == null) ctList = new java.util.ArrayList<>();
+                        ctList.add(c);
+                        java.util.Collections.sort(ctList, (a, b) -> Integer.compare(a.index, b.index));
+                    }
+                    say("新建好了：第 " + (slot + 1) + " 号 " + nm + "　" + fid + "（回读通过）");
+                    showContacts();
+                    runOnUiThread(() -> { if (pageOverlay != null) openContactsPage(); });
+                } catch (FlashError e) {
+                    say("新建联系人失败：" + e.getMessage());
+                } catch (Throwable t) {
+                    say("新建联系人出错：" + t);
+                }
+            });
+        }));
+        dlg.show();
+        sizeDialog(dlg);
+    }
+
+    /** 删联系人前先看接收组：固件自己也不让删被组引用的人。 */
+    /** 读一遍接收组：删联系人前要先知道谁被哪个组引用（固件自己也会拒删被引用的人）。 */
+    void readRxListsNow(Port p) throws FlashError {
+        busyShow("正在读取接收组列表……");
+        rlList = Cps.rxLists(p, ofBase, (d, t) -> busyStep("正在读取接收组 第 " + d + "/" + t + " 条"));
+        showRxLists();
+    }
+
+    void confirmDeleteContact(final Cps.Contact c) {
+        if (rlList == null) {     // 还没读过接收组：自己先读一遍，别让用户去别处翻按钮
+            bgLine("读写电台", () -> {
+                Port p = port != null ? port : cable();
+                if (p == null) { noCable(); return; }
+                if (chKind != 1 && chKind != 3) { say("先读一次信道表，让它认出固件族。"); return; }
+                try {
+                    readRxListsNow(p);
+                    say("先读出 " + rlList.size() + " 个接收组：看看有没有组在用这个人。");
+                } catch (FlashError e) {
+                    say("读接收组失败，没敢删：" + e.getMessage());
+                    return;
+                }
+                confirmDeleteContact(c);
+            });
+            return;
+        }
+        for (Cps.RxList l : rlList) {
+            for (int no : l.contacts) {
+                if (no == c.index + 1) {
+                    String ln = (l.name == null || l.name.trim().isEmpty()) ? ("第 " + (l.index + 1) + " 组") : l.name;
+                    say("第 " + (c.index + 1) + " 号还在接收组「" + ln + "」里：先把它从那个组删掉，再删联系人。");
+                    return;
+                }
+            }
+        }
+        runOnUiThread(() -> themed().setTitle("删掉第 " + (c.index + 1) + " 号？")
+                .setMessage(c.line() + "\n\n删了就是把这一格清成空槽（整条 0xFF、号码清 0，跟电台自己删一样）。\n"
+                        + "写之前先把这一格所在的 4 KB 扇区存到 下载/DM32。")
+                .setNegativeButton("不删", null)
+                .setPositiveButton("删掉", (d, w) -> bgLine("读写电台", () -> {
+                    Port p = port != null ? port : cable();
+                    if (p == null) { noCable(); return; }
+                    try {
+                        if (!saveSector(p, c.addr)) return;
+                        Cps.deleteContactRecord(p, c);
+                        if (ctList != null) ctList.remove(c);
+                        say("第 " + (c.index + 1) + " 号删掉了（回读确认整条 0xFF）");
+                        showContacts();
+                        runOnUiThread(() -> { if (pageOverlay != null) openContactsPage(); });
+                    } catch (FlashError e) {
+                        say("删联系人失败：" + e.getMessage());
+                    } catch (Throwable t) {
+                        say("删联系人出错：" + t);
+                    }
+                }))
+                .show());
+    }
+
     void editContact(Cps.Contact c) {
         Form f = new Form(this);
-        Form.Group g = f.group("联系人 " + (c.index + 1));
+        Form.Group g = f.group("填这几项");
         EditText name = g.text("名字", c.name, "≤16 字节（8 个汉字，中文写 GB18030）");
         EditText id = g.text(c.type == 2 ? "号码（全呼固定）" : "号码 DMR ID", String.valueOf(c.id), "4600000");
         Spinner type = g.spin("类型", Cps.Contact.TYPES, Math.max(0, Math.min(2, c.type)));
@@ -9874,6 +10074,7 @@ public class MainActivity extends Activity {
                     }
                     say("写入并回读通过：" + c.line());
                     showContacts();
+                    runOnUiThread(() -> { if (pageOverlay != null) openContactsPage(); });
                 } catch (FlashError e) {
                     say("写联系人失败：" + e.getMessage());
                 }
@@ -9884,8 +10085,8 @@ public class MainActivity extends Activity {
     }
 
     void showZones() {
-        refreshMbLabels();
         runOnUiThread(() -> {
+            refreshMbLabels();
             if (znBox == null) return;
             znBox.removeAllViews();
             if (znList == null) return;
@@ -9942,6 +10143,7 @@ public class MainActivity extends Activity {
     void newOfChannel(int slot) {
         if (ofList == null || ofList.isEmpty()) {
             say("先点 ① 读取信道表，才知道哪些号是空的。");
+            toastLong("先读一次信道表");
             return;
         }
         if (slot <= 0) {

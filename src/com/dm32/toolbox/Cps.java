@@ -125,6 +125,61 @@ public final class Cps {
         return out;
     }
 
+    // ---- 开放固件：联系人 新建 / 删除 ------------------------------------------------
+    // 依据固件 codeplug.c：24 字节一条，名字首字节 0xFF 就是空槽（没有位图），
+    // 删除 = 整条写 0xFF、号码 4 字节清 0（codeplug_delete_contact 就是这么干的）。
+
+    /** 造一条新联系人的 24 字节记录（名字 0xFF 补满、号码 BCD、类型、时隙覆盖）。 */
+    public static byte[] contactRecord(String name, int id, int type, int ts) {
+        byte[] rec = new byte[CONTACT_SIZE];
+        java.util.Arrays.fill(rec, (byte) 0xFF);
+        byte[] nm = Text.encode(name == null ? "" : name.trim());
+        for (int i = 0; i < 16; i++) rec[i] = (byte) (i < nm.length ? nm[i] : 0xFF);
+        putBcd8(rec, 0x10, id);
+        rec[0x14] = (byte) type;
+        rec[0x15] = 0;                                  // 收亚音：没有
+        rec[0x16] = 0;                                  // 提示音：默认
+        rec[0x17] = (byte) (ts == 0 ? 0x01 : (ts - 1) << 1);
+        return rec;
+    }
+
+    /** 第一个空槽的序号（0 基）；全满返回 -1。只读名字首字节，按 4 KB 一段扫。 */
+    public static int contactFreeSlot(Port p, int base) throws FlashError {
+        DebugLink dl = new DebugLink(p, 3000);
+        for (int done = 0; done < N_CONTACTS * CONTACT_SIZE; done += 4096) {
+            int n = Math.min(4096, N_CONTACTS * CONTACT_SIZE - done);
+            byte[] part = dl.cpsReadBig(1, base + CONTACTS_OFF + done, n, 2);
+            if (part == null || part.length == 0) throw new FlashError("找空槽时读到 0x" + Integer.toHexString(done) + " 就断了");
+            for (int i = 0; i + CONTACT_SIZE <= part.length; i += CONTACT_SIZE) {
+                if ((part[i] & 0xFF) == 0xFF) return (done + i) / CONTACT_SIZE;
+            }
+            if (part.length < n) break;
+        }
+        return -1;
+    }
+
+    /** 写一条联系人记录：读扇区、换 24 字节、整扇区写回、再回读比对。调用方负责先存扇区备份。 */
+    public static void writeContactRecord(Port p, int addr, byte[] rec) throws FlashError {
+        int sector = addr & ~0xFFF, off = addr - sector;
+        byte[] page = new DebugLink(p, 3000).cpsReadBig(1, sector, 4096, 3);
+        if (page == null || page.length < 4096) throw new FlashError("读不到联系人所在扇区（0x" + Integer.toHexString(sector) + "）");
+        System.arraycopy(rec, 0, page, off, CONTACT_SIZE);
+        if (!new DebugLink(p, 3000).writeSector(sector, page)) throw new FlashError("电台拒绝写入联系人扇区");
+        byte[] back = new DebugLink(p, 3000).cpsReadBig(1, addr, CONTACT_SIZE, 3);
+        for (int i = 0; i < CONTACT_SIZE; i++) {
+            if (back == null || back.length < CONTACT_SIZE || back[i] != rec[i])
+                throw new FlashError("回读不一致：偏移 " + i);
+        }
+    }
+
+    /** 删除 = 整条 0xFF、号码清 0，跟固件 codeplug_delete_contact 一致。 */
+    public static void deleteContactRecord(Port p, Contact c) throws FlashError {
+        byte[] rec = new byte[CONTACT_SIZE];
+        java.util.Arrays.fill(rec, (byte) 0xFF);
+        for (int i = 0; i < 4; i++) rec[0x10 + i] = 0;
+        writeContactRecord(p, c.addr, rec);
+    }
+
     // ---- 开放固件：区域 --------------------------------------------------------------
     public static final int ZONE_BITMAP = 0x8010, ZONE_DATA = 0x8030, ZONE_RECORD = 0xB0, N_ZONES = 68;
 
