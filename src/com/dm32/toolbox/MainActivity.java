@@ -625,6 +625,51 @@ public class MainActivity extends Activity {
         };
     }
 
+    /** 多选结果回调。 */
+    interface Picked { void on(boolean[] sel); }
+
+    /**
+     * 通用「多项勾选」弹框。
+     * 系统的 setMultiChoiceItems 在这套圆角卡片主题下列表会被压成 0 高（只看得见标题和按钮，勾选项一个都不出来），
+     * 所以这里自己用 CheckBox 排一列塞进 setView，行距和字色跟全站一致。
+     */
+    void multiPick(String title, String msg, String[] items, boolean[] def,
+                   String neg, String pos, final Picked done) {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(6), dp(20), dp(2));
+        if (msg != null && !msg.isEmpty()) {
+            TextView tip = new TextView(this);
+            tip.setText(msg);
+            tip.setTextColor(Theme.sub());
+            tip.setTextSize(14);
+            tip.setLineSpacing(dp(3), 1f);
+            box.addView(tip);
+            View gap = new View(this);
+            gap.setLayoutParams(new LinearLayout.LayoutParams(1, dp(10)));
+            box.addView(gap);
+        }
+        final CheckBox[] cs = new CheckBox[items.length];
+        for (int i = 0; i < items.length; i++) {
+            CheckBox c = new CheckBox(this);
+            c.setText(items[i]);
+            c.setTextColor(Theme.txt());
+            c.setTextSize(16);
+            c.setChecked(def == null || i >= def.length || def[i]);
+            c.setPadding(dp(2), dp(7), 0, dp(7));
+            box.addView(c);
+            cs[i] = c;
+        }
+        themed().setTitle(title).setView(box)
+                .setNegativeButton(neg, null)
+                .setPositiveButton(pos, (dd, w) -> {
+                    boolean[] sel = new boolean[items.length];
+                    for (int i = 0; i < items.length; i++) sel[i] = cs[i].isChecked();
+                    done.on(sel);
+                })
+                .show();
+    }
+
     /** 给对话框刷上当前主题：卡片底色、标题、正文、三个按钮的字色。 */
     /** 对话框皮肤：圆角卡片 + iOS 的字色。
      *  AlertDialog 的标题和按钮是 show() 时才建出来的，create() 之后取不到，
@@ -6399,17 +6444,12 @@ public class MainActivity extends Activity {
                 "整块码表（0x1000–0x8000）· 含设置与选项；0x0–0x1000 是电台的元数据指针区，永不写",
         };
         final boolean[] pick = {true, false, false};
-        AlertDialog d = themed()
-                .setTitle("写回哪几块？")
-                .setMultiChoiceItems(items, pick, (dd, w, on) -> pick[w] = on)
-                .setNegativeButton("算了", null)
-                .setPositiveButton("下一步", (dd, w) -> {
-                    int[][] rg = restoreRanges(pick);
+        multiPick("写回哪几块？", "只勾要动的部分；没勾的那段电台里原样不动。", items, pick, "算了", "下一步",
+                sel -> {
+                    int[][] rg = restoreRanges(sel);
                     if (rg.length == 0) { say("一块都没勾，这次没写"); return; }
                     confirmRestore(cp, fn, name1, rg);
-                })
-                .create();
-        d.show();
+                });
     }
 
     /** 勾的选项 → 要写的字节范围（成对：[起, 止)）。 */
@@ -7918,6 +7958,9 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------------- 信道
 
     Codeplug.Table cpTable;
+    /** 一键全读时读到的整机身份：打包时一起带上，导入时只作参考（不改别人的呼号）。 */
+    String userCall = "";
+    long userDmrId = 0L;
     java.util.List<OpenFw.Ch> ofList;  // 开放固件码表的信道（OpenDMR 与 RadioFoundry 共用）
     /** 这份表是从磁盘缓存恢复的（> 0 = 那份缓存的时间戳）；当场从电台读上来就是 0。 */
     long cacheAt;
@@ -7996,6 +8039,28 @@ public class MainActivity extends Activity {
                         + "信道：信存在数据 flash 的 0x1000–0xC9000，4 KB 一页；原厂固件只能改名称/收发频率/亚音，"
                         + "开放固件（OpenDMR / RadioFoundry / WaveX）能改全字段。写之前自动存 4 KB 快照到「下载/DM32」。\n"
                         + "② 写入电台：把这张表按当前固件写回去，逐条回读比对，写完让电台重启。改单条是点表格里那一行。");
+
+        // 一键全读 / 信道包：摆在这一排页签上面，不占任何一项的内容区
+        c.addView(bigButton("⇩ 一键全读（信道 + 联系人 + 区域…）", C_BLUE, v -> readAllPick()));
+        LinearLayout packRow = new LinearLayout(this);
+        packRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams prlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        prlp.topMargin = dp(6);
+        packRow.setLayoutParams(prlp);
+        Button pkSave = button("打包存一份", v -> packExport());
+        Button pkLoad = button("导入信道包", v -> packPickImport());
+        if (fk == 0 || fk == 2) {
+            // 原厂 / WaveX 的码表结构不同，包这套只对开放固件有意义：只留一键全读
+            pkSave.setVisibility(View.GONE);
+            pkLoad.setVisibility(View.GONE);
+        } else {
+            packRow.addView(pkSave, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            ilp.leftMargin = dp(6);
+            packRow.addView(pkLoad, ilp);
+            c.addView(packRow);
+        }
 
         // 一排按钮选一项、下面只铺这一项：一屏永远只有一块内容
         final String[] labels = fk == 0 ? new String[]{"信道表", "台站信息"}
@@ -8327,6 +8392,349 @@ public class MainActivity extends Activity {
             sure.show();
         }));
         dlg.show();
+    }
+
+    // ------------------------------------------------ 一键全读 + 信道包
+
+    /** 一键全读：勾选要读的几项。能读哪几项按当前认出来的族自动增减。 */
+    void readAllPick() {
+        final int fk = famKind();
+        final String[] names = fk == 0 || fk == 2
+                ? new String[]{"信道表"}
+                : new String[]{"信道表", "联系人", "接收组", "DTMF 联系人", "区域", "呼号 / DMR ID"};
+        final boolean[] sel = new boolean[names.length];
+        for (int i = 0; i < sel.length; i++) sel[i] = true;
+        multiPick("一键全读",
+                fk == 0 || fk == 2
+                        ? "这版固件只有信道表可读，其它几张表它没有。"
+                        : "默认全勾。信道 60–80 秒，联系人十几秒；读完自动存一份，退出再进来不用重读。",
+                names, sel, "先不读", "开始读", this::readAllRun);
+    }
+
+    void readAllRun(final boolean[] sel) {
+        bgLine("一键全读", () -> {
+            Port p = port != null ? port : cable();
+            if (p == null) { noCable(); return; }
+            final java.util.List<String> ok = new java.util.ArrayList<>();
+            final java.util.List<String> bad = new java.util.ArrayList<>();
+            busyShow("一键全读：先读信道表……");
+            try {
+                doReadChannels();          // 它自己认族，再分派到 OpenDMR / RF / WaveX / 原厂
+            } catch (Throwable t) {
+                bad.add("信道表（" + t.getMessage() + "）");
+            }
+            int fk = famKind();
+            boolean gotCh = fk == 0 ? cpTable != null
+                    : fk == 2 ? (wxList != null && !wxList.isEmpty())
+                    : (ofList != null && !ofList.isEmpty());
+            if (gotCh) ok.add("信道表" + ((fk == 1 || fk == 3) ? " " + ofList.size() + " 条" : ""));
+            else bad.add("信道表");
+
+            if ((fk == 1 || fk == 3) && gotCh) {
+                if (sel[1]) {
+                    try {
+                        busyStep("正在读联系人……");
+                        ctList = Cps.contacts(p, ofBase, (d, t) -> busyStep("联系人 " + d + "/" + t + " 字节"));
+                        ok.add("联系人 " + ctList.size() + " 个");
+                    } catch (Throwable t) { bad.add("联系人（" + t.getMessage() + "）"); }
+                }
+                if (sel[2]) {
+                    try {
+                        busyStep("正在读接收组……");
+                        rlList = Cps.rxLists(p, ofBase, (d, t) -> busyStep("接收组 第 " + d + "/" + t + " 条"));
+                        ok.add("接收组 " + rlList.size() + " 个");
+                    } catch (Throwable t) { bad.add("接收组（" + t.getMessage() + "）"); }
+                }
+                if (sel[3]) {
+                    try {
+                        busyStep("正在读 DTMF 联系人……");
+                        dtList = Cps.dtmfContacts(p, ofBase);
+                        ok.add("DTMF " + dtList.size() + " 个");
+                    } catch (Throwable t) { bad.add("DTMF（" + t.getMessage() + "）"); }
+                }
+                if (sel[4]) {
+                    try {
+                        busyStep("正在读区域……");
+                        znList = Cps.zones(p, ofBase);
+                        ok.add("区域 " + znList.size() + " 个");
+                    } catch (Throwable t) { bad.add("区域（" + t.getMessage() + "）"); }
+                }
+                if (sel[5]) {
+                    try {
+                        userCall = OpenFw.readCall(p, ofBase);
+                        userDmrId = OpenFw.readId(p, ofBase);
+                        ok.add("呼号 " + (userCall.isEmpty() ? "（空）" : userCall)
+                                + " / ID " + (userDmrId == 0 ? "（空）" : String.valueOf(userDmrId)));
+                    } catch (Throwable t) { bad.add("呼号（" + t.getMessage() + "）"); }
+                }
+            }
+            releaseRadio();
+            saveCacheSoon();
+            runOnUiThread(() -> {
+                renderChannels();
+                showContacts();
+                showRxLists();
+                showDtmf();
+                showZones();
+                refreshStatus();
+                StringBuilder m = new StringBuilder();
+                for (String s : ok) m.append("✓ ").append(s).append('\n');
+                for (String s : bad) m.append("✗ ").append(s).append('\n');
+                m.append("\n读完已经存进 App，退出再进来不用重读。");
+                if (fk == 1 || fk == 3)
+                    m.append("\n要换固件：先点「打包存一份」，刷完另一家再「导入信道包」。");
+                textSheet("一键全读完成", m.toString());
+                say("一键全读完成：" + ok + (bad.isEmpty() ? "" : "；没读成：" + bad));
+            });
+        });
+    }
+
+    /** 信道包放哪：App 外部私有目录 packs/（文件管理器能看到，卸载才清）。 */
+    java.io.File packsDir() {
+        java.io.File d = new java.io.File(getExternalFilesDir(null), "packs");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    ChannelPack.Pack buildPack() {
+        return ChannelPack.from(ofList, ctList, znList, rlList, dtList,
+                chKind, ofKind, fwNow, userCall, userDmrId);
+    }
+
+    void packExport() {
+        if (chKind != 1 && chKind != 3) {
+            say("打包只对开放固件（OpenDMR / RadioFoundry）有意义：原厂和 WaveX 的表结构不同，先读一次信道确认族。");
+            return;
+        }
+        if (ofList == null || ofList.isEmpty()) { say("先「一键全读」或 ① 读取信道表，再来打包。"); return; }
+        try {
+            ChannelPack.Pack p = buildPack();
+            String txt = ChannelPack.dump(p);
+            String nm = "信道包_" + (ofKind == OpenFw.KIND_RF ? "RF" : "OD") + "_" + stamp() + ChannelPack.EXT;
+            java.io.File f = new java.io.File(packsDir(), nm);
+            java.io.FileOutputStream o = new java.io.FileOutputStream(f);
+            try {
+                o.write(txt.getBytes("UTF-8"));
+                o.flush();
+                o.getFD().sync();
+            } finally {
+                o.close();
+            }
+            String pub = save(nm, txt.getBytes("UTF-8"));
+            final String msg = "信道 " + p.ch.size() + " 条"
+                    + (p.ct.isEmpty() ? "" : "、联系人 " + p.ct.size() + " 个")
+                    + (p.zn.isEmpty() ? "" : "、区域 " + p.zn.size() + " 个")
+                    + (p.rl.isEmpty() ? "" : "、接收组 " + p.rl.size() + " 个")
+                    + "\n\nApp 里一份：" + f.getAbsolutePath()
+                    + "\n另存一份：" + pub
+                    + "\n\n刷成别家固件后，回这一页点「导入信道包」选它，就会按新固件的规则重新打包。";
+            runOnUiThread(() -> textSheet("已打包", msg));
+            say("打包完成：" + nm);
+        } catch (Throwable t) {
+            say("打包失败：" + t);
+        }
+    }
+
+    /** 公共「下载/DM32」里的信道包（换机 / 重装后 packs 空了，这里还能找到它们）。 */
+    java.util.List<Object[]> publicPacks() {
+        java.util.List<Object[]> r = new java.util.ArrayList<>();
+        try {
+            Uri q = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+            String[] proj = {MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME,
+                    MediaStore.Downloads.SIZE, MediaStore.Downloads.DATE_MODIFIED};
+            android.database.Cursor c = getContentResolver().query(q, proj,
+                    MediaStore.Downloads.RELATIVE_PATH + " LIKE ?",
+                    new String[]{"%" + Environment.DIRECTORY_DOWNLOADS + "/DM32%"}, null);
+            if (c != null) {
+                try {
+                    while (c.moveToNext()) {
+                        String nm = c.getString(1);
+                        if (nm == null || !nm.toLowerCase().endsWith(ChannelPack.EXT)) continue;
+                        long id = c.getLong(0);
+                        r.add(new Object[]{android.content.ContentUris.withAppendedId(q, id), nm,
+                                c.getLong(3) * 1000L, c.getLong(2)});
+                    }
+                } finally { c.close(); }
+            }
+        } catch (Throwable ignored) { }
+        return r;
+    }
+
+    void packPickImport() {
+        if (chKind != 1 && chKind != 3) {
+            say("导入写的是开放固件码表（OpenDMR / RadioFoundry）。先把电台刷成这两家、读一次信道，再来导入。");
+            return;
+        }
+        // src 是 File（App 私有 packs / 私有下载）或 Uri（公共 下载/DM32）；name、at(毫秒)
+        final java.util.List<Object[]> srcs = new java.util.ArrayList<>();
+        final java.util.Set<String> seen = new java.util.HashSet<>();   // 同一个包三处都在，只留一份
+        java.io.File[] a = packsDir().listFiles((d, n) -> n.endsWith(ChannelPack.EXT));
+        if (a != null) for (java.io.File f : a)
+            if (seen.add(f.getName().toLowerCase()))
+                srcs.add(new Object[]{f, f.getName(), f.lastModified(), f.length()});
+        java.io.File dl = new java.io.File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "DM32");
+        java.io.File[] b = dl.listFiles((d, n) -> n.endsWith(ChannelPack.EXT));
+        if (b != null) for (java.io.File f : b)
+            if (seen.add(f.getName().toLowerCase()))
+                srcs.add(new Object[]{f, f.getName(), f.lastModified(), f.length()});
+        for (Object[] o : publicPacks())
+            if (seen.add(String.valueOf(o[1]).toLowerCase())) srcs.add(o);
+        if (srcs.isEmpty()) {
+            say("本机还没有信道包：先在原来那家固件里点「打包存一份」。");
+            runOnUiThread(() -> textSheet("没有找到信道包",
+                    "信道包存在 App 的 packs 目录（也会另存一份到 下载/DM32，换机重装都还在）。\n\n"
+                            + "正确顺序：\n① 在原固件下「一键全读」→「打包存一份」\n"
+                            + "② 刷成另一家固件\n③ 回这一页「导入信道包」→ 选那份包 → 「② 写入电台」"));
+            return;
+        }
+        srcs.sort((x, y) -> Long.compare((Long) y[2], (Long) x[2]));
+        final String[] names = new String[srcs.size()];
+        for (int i = 0; i < srcs.size(); i++) {
+            Object[] o = srcs.get(i);
+            String nm = String.valueOf(o[1]);
+            if (nm.toLowerCase().endsWith(ChannelPack.EXT))
+                nm = nm.substring(0, nm.length() - ChannelPack.EXT.length());
+            names[i] = nm + " · " + Firmware.pretty((int) ((Long) o[3]).longValue());
+        }
+        themed().setTitle("选一份信道包")
+                .setItems(names, (d, w) -> packOpen(srcs.get(w)[0], String.valueOf(srcs.get(w)[1])))
+                .setNegativeButton("算了", null)
+                .show();
+    }
+
+    /** 从 File 或 Uri 读整份文本（上限 8 MB，信道包远小于它）。 */
+    String readText(Object src) throws Exception {
+        java.io.InputStream in = src instanceof java.io.File
+                ? new java.io.FileInputStream((java.io.File) src)
+                : getContentResolver().openInputStream((Uri) src);
+        if (in == null) throw new java.io.IOException("打不开这个文件");
+        try {
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                bo.write(buf, 0, n);
+                if (bo.size() > 8 * 1024 * 1024) throw new java.io.IOException("文件太大");
+            }
+            return new String(bo.toByteArray(), "UTF-8");
+        } finally { in.close(); }
+    }
+
+    void packOpen(final Object src, final String fn) {
+        if (ofList == null || ofList.isEmpty()) {
+            say("先「一键全读」或「① 读取信道表」——导入要按现有号位往后放，没读就不知道哪些号位是空的。");
+            runOnUiThread(() -> textSheet("先读一次信道表",
+                    "导入不会覆盖你电台里现有的信道：它要找空号位往后放，所以得先知道现在占用了哪些号。\n\n"
+                            + "先点上面「⇩ 一键全读」（或「① 读取信道表」），读到了再来导入。"));
+            return;
+        }
+        bgLine("读信道包", () -> {
+            try {
+                ChannelPack.Pack p = ChannelPack.parse(readText(src));
+                // 目标族的联系人 / 接收组：没读过就先读一次，不然名字匹配不上
+                Port pp = port != null ? port : cable();
+                if (pp != null && (ctList == null || ctList.isEmpty())) {
+                    try {
+                        busyStep("读目标族的联系人……");
+                        ctList = Cps.contacts(pp, ofBase, (d, t) -> { });
+                    } catch (Throwable ignored) { }
+                }
+                if (pp != null && (rlList == null || rlList.isEmpty())) {
+                    try {
+                        busyStep("读目标族的接收组……");
+                        rlList = Cps.rxLists(pp, ofBase, (d, t) -> { });
+                    } catch (Throwable ignored) { }
+                }
+                java.util.Map<String, Integer> ct = ChannelPack.indexByName(ctList);
+                java.util.Map<String, Integer> rl = ChannelPack.indexByName(rlList);
+                final java.util.List<String> notes = new java.util.ArrayList<>();
+                final java.util.List<ChannelPack.Out> outs = ChannelPack.convert(p, ofKind, ct, rl, notes);
+                runOnUiThread(() -> previewPack(fn, p, outs, notes));
+            } catch (Throwable t) {
+                say("这个包读不了：" + t.getMessage());
+            }
+        });
+    }
+
+    void previewPack(String fn, ChannelPack.Pack p, final java.util.List<ChannelPack.Out> outs,
+                     java.util.List<String> notes) {
+        StringBuilder m = new StringBuilder();
+        m.append("来自 ").append(p.famName()).append(p.fw.isEmpty() ? "" : " · " + p.fw).append('\n');
+        m.append("包里 ").append(p.ch.size()).append(" 条信道");
+        if (!p.ct.isEmpty()) m.append("、").append(p.ct.size()).append(" 个联系人");
+        if (!p.zn.isEmpty()) m.append("、").append(p.zn.size()).append(" 个区域");
+        m.append("\n\n");
+        for (String s : notes) m.append("· ").append(s).append('\n');
+        int warn = 0;
+        for (ChannelPack.Out o : outs) if (!o.warn.isEmpty()) warn++;
+        if (warn > 0) m.append("\n其中 ").append(warn).append(" 条带提醒，导入后可在列表里逐条看。\n");
+        m.append("\n「按原名暂存」= 名字照抄（中文名在 RadioFoundry 上会乱码，OpenDMR 汉化版能显示）；"
+                + "\n「换 CH 编号」= 有中文名的换成 CH 号位。");
+        m.append("\n\n导入只是「暂存进 App」，要点「② 写入电台」才真的写。");
+        themed().setTitle("导入 " + fn)
+                .setMessage(m.toString())
+                .setNegativeButton("算了", null)
+                .setNeutralButton("换 CH 编号", (d, w) -> applyPack(outs, true))
+                .setPositiveButton("按原名暂存", (d, w) -> applyPack(outs, false))
+                .show();
+    }
+
+    void applyPack(java.util.List<ChannelPack.Out> outs, boolean fixCn) {
+        if (ofList == null) ofList = new java.util.ArrayList<>();
+        final int dst = ofKind != 0 ? ofKind : (chKind == 3 ? OpenFw.KIND_RF : OpenFw.KIND_OPENDMR);
+        java.util.Set<Integer> used = new java.util.HashSet<>();
+        for (OpenFw.Ch c : ofList) used.add(c.number);
+        int no = 1, added = 0, skipped = 0;
+        StringBuilder why = new StringBuilder();
+        for (ChannelPack.Out o : outs) {
+            if (o.skip) { skipped++; continue; }
+            while (no <= 1024 && used.contains(no)) no++;
+            if (no > 1024) { why.append("号位满了（1024 条），后面的没进来\n"); break; }
+            OpenFw.Ch c = new OpenFw.Ch();
+            c.kind = dst;
+            c.number = no;
+            c.addr = ofBase + OpenFw.channelAddr(no);
+            java.util.Arrays.fill(c.raw, (byte) 0xFF);
+            c.name = (fixCn && o.cnName) ? ("CH" + no) : o.name;
+            c.rxHz = o.rxHz;
+            c.txHz = o.txHz;
+            c.mode = o.mode;
+            c.colour = o.colour;
+            c.slot = o.slot;
+            c.power = o.power;
+            c.squelch = o.squelch;
+            c.tot = o.tot;
+            c.wide = o.wide;
+            c.rxOnly = o.rxOnly;
+            c.allSkip = o.allSkip;
+            c.zoneSkip = o.zoneSkip;
+            c.vox = o.vox;
+            c.rxTone = o.rxTone;
+            c.txTone = o.txTone;
+            c.contact = o.contact;
+            c.rxList = o.rxList;
+            c.dmrId = o.dmrId;
+            String err = OpenFw.encode(c);
+            if (err != null) {
+                why.append("第 ").append(no).append(" 号「").append(o.name).append("」：").append(err).append('\n');
+                skipped++;
+                continue;
+            }
+            c.dirty = true;
+            c.added = true;
+            ofList.add(c);
+            used.add(no);
+            added++;
+        }
+        renderChannels();
+        saveCacheSoon();
+        final String tail = why.length() == 0 ? "" : "\n没进来的：\n" + why;
+        final int ad = added, sk = skipped;
+        runOnUiThread(() -> textSheet("已暂存 " + ad + " 条",
+                "这 " + ad + " 条只是进了 App 的列表（标着「新」，还没写进电台）。\n"
+                        + (sk > 0 ? "另有 " + sk + " 条没能进来。\n" : "")
+                        + tail
+                        + "\n核对一遍没问题，点「② 写入电台」统一写进去 —— 它会给新号位置位图，写完逐条回读。"));
     }
 
     void doReadChannels() {
