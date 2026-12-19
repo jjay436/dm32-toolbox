@@ -90,13 +90,20 @@ public final class RomLoader {
         ByteArrayOutputStream acc = new ByteArrayOutputStream();
         long end = System.currentTimeMillis() + seconds * 1000L;
         boolean seen = false;
+        int logged = 0;
         byte[] tail = new byte[0];
         while (System.currentTimeMillis() < end && !cb.cancelled()) {
             if (slow) {
                 try { port.write(ROM_REPLY); } catch (FlashError ignored) { }
             }
             byte[] chunk = port.readExact(64, slow ? 26 : 40);
-            if (chunk.length > 0) acc.write(chunk, 0, chunk.length);
+            if (chunk.length > 0) {
+                acc.write(chunk, 0, chunk.length);
+                if (!slow && logged < 8) {          // 静听阶段：听到什么就记什么
+                    logged++;
+                    cb.log("听到 " + chunk.length + " 字节：" + hexHead(chunk, 16));
+                }
+            }
             byte[] b = acc.toByteArray();
             int at = indexOf(b, ROM_HELLO);
             if (at >= 0) {
@@ -121,6 +128,11 @@ public final class RomLoader {
             }
         }
         if (!seen) {
+            byte[] heard = acc.toByteArray();
+            if (heard.length > 0) {
+                cb.log("这 " + seconds + " 秒里线上来了 " + heard.length + " 字节：" + hexHead(heard, 24)
+                        + (heard.length > 24 ? " …" : "") + "（不是 boot ROM 的 02 24 00 03）");
+            }
             throw new FlashError("等了 " + seconds + " 秒，boot ROM 没打招呼。"
                     + "顺序要对：电台先关掉 → 关机状态下把线插到底 → 再开机，开机时一个键都别按。"
                     + "（按了 PTT+SK1 进的是厂商更新模式，那条路不打招呼。）");
@@ -686,6 +698,15 @@ public final class RomLoader {
         CRC32 c = new CRC32();
         c.update(b, 0, b.length);
         return (int) c.getValue();
+    }
+
+    static String hexHead(byte[] b, int n) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < Math.min(n, b.length); i++) {
+            if (i > 0) sb.append(' ');
+            sb.append(String.format("%02X", b[i]));
+        }
+        return sb.toString();
     }
 
     static String hex(byte[] b) {

@@ -17,7 +17,7 @@ public class Theme {
     public static boolean dark = true;
 
     // 背景层级
-    static int BG, BG2, INNER, CARD, ROW, SEP, ZEBRA, HEADROW, ROWON, ROWONB, OKBG, WARNBG;
+    static int BG, BG2, INNER, CARD, ROW, SEP, ZEBRA, HEADROW, ROWON, ROWONB, OKBG, WARNBG, GLASS;
     // 文字
     static int TXT, SUB, SUB2, SUB3, OK, WARN, STAR, ACC, WHITE;
     // 按钮 / 强调
@@ -64,6 +64,7 @@ public class Theme {
             RED = 0xFFFF453A;
             REDBG = 0xFF3A1214;
             REDTX = 0xFFFF6961;
+            GLASS = 0xCC141416;      // 日志面板：比卡片再透一点，背后的页面还能看见
         } else {
             BG = 0xFFF2F2F7;
             BG2 = 0xFFF7F7FA;
@@ -92,6 +93,7 @@ public class Theme {
             RED = 0xFFFF3B30;
             REDBG = 0xFFFFECEB;
             REDTX = 0xFFD70015;
+            GLASS = 0xCCFFFFFF;
         }
     }
 
@@ -112,6 +114,8 @@ public class Theme {
     public static int bg2() { return BG2; }
     public static int inner() { return INNER; }
     public static int card() { return CARD; }
+    /** 半透明卡片：日志面板用，压在页面上面还能看见底下。 */
+    public static int glass() { return GLASS; }
     public static int row() { return ROW; }
     public static int sep() { return SEP; }
     public static int zebra() { return ZEBRA; }

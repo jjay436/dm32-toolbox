@@ -174,15 +174,52 @@ public final class WaveX {
 
     // ---------------------------------------------------------------- 读整片信道区
 
+    /** 读一个 4 KB 扇区（4 个 1 KB 分片）。 */
+    static void readSector(Link l, byte[] img, int s) throws FlashError {
+        for (int part = 0; part < 4; part++) {
+            byte[] chunk = l.request('L', new byte[]{(byte) (s & 0xFF), (byte) (s >> 8), (byte) part}, 1024);
+            System.arraycopy(chunk, 0, img, s * SEC + part * 1024, 1024);
+        }
+    }
+
+    /**
+     * 读整片信道区，但按官方 CPS 的读法只碰该碰的扇区：
+     * 先读 0、1 两个扇区（头 + 分区成员表），按头里的分区表算出真正被点到的记录在哪些扇区，只读这些。
+     * 全拉 48 个扇区是 192 次请求，二三十分钟的慢线上会读到一半就超时，读出来的也不比这多。
+     * 没读到的扇区留在 0xFF：写回时和读到的基线一比就知道该不该动，绝不会拿 0xFF 去覆盖电台。
+     */
     public static byte[] readImage(Port p, Progress cb) throws FlashError {
         Link l = new Link(p, 3000);
         byte[] img = new byte[SIZE];
-        for (int s = 0; s < SECS; s++) {
-            for (int part = 0; part < 4; part++) {
-                byte[] chunk = l.request('L', new byte[]{(byte) (s & 0xFF), (byte) (s >> 8), (byte) part}, 1024);
-                System.arraycopy(chunk, 0, img, s * SEC + part * 1024, 1024);
+        java.util.Arrays.fill(img, (byte) 0xFF);
+        readSector(l, img, 0);
+        readSector(l, img, 1);
+        int done = 2;
+        java.util.TreeSet<Integer> need = new java.util.TreeSet<>();
+        int mx = 0;
+        if (isImage(img)) {
+            int nz = Math.min(128, le16(img, 4));
+            for (int z = 0; z < nz; z++) {
+                int e = 16 + 24 * z;
+                int f = le16(img, e + 16), n = le16(img, e + 18);
+                if (f < 4096 && f + n <= 4096) mx = Math.max(mx, f + n);
             }
-            if (cb != null) cb.at(s + 1, SECS);
+            if (mx > 2048) need.add(2);
+            int last = mx > 2048 ? 2 : 1;
+            for (int i = 0; i < Math.min(mx, 4096); i++) {
+                int sec = 1 + (i >> 11);
+                if (sec > last) break;
+                int rec = le16(img, sec * SEC + 2 * (i & 2047));
+                if (rec < 0 || rec >= 1024) continue;
+                need.add(3 + (rec * REC) / SEC);
+                need.add(3 + (rec * REC + REC - 1) / SEC);
+            }
+        }
+        if (cb != null) cb.at(done, done + need.size());
+        for (int s : need) {
+            if (s <= 2 || s >= SECS) continue;
+            readSector(l, img, s);
+            if (cb != null) cb.at(++done, done + (need.size() - 1));
         }
         return img;
     }

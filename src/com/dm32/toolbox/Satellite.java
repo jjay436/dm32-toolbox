@@ -43,7 +43,7 @@ public final class Satellite {
     public static List<Record> parseTle(String text) {
         List<Record> out = new ArrayList<>();
         String[] lines = text.split("\\r?\\n");
-        for (int i = 0; i + 2 < lines.length && out.size() < 10; ) {
+        for (int i = 0; i + 2 < lines.length && out.size() < 200; ) {
             String a = lines[i].trim(), b = lines[i + 1].trim(), c = lines[i + 2].trim();
             if (!b.startsWith("1 ") || !c.startsWith("2 ")) { i++; continue; }
             Record r = new Record();

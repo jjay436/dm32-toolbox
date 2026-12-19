@@ -53,6 +53,8 @@ public final class OpenFw {
         public boolean dirty;
         /** 位图说这一条在用，可单读回来还是解不出频率：多半是读歪了，界面得说清楚，别当成空槽。 */
         public boolean bad;
+        /** 界面上新加出来的一条：位图还没置位，写回时要先写记录再置位。 */
+        public boolean added;
         public String name = "";
         public int rxHz, txHz;
         public int mode;                    // modes(kind) 的下标
@@ -83,6 +85,7 @@ public final class OpenFw {
             c.aliasTs1 = aliasTs1; c.aliasTs2 = aliasTs2; c.sfrA = sfrA; c.sfrB = sfrB;
             c.lat = lat; c.lon = lon;
             c.raw = raw.clone();
+            c.added = added;
             return c;
         }
 
@@ -569,6 +572,48 @@ public final class OpenFw {
      */
     public static boolean writeIfChanged(Port p, Ch c, byte[] record) throws FlashError {
         return putRecord(new DebugLink(p, 3000), c.addr, record);
+    }
+
+
+    /**
+     * 新增一条信道（erase 的逆操作）。
+     * 顺序反过来：先把 56 字节记录写进去、回读比对，再置位图那一位。
+     * 这样中途掉电最坏只是「记录写了、位图没置位」，电台当它不存在，重来一次就行；
+     * 反过来先置位会留下「位图说在用、记录还是 FF」的空记录，电台会读出乱频率。
+     */
+    public static int[] add(Port p, Ch c) throws FlashError {
+        DebugLink dl = new DebugLink(p, 3000);
+        byte[] rec = new byte[CH_SIZE];
+        System.arraycopy(c.raw, 0, rec, 0, CH_SIZE);
+        if (!putRecord(dl, c.addr, rec)) throw new FlashError("电台拒绝了记录写入（第 " + c.number + " 条），位图没动");
+        byte[] back = dl.cpsRead(1, c.addr, CH_SIZE, 3);
+        if (back == null || back.length < CH_SIZE) throw new FlashError("新增后回读这条失败，位图没动");
+        for (int i = 0; i < CH_SIZE; i++) {
+            if (back[i] != rec[i]) {
+                throw new FlashError("新增回读第 " + (i + 1) + " 个字节对不上，位图没动（这条还不算存在）");
+            }
+        }
+        int index = c.number - 1;
+        int bank = index / BANK;
+        int bit = index % BANK;
+        int hAddr = headerAddr(bank);
+        int hSector = hAddr & ~0xFFF;
+        int hAt = hAddr - hSector + bit / 8;
+        byte[] hPage = dl.cpsReadBig(1, hSector, 4096, 3);
+        if (hPage == null || hPage.length < 4096) {
+            throw new FlashError("记录已经写好了，可读不到 bank 位图（0x" + Integer.toHexString(hSector) + "），这次没置位");
+        }
+        int before = hPage[hAt] & 0xFF;
+        int after = before | (1 << (bit % 8));
+        if (before != after) {
+            hPage[hAt] = (byte) after;
+            if (!putSector(dl, hSector, hPage)) throw new FlashError("记录已经写好了，位图写入被拒，这条还不算存在");
+            byte[] bk = dl.cpsRead(1, hAddr + bit / 8, 1, 3);
+            if (bk == null || bk.length < 1 || (bk[0] & 0xFF) != after) {
+                throw new FlashError("位图回读不一致，这条还不算存在");
+            }
+        }
+        return new int[]{1, 1};
     }
 
     /**

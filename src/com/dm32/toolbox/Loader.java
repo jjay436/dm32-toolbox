@@ -15,7 +15,7 @@ public final class Loader {
     public static final int BLOCK = 1024;
     public static final int HEADER_BLOCK = 128;
     public static final int STEP_TIMEOUT = 2000;
-    public static final int ERASE_TIMEOUT = 30000;
+    public static final int ERASE_TIMEOUT = 45 * 1000;
     public static final int RETRIES = 4;
     public static final int STRAY_MAX = 8, STRAY_WAIT = 300, LATE_ACK_WAIT = 200;
 
@@ -63,18 +63,41 @@ public final class Loader {
 
     /**
      * 这颗 loader 每次上电只答一次 0x52。谁先问（识别电台 / 等 loader / 一键刷入的预检）就把那一次用掉了，
-     * 后面再问就永远沉默。所以握过手的状态挂在串口对象上：同一个串口、没重新开关机，就不再问第二遍。
+     * 后面再问就永远沉默 —— 所以「已经走到协议哪一步」记在这里，而不是记在某条串口对象上：
+     * 电台的状态跟着电台走，App 关一次串口、换个页面，都不该让已经握过的手白费。
+     *
+     * stage：0 没握手　1 回过 06　2 回过 4D 01 09　3 拿到型号串　4 发过 45　5 发过 31　6 发过 01（等着收镜像）
      */
-    private static Object armedPort;
-    private static long armedAt;
-    private static final long ARMED_TTL = 300000L;
+    private static int stage;
+    private static long stageAt;
+    static final long ARMED_TTL = 900000L;
 
+    static int stage() { return stage; }
+
+    static String stageText() {
+        switch (stage) {
+            case 1: return "已答 0x52，还没问参数";
+            case 2: return "参数已答，还没问型号";
+            case 3: return "型号已认，还差收镜像前那两步";
+            case 4: return "第 4 步过了";
+            case 5: return "第 5 步过了";
+            case 6: return "已经准备好了，就等发镜像";
+            default: return "还没握手";
+        }
+    }
+
+    /** 已经在第 6 步（电台正等着收镜像）：不必再问 0x52，直接发头块。 */
     static boolean armedFor(Port p) {
-        return p != null && armedPort == p && System.currentTimeMillis() - armedAt < ARMED_TTL;
+        return stage >= 6 && System.currentTimeMillis() - stageAt < ARMED_TTL;
+    }
+
+    /** 这一次上电的 0x52 已经用掉了（问过但没走完）：这时再说「不在更新模式」就是误导。 */
+    static boolean answerUsed(Port p) {
+        return stage >= 1 && System.currentTimeMillis() - stageAt < ARMED_TTL;
     }
 
     static void disarm() {
-        armedPort = null; armedAt = 0;
+        stage = 0; stageAt = 0;
     }
 
     public Loader(Port port, Model model, Listener cb) {
@@ -145,43 +168,134 @@ public final class Loader {
                 + "，应为 " + hex(want) + "。");
     }
 
+    /** 上一次问 0x52 时线上多出来的字节，只用来把「为什么没成」说准。 */
+    private String lastStray = "";
+    private boolean sawDash;
+
     public void handshake() throws FlashError {
-        if (sig == null) { handshakeOnce(); return; }
-        String last = null;
-        for (boolean[] c : SIGNAL_COMBOS) {
-            if (cb.cancelled()) throw new FlashError("已取消");
-            if (!applySignals(c[0], c[1])) continue;
-            cb.log("试信号线：" + comboText(c) + "，问 loader……");
-            try {
-                handshakeOnce();
-                cb.log("loader 认这组信号线：" + comboText(c));
-                return;
-            } catch (FlashError e) {
-                last = e.getMessage();
-                cb.log("这组不行：" + brief(e.getMessage()));
+        if (armedFor(port)) return;
+        // 前一次点按已经把 0x52 用掉了：别再问（再问必哑），从记下的那一步接着往下走
+        if (stage >= 1 && stage < 6) {
+            cb.log("loader 这次上电已经握过手（" + stageText() + "），接着往下走，不再问 0x52");
+            try { chain(); cb.log("loader 已就绪（" + model.magic + "）"); return; }
+            catch (FlashError e) { cb.log("接着走没成：" + brief(e.getMessage()) + "，重新探一遍"); }
+        }
+        boolean acked = false;
+        if (sig == null) {
+            acked = ask52();
+            if (acked) { stage = 1; stageAt = System.currentTimeMillis(); }
+        } else {
+            for (boolean[] c : SIGNAL_COMBOS) {
+                if (cb.cancelled()) throw new FlashError("已取消");
+                if (!applySignals(c[0], c[1])) continue;
+                cb.log("试信号线：" + comboText(c) + "，问 loader……");
+                if (ask52()) {
+                    acked = true; stage = 1; stageAt = System.currentTimeMillis();
+                    cb.log("loader 认这组信号线：" + comboText(c));
+                    break;
+                }
+                cb.log("这组没回 06");
             }
         }
-        throw new FlashError("四种 DTR/RTS 组合全试过了，loader 一个字都没回。最后一次：" + last);
+        if (!acked) {
+            // 0x52 一个字都没回。不在更新模式、或者这次上电已经问过了 —— 按阶段往下探，别一句「不在」结案
+            boolean resumed = false;
+            if (sig == null) resumed = resumeStage();
+            else for (boolean[] c : SIGNAL_COMBOS) {
+                if (cb.cancelled()) throw new FlashError("已取消");
+                if (!applySignals(c[0], c[1])) continue;
+                if (resumeStage()) { resumed = true; break; }
+            }
+            if (!resumed) throw new FlashError(noAckText(lastStray));
+            cb.log("接上了：" + stageText() + "（这次的 0x52 之前已经用过），接着走");
+        }
+        chain();
+        cb.log("loader 已就绪（" + model.magic + "）");
     }
 
-    private void handshakeOnce() throws FlashError {
-        port.resetInput();
-        boolean acked = false;
+    /** 问一次 0x52：回 06 = loader 在线；回 2D = 电台在跑固件；沉默 = 没进更新模式或已经问过了。 */
+    private boolean ask52() {
+        sawDash = false;
+        lastStray = "";
         StringBuilder stray = new StringBuilder();
-        for (int attempt = 0; attempt < 3 && !acked; attempt++) {
-            port.write(new byte[]{0x52});
-            byte[] got = port.readExact(1, STEP_TIMEOUT);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (cb.cancelled()) return false;
+            port.resetInput();
+            try { port.write(new byte[]{0x52}); }
+            catch (FlashError e) { lastStray = e.getMessage(); return false; }
+            byte[] got = port.readExact(1, attempt == 0 ? 900 : 600);
             int n = 0;
             while (got.length > 0 && (got[0] & 0xFF) != ACK && n < STRAY_MAX) {
+                if ((got[0] & 0xFF) == 0x2D) sawDash = true;
                 stray.append(hex(got)).append(' ');
                 n++;
-                got = port.readExact(1, STRAY_WAIT);
+                got = port.readExact(1, 150);
             }
-            if (got.length > 0 && (got[0] & 0xFF) == ACK) acked = true;
-            if (cb.cancelled()) throw new FlashError("已取消");
+            if (got.length > 0 && (got[0] & 0xFF) == ACK) { lastStray = stray.toString(); return true; }
+            if (sawDash) break;                  // 在跑固件，再问一遍也一样
         }
-        if (!acked) throw new FlashError(noAckText(stray.toString()));
-        afterAck();
+        lastStray = stray.toString();
+        return false;
+    }
+
+    /**
+     * 0x52 哑了：多半是这一次上电已经答过。按协议顺序一级一级往下探，探到哪一级就从那一级接着走。
+     * 每一级都是「发一条该级的命令、短等回音」，静默就当没到那一步 —— 任何一级都不会让电台开始擦写。
+     */
+    private boolean resumeStage() throws FlashError {
+        if (stage < 2) {
+            port.resetInput();
+            port.write(new byte[]{0x4D, 0, 0, 0, 1});
+            if (same(port.readExact(3, 700), new byte[]{0x4D, 0x01, 0x09})) { mark(2); return true; }
+        }
+        if (stage < 3) {
+            port.resetInput();
+            port.write(new byte[]{ACK});
+            byte[] got = port.readExact(model.magic.length(), 700);
+            if (same(got, model.magic.getBytes())) { mark(3); return true; }
+        }
+        if (stage < 4) {
+            port.resetInput();
+            port.write(new byte[]{0x45, 0, 0, 0, 0});
+            if (same(port.readExact(1, 600), new byte[]{ACK})) { mark(4); return true; }
+        }
+        if (stage < 5) {
+            port.resetInput();
+            port.write(new byte[]{0x31});
+            if (same(port.readExact(1, 600), new byte[]{CRC_REQ})) { mark(5); return true; }
+        }
+        if (stage < 6) {
+            port.resetInput();
+            port.write(new byte[]{SOH});
+            if (same(port.readExact(1, 600), new byte[]{CRC_REQ})) { mark(6); return true; }
+        }
+        return false;
+    }
+
+    private static void mark(int s) {
+        stage = s;
+        stageAt = System.currentTimeMillis();
+    }
+
+    private static boolean same(byte[] a, byte[] b) {
+        if (a == null || b == null || a.length != b.length) return false;
+        return java.util.Arrays.equals(a, b);
+    }
+
+    /** 从记下的 stage 一路走到第 6 步。失败时 stage 停在最后一个成功的那一步，下次还能接着来。 */
+    private void chain() throws FlashError {
+        if (stage < 1) mark(1);
+        if (stage < 2) {
+            sleep(LATE_ACK_WAIT);           // 连着发的 0x52 带来的迟到 06 会被当成这一步的回音，先丢掉
+            port.resetInput();
+            exchange(2, new byte[]{0x4D, 0, 0, 0, 1}, new byte[]{0x4D, 0x01, 0x09}, STEP_TIMEOUT, "（问 loader 参数）");
+            mark(2);
+        }
+        if (stage < 3) { exchangeModel(); mark(3); }
+        if (stage < 4) { exchange(4, new byte[]{0x45, 0, 0, 0, 0}, new byte[]{ACK}, STEP_TIMEOUT, "（准备收镜像）"); mark(4); }
+        if (stage < 5) { exchange(5, new byte[]{0x31}, new byte[]{CRC_REQ}, STEP_TIMEOUT, "（准备收镜像）"); mark(5); }
+        if (stage < 6) { exchange(6, new byte[]{SOH}, new byte[]{CRC_REQ}, STEP_TIMEOUT, "（准备收镜像）"); mark(6); }
+        mark(6);
     }
 
     /**
@@ -190,65 +304,67 @@ public final class Loader {
      */
     public void handshakeWaiting(int seconds) throws FlashError {
         port.resetInput();
-        long end = System.currentTimeMillis() + seconds * 1000L;
-        boolean acked = false;
+        long start = System.currentTimeMillis();
+        long end = start + seconds * 1000L;
         String last = "";
-        int i = 0;
         int combo = -1;
-        long nextCombo = 0;
-        while (!acked && System.currentTimeMillis() < end && !cb.cancelled()) {
+        long nextCombo = 0, nextResume = 0;
+        int lastSec = -1;
+        while (System.currentTimeMillis() < end && !cb.cancelled()) {
             if (sig != null && System.currentTimeMillis() >= nextCombo) {
                 combo = (combo + 1) % SIGNAL_COMBOS.length;
                 boolean[] c = SIGNAL_COMBOS[combo];
-                if (applySignals(c[0], c[1])) cb.log("等 loader，这 6 秒用：" + comboText(c));
+                if (applySignals(c[0], c[1])) cb.log("等 loader，这一轮用：" + comboText(c));
                 port.resetInput();
-                nextCombo = System.currentTimeMillis() + 6000;
+                nextCombo = System.currentTimeMillis() + 8000;
             }
-            port.write(new byte[]{0x52});
-            byte[] got = port.readExact(1, 400);
-            int n = 0;
-            while (got.length > 0 && (got[0] & 0xFF) != ACK && n < STRAY_MAX) {
-                got = port.readExact(1, 120);
-                n++;
+            if (ask52()) {
+                mark(1);
+                cb.log("接到 loader 了：电台答了 06");
+                chain();
+                cb.log("loader 已就绪（" + model.magic + "）");
+                return;
             }
-            if (got.length > 0 && (got[0] & 0xFF) == ACK) { acked = true; break; }
-            String cur = got.length == 0 ? "（无回应）" : hex(got);
+            // 0x52 哑着：可能这次上电已经问过了，隔 5 秒按阶段探一次
+            if (System.currentTimeMillis() >= nextResume) {
+                if (resumeStage()) {
+                    cb.log("接上了：" + stageText() + "（这次的 0x52 之前已经用过）");
+                    chain();
+                    cb.log("loader 已就绪（" + model.magic + "）");
+                    return;
+                }
+                nextResume = System.currentTimeMillis() + 5000;
+            }
+            String cur = sawDash ? "电台在跑固件（回 2D）"
+                    : (lastStray.trim().isEmpty() ? "板上没回音" : "回了杂字节 " + lastStray.trim());
             if (!cur.equals(last)) {
-                cb.log("还在固件里，回的是 " + cur + "　—— 继续等，这会儿按键开机");
+                cb.log("还在等：" + cur + "　—— 继续，这会儿去断电、按住 PTT+SK1 再开机");
                 last = cur;
             }
-            if (++i % 4 == 0) cb.log("已等 " + (i / 4) + " 秒……");
-            sleep(250);
+            int sec = (int) ((System.currentTimeMillis() - start) / 1000);
+            if (sec / 5 != lastSec) { lastSec = sec / 5; cb.log("已等 " + sec + " 秒 / " + seconds + " 秒"); }
+            sleep(200);
         }
-        if (!acked) {
-            throw new FlashError("等了 " + seconds + " 秒还没进更新模式。"
-                    + "检查：SK1 是 PTT 下面那个侧键；要「先按住两个键、再开机」；绿 LED 亮了才算进去。");
-        }
-        afterAck();
-    }
-
-    private void afterAck() throws FlashError {
-        sleep(LATE_ACK_WAIT);           // 重复发 0x52 带来的迟到 06 会被当成第 2 步的回应，先丢掉
-        port.resetInput();
-        exchange(2, new byte[]{0x4D, 0, 0, 0, 1}, new byte[]{0x4D, 0x01, 0x09}, STEP_TIMEOUT, "");
-        exchangeModel();
-        exchange(4, new byte[]{0x45, 0, 0, 0, 0}, new byte[]{ACK}, STEP_TIMEOUT, "");
-        exchange(5, new byte[]{0x31}, new byte[]{CRC_REQ}, STEP_TIMEOUT, "");
-        exchange(6, new byte[]{SOH}, new byte[]{CRC_REQ}, STEP_TIMEOUT, "");
-        armedPort = port; armedAt = System.currentTimeMillis();
+        if (cb.cancelled()) throw new FlashError("已停止等待");
+        throw new FlashError("等了 " + seconds + " 秒还没进更新模式。按顺序来："
+                + "① 把电台断电断干净（旋钮关不掉就拔电池）② 按住 " + model.keys
+                + " 不放 ③ 开机，等 1 秒再松手 —— 绿 LED 亮、屏幕全黑才算进去。"
+                + "另外 loader 每次上电只答一次 0x52，万一已经答过又没走完，断一次电重来即可。");
     }
 
     /** 没握手成时，按线上看到的字节给出能照做的解释。2D = '-' = 电台在正常运行、拒绝了 CPS 命令。 */
     private String noAckText(String stray) {
-        if (stray.contains("2D")) {
+        String s = stray == null ? "" : stray.trim();
+        if (s.contains("2D")) {
             return "电台在正常运行：它的串口协议回了 2D（'-'，拒绝），说明它此刻跑的是固件，不在更新模式。"
-                    + "关机，按住 " + model.keys + "，再开机（绿 LED 亮、屏幕全黑），然后用「等 loader」那个按钮。";
+                    + "按顺序来：① 断电断干净 ② 按住 " + model.keys + " ③ 开机（绿 LED 亮、屏幕全黑），再用「等 loader」。";
         }
-        if (stray.trim().isEmpty()) {
-            return "线上完全没有回应。确认电台在更新模式：关机，按住 " + model.keys
-                    + "，开机；绿 LED 亮、屏幕是黑的不显示内容，那就是进去了。";
+        if (s.isEmpty()) {
+            return "线上完全没有回应，四级探针也都没接上。两种可能："
+                    + "① 电台不在更新模式 —— 断电断干净，按住 " + model.keys + " 再开机（绿 LED 亮、屏幕全黑）；"
+                    + "② 这次上电的 0x52 已经答过、后面的步骤也没走完 —— 断一次电再进，就能重新问。";
         }
-        return "线上有杂字节（" + stray.trim() + "），一直没等到 06：多半是电台还在启动，或者线是单向的。";
+        return "线上有杂字节（" + s + "），一直没等到 06：多半是电台还在启动过程里，或者这条线只有单向。";
     }
 
     /** 第 3 步：电台回它的 loader 型号串。对不上时把对方真正说的写进错误里，方便判断是别的机型还是别的版本。 */
@@ -264,29 +380,41 @@ public final class Loader {
 
     /** 只读识别：跑到第 3 步就停，电台还没开始擦，什么都不会变。 */
     public String probe() throws FlashError {
-        port.resetInput();
-        boolean acked = false;
-        StringBuilder stray = new StringBuilder();
-        // 和握手一样容忍杂字节：线上噪声（尤其 PL2303）会先丢来几个字节，不能被当成「不认协议」
-        for (int attempt = 0; attempt < 3 && !acked; attempt++) {
-            port.write(new byte[]{0x52});
-            byte[] got = port.readExact(1, STEP_TIMEOUT);
-            int n = 0;
-            while (got.length > 0 && (got[0] & 0xFF) != ACK && n < STRAY_MAX) {
-                stray.append(hex(got)).append(' ');
-                n++;
-                got = port.readExact(1, STRAY_WAIT);
+        // 已经握过手（识别过 / 等过 loader / 刷过）：不用再问 0x52，直接回到记下的那一步
+        if (stage >= 2) {
+            String pre = "这次上电之前就握过手（" + stageText() + "）";
+            try { chain(); return pre + "　loader 就绪：" + model.magic; }
+            catch (FlashError e) {
+                // 记着的进度对不上了（多半中间断过一次电）：清掉重来，别拿旧进度硬接
+                cb.log("按旧进度没接上（" + brief(e.getMessage()) + "），重新问一遍");
+                disarm();
+                port.resetInput();
             }
-            if (got.length > 0 && (got[0] & 0xFF) == ACK) acked = true;
         }
-        if (!acked) {
-            throw new FlashError(noAckText(stray.toString()));
+        if (stage < 1) {
+            port.resetInput();
+            if (ask52()) mark(1);
+            else {
+                if (resumeStage()) return "这次的 0x52 之前已经用过，接在「" + stageText() + "」，型号 " + model.magic;
+                throw new FlashError(noAckText(lastStray));
+            }
         }
+        sleep(LATE_ACK_WAIT);
+        port.resetInput();
         port.write(new byte[]{0x4D, 0, 0, 0, 1});
         byte[] step2 = port.readExact(3, STEP_TIMEOUT);
+        if (!same(step2, new byte[]{0x4D, 0x01, 0x09}))
+            throw new FlashError("第 2 步（问参数）：电台回了 " + hex(step2) + "，应为 4D 01 09。");
+        mark(2);
         port.write(new byte[]{ACK});
         byte[] step3 = port.readExact(model.magic.length(), STEP_TIMEOUT);
         String id = new String(step3).trim();
+        if (id.startsWith("BFUV32")) {
+            // 认出来是 loader 就一次走到底（第 4/5/6 步只是「准备收镜像」，不擦不写），
+            // 这样接着点「一键刷入」就不用再问、也不会哑。
+            mark(3);
+            try { chain(); } catch (FlashError ignored) { }
+        }
         return "step2=" + hex(step2) + "　型号=" + (id.isEmpty() ? hex(step3) : id)
                 + (id.startsWith("BFUV32") ? "" : "　（不是 DM-32UV 的型号串）");
     }
@@ -338,22 +466,32 @@ public final class Loader {
         int total = blocksNeeded(raw.length);
         cb.log("镜像 " + raw.length + " 字节，" + total + " 块");
         if (armedFor(port)) {
-            cb.log("loader 刚才已经握手过了（" + ((System.currentTimeMillis() - armedAt) / 1000)
-                    + " 秒前），不再重复发 0x52，直接开写");
+            cb.log("loader 刚才已经握手过了（" + ((System.currentTimeMillis() - stageAt) / 1000)
+                    + " 秒前，" + stageText() + "），不再重复发 0x52，直接开写");
         } else {
             try {
                 handshake();
                 cb.log("loader 已握手（" + model.magic + "）");
             } catch (FlashError e) {
-                // 线上还哑着：别直接判死。给 25 秒窗口，让用户此刻开关机进更新模式，握手一成就接着写。
+                // 线上还哑着：别直接判死。给 30 秒窗口，让用户此刻断电按键进更新模式，握手一成就接着写。
                 cb.log("第一次握手没成（" + e.getMessage() + "）");
-                cb.log("现在开始等 loader：关机 → 按住 PTT+SK1 → 开机（绿 LED 亮、屏幕黑），最多等 25 秒，进去就自动接着写");
-                handshakeWaiting(25);
+                cb.log("现在开始等 loader：断电 → 按住 " + model.keys + " → 开机（绿 LED 亮、屏幕黑），最多等 30 秒，进去就自动接着写");
+                handshakeWaiting(30);
                 cb.log("loader 已握手（" + model.magic + "），开始写");
             }
         }
         try {
-            sendHeader(name, raw.length);
+            try {
+                sendHeader(name, raw.length);
+            } catch (FlashError he) {
+                String m = String.valueOf(he.getMessage());
+                // 头块完全没回音、而且一个字节都没收到：电台多半刚断过电（握手作废），重接一次再发，应用区还干净
+                if (!m.contains("没有回应")) throw he;
+                cb.log("头块没回应 —— 电台可能刚断过电，重新接一次 loader 再发头块");
+                disarm();
+                handshake();
+                sendHeader(name, raw.length);
+            }
             for (int i = 0; i < total; i++) {
                 if (cb.cancelled()) throw new FlashError("已取消（应用区已擦，重刷才能开机）");
                 int off = i * BLOCK;

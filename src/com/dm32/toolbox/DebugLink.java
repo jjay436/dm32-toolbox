@@ -152,23 +152,63 @@ public final class DebugLink {
         } catch (Throwable ignored) { }
     }
 
-    /** 一次要多少字节都行，内部按 256 切；中途被拒就把已经读到的返回（null = 第一段就被拒）。 */
+    /**
+     * 一次要多少字节都行，内部按 256 切；中途被拒就把已经读到的返回（null = 第一段就被拒）。
+     *
+     * 关键点：电台有时只把一段的前面几百字节送出来就停了（USB 那头一抖就断）。
+     * 老写法是「这段整段丢掉重读」，于是 4 KB 的扇区备份在同一个地址上死循环三次还是失败；
+     * 现在改成「回来多少先收多少，接着从断点往下读」，一断就只补几百字节，最后照样凑齐整片。
+     */
     public byte[] cpsReadBig(int area, int addr, int len, int tries) throws FlashError {
         byte[] out = new byte[len];
-        int done = 0;
+        int done = 0, misses = 0;
+        int maxMiss = Math.max(3, tries + 1);
         while (done < len) {
             int n = Math.min(CPS_MAX, len - done);
-            byte[] part = cpsRead(area, addr + done, n, tries);
-            if (part == null || part.length == 0) {
-                if (done == 0) return null;
-                byte[] cut = new byte[done];
-                System.arraycopy(out, 0, cut, 0, done);
-                return cut;
+            byte[] part = cpsReadPart(area, addr + done, n, Math.max(1200, timeout));
+            if (part.length == 0) {
+                if (++misses >= maxMiss) {
+                    if (done == 0) return null;
+                    byte[] cut = new byte[done];
+                    System.arraycopy(out, 0, cut, 0, done);
+                    return cut;
+                }
+                Loader.sleep(150);
+                continue;
             }
+            misses = 0;
             int use = Math.min(part.length, n);
             System.arraycopy(part, 0, out, done, use);
             done += use;
         }
+        return out;
+    }
+
+    /**
+     * 只读一次、回多少算多少（0..len），不判长度也不重试 —— 给 cpsReadBig 断点续读用。
+     * 拒读（'-'）返回空数组；电台回 ASCII 报错照样抛出去。
+     */
+    public byte[] cpsReadPart(int area, int addr, int len, int waitMs) throws FlashError {
+        port.resetInput();
+        byte[] req = new byte[8];
+        req[0] = 0x52; req[1] = (byte) area;
+        req[2] = (byte) (addr >>> 24); req[3] = (byte) (addr >> 16);
+        req[4] = (byte) (addr >> 8); req[5] = (byte) addr;
+        req[6] = (byte) (len >> 8); req[7] = (byte) len;
+        port.write(req);
+        byte[] buf = collect(waitMs);
+        if (buf.length == 0) return new byte[0];
+        if ((buf[0] & 0xFF) == 0x2D) return new byte[0];
+        if (isAsciiLine(buf)) {
+            throw new FlashError("电台回 " + asciiText(buf) + "（区 " + area + "、地址 0x"
+                    + Integer.toHexString(addr) + "、要 " + len + " 字节）：这个区或这段地址它不给读。");
+        }
+        if ((buf[0] & 0xFF) != 0x52 || buf.length < 3) return new byte[0];
+        int n = ((buf[1] & 0xFF) << 8) | (buf[2] & 0xFF);
+        int got = Math.min(n, buf.length - 3);
+        if (got <= 0) return new byte[0];
+        byte[] out = new byte[got];
+        System.arraycopy(buf, 3, out, 0, got);
         return out;
     }
 
@@ -620,6 +660,25 @@ public final class DebugLink {
         // 屏幕就一直挂在「CPS / Reading」上——看起来就是「还在编程界面，没回到正常收发」。
         cpsClose();
         Loader.sleep(300);
+        port.resetInput();
+        port.write(new byte[]{0x43, 6, 0});
+        long end = System.currentTimeMillis() + 1500;
+        while (System.currentTimeMillis() < end) {
+            byte[] r = port.readExact(1, 120);
+            if (r.length > 0) return true;
+        }
+        return false;
+    }
+
+    /**
+     * RadioFoundry 这一族要真重启，顺序是 'C' 0（进编程态）→ 'C' 5（关 CPS 屏）→ 静默 2.1 秒 → 'C' 6 0。
+     * 少了第一步，固件只回一个 '-' 就去干别的了（reboots_ignored 记一笔），电台根本不复位；
+     * 而 'C' 6 0 又不能在 close 之后立刻发，否则那 2 秒静默被重新计时，屏幕会一直挂在「CPS」上。
+     */
+    public boolean cpsRestartProgrammed() throws FlashError {
+        try { cpsOpen(); } catch (Throwable ignored) { }
+        cpsClose();
+        Loader.sleep(2100);
         port.resetInput();
         port.write(new byte[]{0x43, 6, 0});
         long end = System.currentTimeMillis() + 1500;
