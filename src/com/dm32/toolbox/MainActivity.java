@@ -9,6 +9,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.hardware.usb.UsbDevice;
@@ -31,6 +33,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -378,6 +381,24 @@ public class MainActivity extends Activity {
             say("备份还在跑：要停就点屏上的「停止」，别按返回键");
             return;
         }
+        // 结果卡（没写成 / 完成了）盖在最上面：先把它收起来，别一键退出 App
+        if (lock != null && lock.getVisibility() == View.VISIBLE) {
+            lock.setVisibility(View.GONE);
+            return;
+        }
+        // 二级页（高级页里点进来的那些小页）先退回高级页，别一键把 App 关了
+        if (subBack) {
+            int home = subHome;
+            subBack = false;
+            showTab(home);
+            return;
+        }
+        // 刷写页里「中文优化版 · 选模式」那一屏，同样先退回刷写页
+        if (zhScreen) {
+            zhScreen = false;
+            showTab(1);
+            return;
+        }
         super.onBackPressed();
     }
 
@@ -465,6 +486,11 @@ public class MainActivity extends Activity {
         @Override public void resetInput() {
             if (!quietBulk) say("清空输入缓冲");   // 整片读一帧一次，别拿它刷屏刷盘
             in.resetInput();
+        }
+
+        /** 提速要穿过这层包装：不然 DebugLink 以为切了速率，实际串口还在原来的。 */
+        @Override public boolean setBaud(int baud) {
+            return in.setBaud(baud);
         }
     }
 
@@ -1125,6 +1151,9 @@ public class MainActivity extends Activity {
     void showTab(int i) {
         picking = false;
         rfScreen = false;
+        zhScreen = false;
+        subBack = false;
+        subHome = 5;
         pickProject = null;
         tab = i;
         if (tabRow != null) {
@@ -2119,11 +2148,18 @@ public class MainActivity extends Activity {
 
     /** 二级页：顶上一条「← 返回高级」，下面铺原来的内容，返回就重画高级页。 */
     void advSub(Runnable build) {
+        advSub(5, build);
+    }
+
+    /** 二级页：从哪一页进来就退回哪一页（刷写页进来的退刷写页）。 */
+    void advSub(int home, Runnable build) {
         body.removeAllViews();
         if (body.getParent() instanceof ScrollView) ((ScrollView) body.getParent()).scrollTo(0, 0);
-        TextView back = text("\u2190 返回高级", Theme.acc(), 14);
+        subBack = true;
+        subHome = home;
+        TextView back = text("← 返回" + (home == 1 ? "刷写" : "高级"), Theme.acc(), 14);
         back.setPadding(dp(6), dp(2), 0, dp(8));
-        back.setOnClickListener(v -> showTab(5));
+        back.setOnClickListener(v -> showTab(home));
         body.addView(back);
         build.run();
     }
@@ -2997,6 +3033,22 @@ public class MainActivity extends Activity {
         bkv.setOnClickListener(x -> showTab(4));
         one.addView(bkv);
         body.addView(one);
+        // ---------- 电台里的字与图：跟刷写是同一件事，收在刷写页 ----------
+        LinearLayout fontGo = cardH("电台里的字与图",
+                "跟刷写配套的两件小事：\n"
+                + "· OpenDMR 字库与界面语言：只有 OpenDMR 0.10.1 以后才有那块区（0x280000 语言槽 / 0x2A0000 字库目录 / 0x2A1000 字库本体），"
+                + "所以认到 OpenDMR 才显示这一项；进去点 ① 一读就知道装没装；\n"
+                + "· 开机画面：RadioFoundry 系（含中文优化版、HK6B、Mayhem）认 0x29 那条调试命令，可以不开机换图。");
+        if (famKind() == 1) {
+            fontGo.addView(button("OpenDMR 字库与界面语言  \u203A", v -> advSub(1, this::tabFont)));
+        } else {
+            TextView noFont = text("现在这台是「" + famOf() + "」，没有 OpenDMR 那块语言/字库区：这一项不显示",
+                    Theme.sub2(), 12);
+            noFont.setPadding(dp(4), dp(6), 0, dp(2));
+            fontGo.addView(noFont);
+        }
+        fontGo.addView(button("开机画面 · 换图 / 恢复默认  \u203A", v -> advSub(1, this::tabArt)));
+        body.addView(fontGo);
         // ---------- 备份与还原：同一件事的两端，不再单独占一个页签 ----------
         LinearLayout bkGo = cardH("备份与还原",
                 "整机 zip（约 12 分钟）、码表 32 KB（10 秒）、从备份写回，都在这一页。\n"
@@ -3793,6 +3845,8 @@ public class MainActivity extends Activity {
         if (tab != 1) return;   // 清单是后台拉回来的：人已经翻到别的页，就别把人拽回刷写页
         if (rfScreen) {
             tabRfBuild();
+        } else if (zhScreen) {
+            tabZhBuild();
         } else if (picking) {
             body.removeAllViews();
             if (body.getParent() instanceof ScrollView) ((ScrollView) body.getParent()).scrollTo(0, 0);
@@ -3800,6 +3854,903 @@ public class MainActivity extends Activity {
         } else {
             showTab(1);
         }
+    }
+
+    // ---------------------------------------------------------------- DM32 中文优化版：选模式 → 下载
+
+    boolean zhScreen;                 // 刷写页里正在「中文优化版 · 选模式」那一屏
+    boolean subBack;
+    int subHome = 5;                  // 现在停在高级页点进来的二级小页上（返回键先回高级页）
+    boolean zhBusy, zhFetched;
+    String zhMode = ZhBuild.MODE_NORMAL;
+    ZhBuild.Info zhNorm, zhSat;
+    TextView zhOut;
+    Button zhBtn;
+
+    void zhOpen(String mode) {
+        zhMode = ZhBuild.MODE_SAT.equals(mode) ? ZhBuild.MODE_SAT : ZhBuild.MODE_NORMAL;
+        zhScreen = true;
+        picking = false;
+        tabZhBuild();
+        if (!zhFetched && !zhBusy) zhFetch();
+    }
+
+    ZhBuild.Info zhPickInfo() {
+        return ZhBuild.MODE_SAT.equals(zhMode) ? zhSat : zhNorm;
+    }
+
+    void zhFetch() {
+        zhFetched = true;
+        bg(() -> {
+            ZhBuild.Info a = null, b = null;
+            String err = "";
+            try { a = ZhBuild.latest(ZhBuild.MODE_NORMAL); } catch (Throwable t) { err = em(t); }
+            try { b = ZhBuild.latest(ZhBuild.MODE_SAT); } catch (Throwable t) { if (err.isEmpty()) err = em(t); }
+            zhNorm = a;
+            zhSat = b;
+            final String fe = err;
+            if (!err.isEmpty()) say("中文优化版清单没读到：" + err);
+            else say("中文优化版清单：普通版 " + (a == null ? "?" : a.version) + " · 卫星版 " + (b == null ? "?" : b.version));
+            runOnUiThread(() -> {
+                if (zhScreen && tab == 1) tabZhBuild();
+            });
+        });
+    }
+
+    String em(Throwable t) {
+        return t.getMessage() == null ? String.valueOf(t) : t.getMessage();
+    }
+
+    void tabZhBuild() {
+        zhScreen = true;
+        body.removeAllViews();
+        if (body.getParent() instanceof ScrollView) ((ScrollView) body.getParent()).scrollTo(0, 0);
+
+        LinearLayout top = cardH("DM32 中文优化版 · 选模式下载",
+                "这一家（BI1BIF）官方不让人自己编，只给两份现成镜像：普通版和卫星版。这一页不用开网页：\n"
+                + "① 选普通版还是卫星版；\n"
+                + "② 点「下载并选它」：当场读官方清单（data/site.json），下镜像，核字节数和 SHA-256；\n"
+                + "③ 再问你一次「就选这个？」，选了回刷写页点「一键刷入」。\n\n"
+                + "它和 RadioFoundry 是同一棵树（码表基址 0x700000），认族、刷法、码表读法都一样；"
+                + "区别是界面文字和字库都编进镜像了，没有语言可选。");
+        top.addView(button("← 回挑固件", v -> {
+            zhScreen = false;
+            body.removeAllViews();
+            tabFwPicker("open");
+        }));
+        body.addView(top);
+
+        LinearLayout c1 = cardH("① 选模式",
+                "两档就是官网上那两个镜像：卫星版多带一套卫星库和卫星界面，镜像大约大 12 KB。"
+                + "刷哪一档，卫星功能就在哪一档里；两档都能写码表、都能在线换开机画面。");
+        ZhBuild.Info n = zhNorm, s = zhSat;
+        c1.addView(optRow("普通版" + (n == null ? "" : "  " + n.version),
+                n == null ? "版本号还没读到（下面可以重读清单）"
+                        : Firmware.pretty((int) n.size) + " · sha256 " + safeSha(n.sha),
+                ZhBuild.MODE_NORMAL.equals(zhMode), v -> {
+                    if (zhBusy) { say("正在下，等这一次完了再换模式"); return; }
+                    zhMode = ZhBuild.MODE_NORMAL;
+                    tabZhBuild();
+                }));
+        c1.addView(optRow("卫星版" + (s == null ? "" : "  " + s.version),
+                s == null ? "版本号还没读到（下面可以重读清单）"
+                        : Firmware.pretty((int) s.size) + " · sha256 " + safeSha(s.sha),
+                ZhBuild.MODE_SAT.equals(zhMode), v -> {
+                    if (zhBusy) { say("正在下，等这一次完了再换模式"); return; }
+                    zhMode = ZhBuild.MODE_SAT;
+                    tabZhBuild();
+                }));
+        body.addView(c1);
+
+        LinearLayout c2 = cardH("② 下载并选中", null);
+        ZhBuild.Info cur = zhPickInfo();
+        zhOut = text(zhBusy ? "正在下载，别退出这一页…"
+                        : cur == null ? "还没读到清单：点下面那颗，会先读清单再下"
+                        : "现在选的是：" + cur.modeName() + " " + cur.version + " · " + Firmware.pretty((int) cur.size),
+                zhBusy ? Theme.warn() : Theme.sub(), 13);
+        zhOut.setPadding(0, dp(10), 0, 0);
+        c2.addView(zhOut);
+        zhBtn = bigButton(zhBusy ? "正在下载…" : "下载并选它", C_GREEN, v -> zhStart());
+        c2.addView(zhBtn);
+        c2.addView(button("重读官方清单（看有没有新版）", v -> {
+            if (zhBusy) { say("正在下，等这一次完了再重读"); return; }
+            zhNorm = null;
+            zhSat = null;
+            zhFetched = false;
+            tabZhBuild();
+            zhFetch();
+        }));
+        body.addView(c2);
+    }
+
+    String safeSha(String sha) {
+        if (sha == null || sha.isEmpty()) return "—";
+        return sha.substring(0, Math.min(12, sha.length())) + "…";
+    }
+
+    void zhSetOut(String s) {
+        runOnUiThread(() -> {
+            if (zhOut != null && zhScreen) zhOut.setText(s);
+        });
+    }
+
+    void zhStart() {
+        if (zhBusy) {
+            say("还在下，等这一次完了再来");
+            return;
+        }
+        final String mode = zhMode;
+        zhBusy = true;
+        ZhBuild.Info cur = zhPickInfo();
+        if (zhOut != null) zhOut.setText("正在读官方清单…");
+        if (zhBtn != null) zhBtn.setText("正在下载…");
+        say("中文优化版：开始（" + ZhBuild.modeName(mode) + "）");
+        bg(() -> {
+            try {
+                ZhBuild.Info in = ZhBuild.latest(mode);
+                zhSetOut("正在下载 " + in.modeName() + " " + in.version + "（" + Firmware.pretty((int) in.size) + "）…");
+                say("清单：" + in.modeName() + " " + in.version + " · " + in.size + " 字节 · sha256 " + safeSha(in.sha));
+                byte[] img = ZhBuild.download(in, (got, total, what) -> {
+                    if (total > 0 && (got / 65536) != ((got - 16384) / 65536)) {
+                        zhSetOut("下载中 " + (got * 100 / total) + "%（" + Firmware.pretty(got) + " / "
+                                + Firmware.pretty(total) + "）");
+                    }
+                });
+                final String fname = "dm32-zh-" + (in.sat ? "satellite" : "normal") + "-"
+                        + in.version.replace(' ', '-') + ".bin";
+                try {
+                    File f = new File(fwDir(), fname);
+                    FileOutputStream o = new FileOutputStream(f);
+                    o.write(img);
+                    o.close();
+                    say("已存 " + fname + "（" + Firmware.pretty(img.length) + "）到 " + fwDir().getAbsolutePath());
+                } catch (Exception e) {
+                    say("存盘失败（不影响这次选中）：" + em(e));
+                }
+                say("下好了并核对通过：" + fname + " " + Firmware.pretty(img.length) + " · sha256 " + safeSha(in.sha));
+                final byte[] data = img;
+                final ZhBuild.Info info = in;
+                runOnUiThread(() -> {
+                    zhBusy = false;
+                    if (zhBtn != null) zhBtn.setText("重新下载");
+                    if (zhOut != null) zhOut.setText("下好了，校验通过：" + info.modeName() + " " + Firmware.pretty(data.length));
+                    picking = false;
+                    pickConfirm(fname, data,
+                            "DM32 中文优化版 · " + info.modeName() + "（" + info.version + "）",
+                            switchHint(Firmware.identify(data)) + "\n官方清单和 SHA-256 都对上了；"
+                                    + "这一份不带在线升级，刷的时候要进更新模式（关机 → 按住 PTT+SK1 → 开机）。",
+                            () -> {
+                                picked = data;
+                                pickedName = fname;
+                                selFw = null;
+                                fwChosenByUser = true;
+                                autoSwitchTried = true;
+                                zhScreen = false;
+                                scanLocal();
+                                showTab(1);
+                                say("已选中：" + fname + "，回下面「一键刷入」才会写");
+                            });
+                });
+            } catch (Throwable t) {
+                final String msg = em(t);
+                say("中文优化版下载失败：" + msg);
+                runOnUiThread(() -> {
+                    zhBusy = false;
+                    if (zhBtn != null) zhBtn.setText("重试");
+                    if (zhOut != null) zhOut.setText("失败：" + msg);
+                    themed()
+                            .setTitle("没下成")
+                            .setMessage("原因：\n" + msg + "\n\n"
+                                    + "能做的：\n"
+                                    + "· 隔一会儿再点「重试」（官方站点偶尔抽风）；\n"
+                                    + "· 换另一档试试（普通 / 卫星）；\n"
+                                    + "· 回挑固件里「DM32 中文优化版」那一行，还有它自己的直链可以下。")
+                            .setPositiveButton("知道了", null)
+                            .show();
+                });
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- 开机画面（0x29 在线换图）
+
+    boolean artBusy;
+    int[] artPixels;                 // 120×160、已就位的 ARGB
+    String artSrc = "";
+    ImageView artView;
+    TextView artOut;
+
+    void tabArt() {
+        LinearLayout c = cardH("开机画面 · 在线换图",
+                "RadioFoundry 系（包括中文优化版、HK6B、NXDN-P25、DM32Mayhem）的固件认 0x29 这条调试命令，"
+                + "可以不开机改图。屏幕是 240×320，图按 120×160 存、固件放大一倍画，所以一像素对四像素。\n"
+                + "· 存成 8 色调色板（3 bp），换色会有色块，照片类不太吃香，图标 / 字 / Logo 很干净；\n"
+                + "· 写完当场回读整幅比对，对不上会告诉你哪个字节错了；\n"
+                + "· 「恢复固件自带」只是把这一槽清掉，不动固件。\n\n"
+                + "原厂、OpenDMR、WaveX 没有这条命令：那几家只能刷自带画面的镜像。");
+        c.addView(sectionTitle("① 选一张图"));
+        artOut = text(artPixels == null ? "还没选图。点下面从相册挑一张，会缩成 120×160、居中裁。"
+                : "已选：" + artSrc + "（缩成 120×160、8 色）", artPixels == null ? Theme.sub() : Theme.txt(), 13);
+        artOut.setPadding(0, dp(8), 0, 0);
+        c.addView(artOut);
+        artView = new ImageView(this);
+        artView.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        LinearLayout.LayoutParams ivp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(200));
+        ivp.topMargin = dp(10);
+        artView.setLayoutParams(ivp);
+        artView.setBackground(round(Theme.inner(), 12));
+        if (artPixels != null) artView.setImageBitmap(previewBmp(artPixels));
+        c.addView(artView);
+        c.addView(button("从相册选一张图", v -> pickArtImage()));
+        body.addView(c);
+
+        LinearLayout c2 = cardH("② 写到电台", null);
+        c2.addView(button("换图到电台（开机画面）", v -> artWrite()));
+        c2.addView(button("恢复固件自带的开机画面", v -> artClear()));
+        c2.addView(button("只看电台现在存的是哪一档（只读）", v -> artProbe()));
+        body.addView(c2);
+    }
+
+    void pickArtImage() {
+        if (artBusy) {
+            say("正在写，等这一次完了再换图");
+            return;
+        }
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+        i.setType("image/*");
+        startActivityForResult(Intent.createChooser(i, "选一张开机画面"), 1003);
+    }
+
+    void loadArtImage(Uri u) {
+        say("正在读这张图…");
+        bg(() -> {
+            try {
+                java.io.InputStream in = getContentResolver().openInputStream(u);
+                android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+                o.inSampleSize = 2;
+                android.graphics.Bitmap b = android.graphics.BitmapFactory.decodeStream(in, null, o);
+                if (in != null) in.close();
+                if (b == null) throw new IllegalArgumentException("这张图解不开（格式不认识？）");
+                int sw = b.getWidth(), sh = b.getHeight();
+                int[] px = new int[sw * sh];
+                b.getPixels(px, 0, sw, 0, 0, sw, sh);
+                b.recycle();
+                final int[] fitted = Artwork.fit(px, sw, sh);
+                artPixels = fitted;
+                artSrc = sw + "×" + sh;
+                say("图就位：" + sw + "×" + sh + " → 120×160（居中裁、8 色）");
+                runOnUiThread(() -> tabArt());
+            } catch (Throwable t) {
+                final String msg = em(t);
+                say("这张图没读成：" + msg);
+                runOnUiThread(() -> textSheet("图没读成", msg + "\n\n换一张常见格式的（JPG / PNG）再来。"));
+            }
+        });
+    }
+
+    android.graphics.Bitmap previewBmp(int[] px) {
+        android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(Artwork.W, Artwork.H,
+                android.graphics.Bitmap.Config.ARGB_8888);
+        b.setPixels(px, 0, Artwork.W, 0, 0, Artwork.W, Artwork.H);
+        return b;
+    }
+
+    void artWrite() {
+        if (artBusy) {
+            say("还在写，等这一次完了再来");
+            return;
+        }
+        final int[] px = artPixels;
+        if (px == null) {
+            say("先选一张图");
+            textSheet("先选图", "点「① 选一张图 → 从相册选一张图」，图会缩成 120×160 放在上面给你看，再点「换图到电台」。");
+            return;
+        }
+        artBusy = true;
+        bgLine("读写电台", () -> {
+            Port p = port != null ? port : cable();
+            if (p == null) {
+                artBusy = false;
+                noCable();
+                return;
+            }
+            try {
+                DebugLink dl = new DebugLink(p, 4000);
+                say("问一下这台支持不支持在线换图…");
+                Artwork.Info in = Artwork.info(dl, Artwork.SLOT_BOOT);
+                say("开机画面槽现在：" + in.text() + (in.format == 0 ? "" : " · " + in.crc));
+                byte[] art = Artwork.packBoot(px);
+                say("图编好了：7216 字节（8 色 / 3 bp / 120×160），开始写…");
+                try {
+                    Artwork.write(dl, Artwork.SLOT_BOOT, art);
+                    say("写完了，整幅回读一致。关机再开就是这张图。");
+                    runOnUiThread(() -> lockEnd("开机画面", "换好了",
+                            "开机画面已经写进电台，整幅回读比对一致。\n\n关机再开机就能看到新图。"
+                                    + "想换回固件自带的那张，回这一页点「恢复固件自带的开机画面」。", true, null));
+                } catch (FlashError e) {
+                    // 老一点的固件只认灰度那一种，退一步写 4 级灰度
+                    say("按 8 色写没成（" + em(e) + "），退一步试 4 级灰度…");
+                    byte[] grey = Artwork.packGrey(px);
+                    Artwork.write(dl, Artwork.SLOT_BOOT, grey);
+                    say("灰度版写完了，整幅回读一致。");
+                    runOnUiThread(() -> lockEnd("开机画面", "换好了（灰度）",
+                            "这台固件只收 4 级灰度，已经按灰度写进去了，回读一致。\n\n"
+                                    + "想要彩色，把固件升到带 8 色开机画的那一版（中文优化版 0.1.5 / RadioFoundry 新版都行）再来一次。", true, null));
+                }
+            } catch (Throwable t) {
+                final String msg = em(t);
+                say("换图失败：" + msg);
+                runOnUiThread(() -> lockEnd("开机画面", "没换成",
+                        "原因：\n" + msg + "\n\n"
+                                + "· 报「命令 0x29 状态 …」通常是这一版固件没有在线换图（原厂 / OpenDMR / WaveX 没有）；\n"
+                                + "· 报「写入令牌是 0」是固件认这条命令但不给写；\n"
+                                + "· 报「没吭声」多半是写频线松了或电台正在收发。\n\n"
+                                + "电台原来那张图没动。", false, null));
+            } finally {
+                artBusy = false;
+            }
+        });
+    }
+
+    void artClear() {
+        if (artBusy) {
+            say("正在写，等这一次完了再来");
+            return;
+        }
+        themed()
+                .setTitle("恢复固件自带的开机画面？")
+                .setMessage("只清掉 0 号槽里存的图，不动固件、不动码表。清完电台开机就是固件自己那张。")
+                .setNegativeButton("算了", null)
+                .setPositiveButton("清掉", (d, w) -> {
+                    artBusy = true;
+                    bgLine("读写电台", () -> {
+                        Port p = port != null ? port : cable();
+                        if (p == null) {
+                            artBusy = false;
+                            noCable();
+                            return;
+                        }
+                        try {
+                            Artwork.clear(new DebugLink(p, 4000), Artwork.SLOT_BOOT);
+                            say("清掉了，开机画面回到固件自带那张。");
+                            runOnUiThread(() -> lockEnd("开机画面", "已恢复默认", "0 号槽已经清空，关机再开就是固件自带的画面。", true, null));
+                        } catch (Throwable t) {
+                            final String msg = em(t);
+                            say("清不掉：" + msg);
+                            runOnUiThread(() -> lockEnd("开机画面", "没清掉", msg, false, null));
+                        } finally {
+                            artBusy = false;
+                        }
+                    });
+                })
+                .show();
+    }
+
+    void artProbe() {
+        if (artBusy) {
+            say("正在写，等这一次完了再看");
+            return;
+        }
+        bgLine("读写电台", () -> {
+            Port p = port != null ? port : cable();
+            if (p == null) {
+                noCable();
+                return;
+            }
+            try {
+                DebugLink dl = new DebugLink(p, 3000);
+                Artwork.Info boot = Artwork.info(dl, Artwork.SLOT_BOOT);
+                Artwork.Info wall = Artwork.info(dl, Artwork.SLOT_WALL);
+                String m = "开机画面槽（0）：" + boot.text() + (boot.format == 0 ? "" : " · crc " + Integer.toHexString(boot.crc))
+                        + "\n壁纸槽（1）：" + wall.text() + (wall.format == 0 ? "" : " · crc " + Integer.toHexString(wall.crc));
+                say(m);
+                runOnUiThread(() -> textSheet("电台里现在存的图", m));
+            } catch (Throwable t) {
+                final String msg = em(t);
+                say("问不到：" + msg);
+                runOnUiThread(() -> lockEnd("在线换图", "这一版固件没有这条命令",
+                        "0x29 没答应：\n" + msg + "\n\n"
+                                + "在线换图是 RadioFoundry 系（含中文优化版）才有的。原厂、OpenDMR、WaveX 都没有，"
+                                + "那几家只能刷自带画面的镜像。", false, null));
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- OpenDMR 字库与界面语言
+
+    boolean fontBusy;
+    TextView fontOut;
+
+    void tabFont() {
+        LinearLayout c = cardH("OpenDMR 字库与界面语言",
+                "OpenDMR 从 0.10.1 起把「界面文字」和「字库」放到外部 Flash 的 0x280000 之后：\n"
+                + "· 0x280000 起 8 个语言槽，一个 16 KB，槽里自带「DM32LANG」头；\n"
+                + "· 0x2A0000 是字库目录（「DM32FDIR」那一扇区）；\n"
+                + "· 0x2A1000 起是字库本体（中文 cjk.bin 3.95 MB，GB2312 全部 + 一级字粗体）。\n\n"
+                + "这一页把 opendmr-languages 仓库里的 zh.json / cjk.bin 写进去：先写字库数据和它的目录，"
+                + "最后写语言槽的头那一页，中途断电也不会留下半个能用的语言。\n"
+                + "只对 OpenDMR 有效：中文优化版（RadioFoundry 树）自带字库，不读这一块；原厂没有这块空间。");
+        fontOut = text("", Theme.sub(), 12);
+        fontOut.setPadding(0, dp(8), 0, 0);
+        c.addView(fontOut);
+        c.addView(button("① 读电台里的语言与字库（只读）", v -> fontRead()));
+        c.addView(button("② 写入中文字库 cjk.bin（3.95 MB，约 12 分钟）", v -> fontAsk("font")));
+        c.addView(button("③ 写入中文界面 zh.json（16 KB，几秒）", v -> fontAsk("lang")));
+        c.addView(button("④ 从手机里选字库 .bin（选过会存到手机）", v -> pickFontFile(1004)));
+        c.addView(button("⑤ 从手机里选语言 .json（选过会存到手机）", v -> pickFontFile(1005)));
+        c.addView(button("⑥ 只重建字库目录（字库本体已经在电台里时用）", v -> fontAsk("dir")));
+        body.addView(c);
+
+        LinearLayout c2 = cardH("写入期间要注意",
+                "· 3.95 MB 走 115200 要二十多分钟（每扇区都读 CRC 对账，丢包自动重写那一段），屏幕上会报进度；别拔线、别锁屏太久（锁屏会被系统挂起线程）；\n"
+                + "· 先写字库、再改目录、最后写语言槽的头，顺序不会把电台写成半截；\n"
+                + "· 写完到电台「设置 → 界面语言」里选一次中文（或者重启一次），界面就变中文，信道名里的中文也能显示；\n"
+                + "· 写错了还能再写一遍覆盖：这块空间随时可以重刷，写坏也只是界面回英文。");
+        body.addView(c2);
+    }
+
+    void fontSetOut(String s) {
+        runOnUiThread(() -> {
+            if (fontOut != null) fontOut.setText(s);
+        });
+    }
+
+    void pickFontFile(int req) {
+        if (fontBusy) {
+            say("正在写，等这一次完了再选");
+            return;
+        }
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+        i.setType("*/*");
+        startActivityForResult(Intent.createChooser(i, req == 1004 ? "选字库 .bin" : "选语言 .json"), req);
+    }
+
+    /** 手机里存着的那份（files/fonts/cjk.bin、zh.json）：下过一次就一直留着，下次直接写。 */
+    File fontFile(String name) {
+        File d = new File(getExternalFilesDir(null), "fonts");
+        if (!d.isDirectory()) d.mkdirs();
+        return new File(d, name);
+    }
+
+    byte[] fontLocal(String name) {
+        File f = fontFile(name);
+        if (!f.isFile() || f.length() < 1024) return null;
+        try {
+            return readAll(f);
+        } catch (Throwable t) {
+            say("手机里那份读不出来（" + em(t) + "），改走下载");
+            return null;
+        }
+    }
+
+    void fontKeep(String name, byte[] data) {
+        try {
+            File f = fontFile(name);
+            java.io.FileOutputStream out = new java.io.FileOutputStream(f);
+            out.write(data);
+            out.close();
+            say("已存到手机：" + f.getAbsolutePath() + "（下次直接用，不用再下）");
+        } catch (Throwable t) {
+            say("存到手机没成功（这次写入不受影响）：" + em(t));
+        }
+    }
+
+    void fontAsk(final String kind) {
+        if (fontBusy) {
+            say("正在写，等这一次完了再来");
+            return;
+        }
+        final boolean font = !"lang".equals(kind);
+        final String file = font ? "cjk.bin" : "zh.json";
+        final byte[] local = fontLocal(file);
+        if (local != null) {
+            File lf = fontFile(file);
+            themed().setTitle("手机里有 " + file + "，直接用？")
+                    .setMessage("上次下好的存着了：" + Firmware.pretty(local.length) + "，"
+                            + android.text.format.DateFormat.format("MM-dd HH:mm", lf.lastModified()) + "。\n\n"
+                            + "「用这份」不联网，直接开始写；「重新下载」走仓库三条线路换一份最新的（旧的会被覆盖）。\n\n"
+                            + "都存在手机的 " + lf.getParentFile().getAbsolutePath() + "，App 不卸载就一直留着。")
+                    .setNegativeButton("算了", null)
+                    .setNeutralButton("重新下载", (d, w) -> fontDownloadAsk(kind, font, file))
+                    .setPositiveButton("用这份", (d, w) -> bg(() -> {
+                        fontSetOut("用手机里那份 " + file + "（" + Firmware.pretty(local.length) + "）…");
+                        say("用手机里那份 " + file + "：" + Firmware.pretty(local.length));
+                        fontWrite(kind, local);
+                    }))
+                    .show();
+            return;
+        }
+        fontDownloadAsk(kind, font, file);
+    }
+
+    void fontDownloadAsk(final String kind, final boolean font, final String file) {
+        final boolean dir = "dir".equals(kind);
+        themed()
+                .setTitle(dir ? "只重建字库目录？" : (font ? "写入中文字库 cjk.bin？" : "写入中文界面 zh.json？"))
+                .setMessage(dir
+                        ? "上一次字库本体已经写进去了、但目录那一步没过（或者目录里的名字对不上），就用这一条：\n\n"
+                        + "只下 cjk.bin 核头，不动 0x2A1000 那 3.95 MB，只把 0x2A0000 那一扇区重写一遍并对 CRC。\n\n"
+                        + "几十秒。适合「本体已写完、只差目录」的情况。"
+                        : (font
+                        ? "从 opendmr-languages 仓库下 cjk.bin（3.95 MB）：先直连，连不上自动走 jsDelivr / ghproxy 两条镜像。"
+                        + "拿到后核头和 CRC-32，还会在手机上存一份（下次不用再下），然后写进 0x2A1000、改字库目录。\n\n"
+                        + "真机实测 11 分 46 秒（含 23 次重写；提速通了约 6 分钟）。每扇区都读 CRC 对账，丢包会自动重写那一段，中途别拔线。"
+                        + "电台里原来的字库会被覆盖（只保留一套字库，这是固件自己的规矩）。\n\n"
+                        + "手机完全连不上外网就点「④ 从手机里选字库 .bin」，用存好的文件写。"
+                        : "从 opendmr-languages 仓库下 zh.json（连不上会自动走镜像），编成 16 KB 的语言槽，写进空槽（已经有 zh 就覆盖它）。\n\n"
+                        + "十几秒就好。写之前会先看这一族是不是 OpenDMR。"))
+                .setNegativeButton("算了", null)
+                .setPositiveButton("开始", (d, w) -> bg(() -> {
+                    try {
+                        fontSetOut("正在下载 " + file + "…");
+                        String[] urls = FontPack.urlsFor(file);
+                        byte[] data = null;
+                        Throwable last = null;
+                        for (int k = 0; k < urls.length && data == null; k++) {
+                            say("下载 " + urls[k] + (k == 0 ? "" : "（备线 " + k + "）") + " …");
+                            final int line = k;
+                            try {
+                                data = Remote.fetch(urls[k], (got, total, what) -> {
+                                    if (total > 0 && (got / 262144) != ((got - 16384) / 262144)) {
+                                        fontSetOut("下载中 " + (got * 100 / total) + "%（" + Firmware.pretty(got) + "）"
+                                                + (line == 0 ? "" : " · 备线 " + line));
+                                    }
+                                });
+                            } catch (Throwable t) {
+                                last = t;
+                                say("这条没成（" + em(t) + "），换下一条");
+                            }
+                        }
+                        if (data == null) throw last != null ? last : new IllegalStateException("三条线路都没拿到");
+                        say("下好了 " + Firmware.pretty(data.length) + "，开始往电台写");
+                        fontKeep(file, data);
+                        fontWrite(kind, data);
+                    } catch (Throwable t) {
+                        final String msg = em(t);
+                        say("下载失败：" + msg);
+                        runOnUiThread(() -> lockEnd("字库", "没下成", msg, false, null));
+                    }
+                }))
+                .show();
+    }
+
+    void fontWrite(final String kind, final byte[] data) {
+        fontBusy = true;
+        try {
+            Port p = port != null ? port : cable();
+            if (p == null) {
+                noCable();
+                return;
+            }
+            if (famKind() != 1) {
+                say("现在这台认到的是「" + famOf() + "」，不是 OpenDMR：字库区只对 OpenDMR 有效。");
+                fontSetOut("这一族没有语言/字库区（现在：" + famOf() + "）");
+                runOnUiThread(() -> textSheet("这一族用不上字库写入",
+                        "现在认到的是「" + famOf() + "」。\n\n"
+                                + "0x280000 那块语言/字库区是 OpenDMR 0.10.1 以后才有的：\n"
+                                + "· 中文优化版（RadioFoundry 树）字库编在固件里，刷完就有，不用写；\n"
+                                + "· 原厂、WaveX 没有这块空间。\n\n"
+                                + "电台一点都没动。"));
+                return;
+            }
+            DebugLink dl = new DebugLink(p, 6000);
+            try {
+            speedUpForWrite(dl, "字库");
+            if ("dir".equals(kind)) {
+                FontPack.Fnt f = FontPack.parseFnt(data);
+                say("字库 " + f.name + "：" + f.mb() + "，头和 CRC-32 都对上了，只重建目录");
+                // 目录只能照「电台里那份字库的头」写：固件要求目录项长度 == 头第 8 字节。
+                // 照手机里那份文件写，两份不是同一版本时就会让字库被判无效（中文全变「?」）。
+                fontSetOut("先读电台里的字库头…");
+                byte[] head = dl.cpsReadBig(10, FontPack.FONT_ADDR, 4096, 1);
+                FontPack.DirEntry real = FontPack.entryFromHeader(head, FontPack.FONT_ADDR);
+                if (real == null) throw new FlashError(
+                        "电台 0x2A1000 上没有能认的字库头（头不是 DM32FNT1），得先整片写一次字库（②）");
+                final boolean same = real.name.equals(f.name) && real.len == f.len;
+                if (same) say("电台里的字库头是 " + real.name + " · " + real.mb() + "，和手机里这份一致");
+                else say("注意：手机里这份是 " + f.name + " · " + f.mb() + "（" + f.len + " 字节），电台里那份是 "
+                        + real.name + " · " + real.mb() + "（" + real.len + " 字节）；目录照电台里的写，本体一点不动");
+                List<FontPack.DirEntry> dir = new java.util.ArrayList<>();
+                dir.add(real);
+                byte[] sec = FontPack.buildDir(dir);
+                String bad = FontPack.dirCheckHead(sec, head);
+                if (!bad.isEmpty()) throw new FlashError("目录自检没过：" + bad);
+                fontSetOut("改字库目录…");
+                int tries = writeSectorVerified(dl, FontPack.DIR_ADDR, sec);
+                dl.speedDown();
+                dl.reloadLang();
+                byte[] back = dl.cpsReadBig(10, FontPack.DIR_ADDR, 4096, 2);
+                List<FontPack.DirEntry> after = FontPack.parseDir(back);
+                if (after.isEmpty() || !real.name.equals(after.get(0).name)) {
+                    throw new FlashError("目录扇区 CRC 对上了，但回读解析不对（读到 " + (back == null ? 0 : back.length)
+                            + " 字节，解析出 " + after.size() + " 条）");
+                }
+                String bad2 = FontPack.dirCheckHead(back, head);
+                if (!bad2.isEmpty()) throw new FlashError("回读的目录固件认不出：" + bad2);
+                say("目录已重建：" + after.get(0).name + " · " + after.get(0).mb() + (tries > 0 ? "（重写 " + tries + " 次）" : ""));
+                fontSetOut("目录已更新（" + after.get(0).name + " · " + after.get(0).mb() + "）");
+                final String rName = real.name, rMb = real.mb();
+                runOnUiThread(() -> lockEnd("字库", "目录重建好了",
+                        "0x2A0000 现在指向 0x" + Integer.toHexString(FontPack.FONT_ADDR) + " 的 " + rName
+                                + "（" + rMb + "），长度和字库头对上了，回读一致。\n\n"
+                                + (same ? "" : "手机里那份和电台里这份不是同一版本，这次只对齐了目录，字库本体没动。\n\n")
+                                + "接着点「③ 写入中文界面 zh.json」，再到电台里选一次中文。", true, null));
+                return;
+            }
+            if ("font".equals(kind)) {
+                FontPack.Fnt f = FontPack.parseFnt(data);
+                say("字库 " + f.name + "：" + f.mb() + "，头和 CRC-32 都对上了，开始写 0x"
+                        + Integer.toHexString(FontPack.FONT_ADDR) + " …");
+                writeRange(dl, FontPack.FONT_ADDR, data, "字库");
+                // 目录照「写完回读的字库头」写：只有本体真写对了，头里的长度/CRC 才会和文件对上。
+                dl.speedDown();
+                fontSetOut("核对字库头…");
+                byte[] head = dl.cpsReadBig(10, FontPack.FONT_ADDR, 4096, 1);
+                FontPack.DirEntry real = FontPack.entryFromHeader(head, FontPack.FONT_ADDR);
+                if (real == null) throw new FlashError("写完回读 0x2A1000，头不是 DM32FNT1 —— 本体没写对，先别改目录");
+                if (real.len != f.len || !real.name.equals(f.name))
+                    throw new FlashError("写完回读的字库头对不上：电台 " + real.name + " · " + real.len
+                            + " 字节，文件 " + f.name + " · " + f.len + " 字节");
+                List<FontPack.DirEntry> dir = new java.util.ArrayList<>();
+                dir.add(real);
+                byte[] sec = FontPack.buildDir(dir);
+                String bad = FontPack.dirCheckHead(sec, head);
+                if (!bad.isEmpty()) throw new FlashError("目录自检没过：" + bad);
+                fontSetOut("改字库目录…");
+                writeSectorVerified(dl, FontPack.DIR_ADDR, sec);
+                dl.reloadLang();
+                byte[] back = dl.cpsReadBig(10, FontPack.DIR_ADDR, 4096, 2);
+                List<FontPack.DirEntry> after = FontPack.parseDir(back);
+                if (after.isEmpty() || !f.name.equals(after.get(0).name)) throw new FlashError("目录写完回读不对");
+                String bad2 = FontPack.dirCheckHead(back, head);
+                if (!bad2.isEmpty()) throw new FlashError("回读的目录固件认不出：" + bad2);
+                say("字库写完了：目录里现在是 " + after.get(0).name + " · " + after.get(0).mb());
+                fontSetOut("字库写完，目录已更新（" + after.get(0).name + " · " + after.get(0).mb() + "）");
+                runOnUiThread(() -> lockEnd("字库", "字库写好了",
+                        "cjk.bin 已经写进 0x" + Integer.toHexString(FontPack.FONT_ADDR) + "（" + f.mb() + "），"
+                                + "字库目录改成只有它一条，回读一致。\n\n"
+                                + "接下来写界面文字：点「③ 写入中文界面 zh.json」，之后到电台里选一次中文。", true, null));
+            } else {
+                FontPack.Lang l = FontPack.parseLang(new String(data, "UTF-8"));
+                byte[] slot = FontPack.buildSlot(l);
+                say("语言 " + l.code + "（" + l.name + "）：" + l.strings.size() + " 条，编成 " + slot.length + " 字节的槽");
+                int at = writeSlot(dl, slot);
+                say("语言槽 #" + at + " 写完了，回读头合法。");
+                fontSetOut("界面文字写完（" + l.code + " · " + l.strings.size() + " 条，槽 #" + at + "）");
+                runOnUiThread(() -> lockEnd("界面语言", "界面文字写好了",
+                        "「" + l.name + "」（" + l.code + "）" + l.strings.size() + " 条写进语言槽 #" + at + "，头回读合法。\n\n"
+                                + "到电台「设置 → 界面语言」里选一次它；没装对应字库的话，字会显示成「??」——那就再点「②」把字库写进去。", true, null));
+            }
+            } finally {
+                dl.speedDown();   // 收尾一定回 115200（电脑端工具也是这么收的）
+            }
+        } catch (Throwable t) {
+            final String msg = em(t);
+            say("写失败：" + msg);
+            fontSetOut("失败：" + msg);
+            runOnUiThread(() -> lockEnd("字库", "没写成", "原因：\n" + msg + "\n\n"
+                    + "· 报「回 '-'」是电台拒写这一段（地址超出 0x280000–0x68C000，或者这版固件还没做语言区）；\n"
+                    + "· 报「没吭声」多半是线松了、或者电台正在收发；\n"
+                    + "· 已经写进去的部分不会让电台变砖：语言槽头没写之前不会被认，字库目录没改之前也不会被用。", false, null));
+        } finally {
+            fontBusy = false;
+        }
+    }
+
+    /**
+     * 写前把线提到这台电台和这条线都跑得起的最高速：OpenDMR 的 'D' 'S' / 'D' 'Y'，
+     * 分频、试档顺序、失败降档都和电脑端 tools/common/cable_speed.py 一模一样。
+     * 读取一律回 115200（CH340 在高速上收长回话会丢字节）。
+     */
+    void speedUpForWrite(DebugLink dl, String what) {
+        // 先敲一下：电台要是还停在上次的高速上（写了半截断了），这里能自己找回来
+        try {
+            dl.sectorCrc(FontPack.DIR_ADDR);
+        } catch (FlashError e) {
+            say("电台没答话，先把它从高速上找回来…");
+            say(dl.recover() ? "找回来了：电台回到 115200"
+                    : "没找回来：关一下电台再开（或者拔插写频线）再点一次");
+        }
+        try {
+            int b = dl.speedUp(() -> {
+                try { dl.sectorCrc(FontPack.DIR_ADDR); return true; } catch (FlashError e) { return false; }
+            });
+            say(b == DebugLink.BAUD_BASE
+                    ? what + "：这条线只跑得起 115200（提速没成，慢一点但稳）"
+                    : what + "：写速度提到 " + b + "（'D' 'S' / 'D' 'Y' 都通了，和电脑端一致）");
+        } catch (Throwable t) {
+            say(what + "：提速没成（" + em(t) + "），按 115200 写");
+        }
+    }
+
+    /** 写一个 4 KB 扇区，再用 'D' 'K' 读该扇区 CRC-32 对账；最多重写 5 次。返回重写次数，失败抛。
+     *  已经是这份数据（CRC 先对上了）就直接返回 -1：断点续写、重刷同一份几乎不用写。 */
+    int writeSectorVerified(DebugLink dl, int at, byte[] page) throws FlashError {
+        long want = FontPack.crc32(page, 0, 4096) & 0xFFFFFFFFL;
+        try {
+            if (dl.sectorCrc(at) == want) return -1;
+        } catch (FlashError ignored) {
+            // 问不到 CRC（这版没做 'D' 'K' / 线上抖了一下）：照常写，末尾还会再核一次
+        }
+        String why = "";
+        for (int attempt = 0; attempt < 5; attempt++) {
+            if (attempt > 0) {
+                say("  0x" + Integer.toHexString(at) + " 对不上（" + why + "），第 " + (attempt + 1) + " 次重写");
+                Loader.sleep(300);
+            }
+            boolean sent;
+            try {
+                sent = dl.writeSectorRaw(at, page);
+            } catch (FlashError e) {
+                why = em(e);
+                // 线在高速上顶不住了（USB 写失败）：立刻降回 115200 再重试这一扇区
+                if (why.contains("写串口失败") && dl.baud() != DebugLink.BAUD_BASE) {
+                    say("  线在 " + dl.baud() + " 上顶不住了，降回 115200 再试");
+                    dl.speedDown();
+                }
+                continue;
+            }
+            if (!sent) { why = dl.lastStep; continue; }
+            try {
+                long got = dl.sectorCrc(at);
+                if (got == want) return attempt;
+                why = "CRC 回读 " + hex32(got) + "，要 " + hex32(want);
+            } catch (FlashError e) {
+                why = em(e);
+            }
+        }
+        throw new FlashError("0x" + Integer.toHexString(at) + " 写了 5 次还是不对（" + why + "）");
+    }
+
+    /**
+     * 一页一页写 [addr, addr+len)：4 KB 一扇区、原始地址标志。
+     * 每扇区写完用 'D' 'K' 读一次扇区 CRC 对账（官方 lang_tool.py 也是这么验的）：
+     * 电台偶尔会把某个扇区「收下了但没落地」，CRC 不对就整扇区重写，最多 5 次。
+     */
+    void writeRange(DebugLink dl, int addr, byte[] data, String what) throws FlashError {
+        byte[] page = new byte[4096];
+        int done = 0, n = 0, retries = 0, skipped = 0;
+        long t0 = System.currentTimeMillis();
+        for (int off = 0; off < data.length; off += 4096) {
+            java.util.Arrays.fill(page, (byte) 0xFF);
+            int len = Math.min(4096, data.length - off);
+            System.arraycopy(data, off, page, 0, len);
+            int at = addr + off;
+            try {
+                int r = writeSectorVerified(dl, at, page);
+                if (r < 0) skipped++; else retries += r;
+            } catch (FlashError e) {
+                throw new FlashError(what + " " + em(e) + "\n"
+                        + "这一块闪存像是写不进去（坏块 / 写保护），字库没法完整装进去；"
+                        + "语言槽还没写，电台照旧用英文，什么都没坏。");
+            }
+            done += len;
+            n++;
+            if (n % 16 == 0 || off + 4096 >= data.length) {
+                long ms = Math.max(1, System.currentTimeMillis() - t0);
+                long left = (long) (data.length - done) * ms / Math.max(1, done) / 1000;
+                fontSetOut(what + " " + (done * 100 / data.length) + "%（" + Firmware.pretty(done) + " / "
+                        + Firmware.pretty(data.length) + "）· 还剩约 " + left / 60 + " 分 " + left % 60 + " 秒"
+                        + (retries > 0 ? " · 重写 " + retries + " 次" : ""));
+            }
+        }
+        say(what + "：写完 " + Firmware.pretty(done) + "，每扇区 CRC 都对上了"
+                + (skipped > 0 ? "（" + skipped + " 个扇区本来就是对的不重复写）" : "")
+                + (retries > 0 ? "（中途重写 " + retries + " 次）" : ""));
+    }
+
+    static String hex32(long v) {
+        String s = Long.toHexString(v & 0xFFFFFFFFL);
+        while (s.length() < 8) s = "0" + s;
+        return s;
+    }
+
+    /** 语言槽：同 code 的就地覆盖，否则找空的；先写后三页，最后写头那一页。返回槽号。 */
+    int writeSlot(DebugLink dl, byte[] slot) throws FlashError {
+        dl.speedDown();   // 先在 115200 上找空槽（读不能跑高速）
+        String code = FontPack.slotCode(slot);
+        int pick = -1;
+        for (int i = 0; i < FontPack.SLOT_COUNT && pick < 0; i++) {
+            byte[] s = dl.cpsReadBig(10, FontPack.slotAddr(i), 4096, 1);
+            if (s == null || s.length < 96) continue;
+            if (FontPack.slotCheck(s) >= 0 && code.equals(FontPack.slotCode(s))) pick = i;
+        }
+        for (int i = 0; i < FontPack.SLOT_COUNT && pick < 0; i++) {
+            byte[] s = dl.cpsReadBig(10, FontPack.slotAddr(i), 4096, 1);
+            boolean blank = s == null || s.length < 96;
+            if (!blank) {
+                blank = true;
+                for (byte b : s) if ((b & 0xFF) != 0xFF) { blank = false; break; }
+            }
+            if (blank) pick = i;
+        }
+        if (pick < 0) throw new FlashError("8 个语言槽都占满了，先在 CPS 里删一个再来");
+        int base = FontPack.slotAddr(pick);
+        say("语言写进槽 #" + pick + "（0x" + Integer.toHexString(base) + "），先写后三页、最后写头");
+        speedUpForWrite(dl, "语言槽");
+        for (int off = 4096; off < FontPack.SLOT_SIZE; off += 4096) {
+            byte[] page = new byte[4096];
+            System.arraycopy(slot, off, page, 0, 4096);
+            writeSectorVerified(dl, base + off, page);
+            Loader.sleep(40);
+        }
+        byte[] head = new byte[4096];
+        System.arraycopy(slot, 0, head, 0, 4096);
+        writeSectorVerified(dl, base, head);
+        dl.speedDown();   // 回 115200 再读回来对头
+        dl.reloadLang();
+        byte[] back = dl.cpsReadBig(10, base, 4096, 2);
+        if (back == null || FontPack.slotCheck(back) < 0) throw new FlashError("语言槽写完回读头不合法");
+        return pick;
+    }
+
+    void fontRead() {
+        if (fontBusy) {
+            say("正在写，等这次的完了再看");
+            return;
+        }
+        fontSetOut("正在读…");
+        bgLine("读写电台", () -> {
+            Port p = port != null ? port : cable();
+            if (p == null) {
+                noCable();
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            try {
+                DebugLink dl = new DebugLink(p, 4000);
+                dl.reloadLang();
+                sb.append("字库目录 0x2A0000：");
+                try {
+                    byte[] dir = dl.cpsReadBig(10, FontPack.DIR_ADDR, 4096, 2);
+                    if (dir == null || dir.length < 4096) sb.append("读不到（这版固件可能还没做语言区）\n");
+                    else {
+                        List<FontPack.DirEntry> es = FontPack.parseDir(dir);
+                        if (es.isEmpty()) sb.append("空的（还没装字库）\n");
+                        else {
+                            sb.append('\n');
+                            for (FontPack.DirEntry e : es) {
+                                sb.append("  ").append(e.name).append(" · ").append(e.mb())
+                                        .append(" @0x").append(Integer.toHexString(e.addr)).append('\n');
+                            }
+                            // 固件要求目录项长度 == 字库头第 8 字节，对不上字库会被判无效、界面中文全变「?」
+                            byte[] hd = dl.cpsReadBig(10, FontPack.FONT_ADDR, 4096, 1);
+                            FontPack.DirEntry real = FontPack.entryFromHeader(hd, FontPack.FONT_ADDR);
+                            if (real == null) sb.append("  ⚠ 0x2A1000 上没有合法字库头（不是 DM32FNT1），固件会用不了这份字库\n");
+                            else if (real.len != es.get(0).len || !real.name.equals(es.get(0).name))
+                                sb.append("  ⚠ 目录写的是 ").append(es.get(0).name).append(" · ").append(es.get(0).len)
+                                        .append(" 字节，字库头写的是 ").append(real.name).append(" · ").append(real.len)
+                                        .append(" 字节 —— 对不上，固件会认不出，中文会变「?」；点「⑥ 只重建字库目录」修\n");
+                            else sb.append("  ✓ 目录和字库头对得上（").append(real.len).append(" 字节）\n");
+                        }
+                    }
+                } catch (FlashError e) {
+                    sb.append(em(e)).append('\n');
+                }
+                sb.append("语言槽：");
+                for (int i = 0; i < FontPack.SLOT_COUNT; i++) {
+                    try {
+                        byte[] s = dl.cpsReadBig(10, FontPack.slotAddr(i), 4096, 1);
+                        if (s == null || s.length < 96) {
+                            sb.append("\n  #").append(i).append(" 读不到");
+                            continue;
+                        }
+                        int cnt = FontPack.slotCheck(s);
+                        if (cnt < 0) sb.append("\n  #").append(i).append(" 空");
+                        else sb.append("\n  #").append(i).append(' ').append(FontPack.slotCode(s))
+                                .append(" · ").append(FontPack.slotName(s)).append(" · ").append(cnt).append(" 条");
+                    } catch (FlashError e) {
+                        sb.append("\n  #").append(i).append(' ').append(em(e));
+                    }
+                }
+            } catch (Throwable t) {
+                sb.append("读不了：").append(em(t));
+            }
+            final String m = sb.toString();
+            fontSetOut(m);
+            say("字库 / 语言：\n" + m);
+        });
     }
 
     // ---------------------------------------------------------------- RadioFoundry 在线生成
@@ -4136,7 +5087,10 @@ public class MainActivity extends Activity {
         boolean all = "★".equals(p);
         java.util.List<java.util.List<Remote.Item>> mine = new java.util.ArrayList<>();
         for (java.util.List<Remote.Item> ln : allLines())
-            if (all ? linePinned(ln) : groupOf(ln.get(0)).equals(p)) mine.add(ln);
+            if (all ? linePinned(ln) : groupOf(ln.get(0)).equals(p)) {
+                // 中文优化版的卫星版不再单独列一行：它在「选模式」里当一档
+                if (!"zh-satellite".equals(ln.get(0).id) && !"zh-sat".equals(ln.get(0).line)) mine.add(ln);
+            }
 
         if (mine.isEmpty()) {
             body.addView(text("这一家暂时没有条目。", Theme.sub2(), 13));
@@ -4272,6 +5226,11 @@ public class MainActivity extends Activity {
             row.addView(o);
         }
         row.setOnClickListener(v -> {
+            if ("zh".equals(it.family)) {
+                say("DM32 中文优化版：进「选模式下载」，普通版 / 卫星版在那儿挑");
+                zhOpen("zh-sat".equals(it.line) ? ZhBuild.MODE_SAT : ZhBuild.MODE_NORMAL);
+                return;
+            }
             if (isRf) {
                 say("RadioFoundry 官方只给网页、不发现成镜像：进 App 内的在线生成，编好直接刷");
                 rfOpen();
@@ -4449,6 +5408,7 @@ public class MainActivity extends Activity {
         String meta = (it.date.isEmpty() ? "" : it.date + " · ")
                 + (it.live ? "在线清单 · 直接下（不用开网页） · " : "")
                 + (isRf ? "在 App 里选配置 → 云端编译 → 直接刷（不用开网页）"
+                        : "zh".equals(it.family) ? "在 App 里选普通版 / 卫星版 → 直接下（不用开网页）"
                         : isPage ? "官方网页（在手机里打开）"
                         : isManual ? "没有直链 · 开官方页手动下载"
                         : (it.bytes > 0 ? Firmware.pretty((int) Math.min(Integer.MAX_VALUE, it.bytes)) : "大小未知"))
@@ -4493,6 +5453,11 @@ public class MainActivity extends Activity {
             row.addView(ov);
         }
         row.setOnClickListener(v -> {
+            if ("zh".equals(it.family)) {
+                say("DM32 中文优化版：进「选模式下载」，普通版 / 卫星版在那儿挑");
+                zhOpen("zh-sat".equals(it.line) ? ZhBuild.MODE_SAT : ZhBuild.MODE_NORMAL);
+                return;
+            }
             if (isRf) {
                 say("RadioFoundry 官方只给网页、不发现成镜像：进 App 内的在线生成，编好直接刷");
                 rfOpen();
@@ -4860,6 +5825,45 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == 1003) {
+            if (res == RESULT_OK && data != null && data.getData() != null) loadArtImage(data.getData());
+            else say("没选图，保持原样");
+            return;
+        }
+        if ((req == 1004 || req == 1005) && res == RESULT_OK && data != null && data.getData() != null) {
+            final boolean font = req == 1004;
+            final Uri fu = data.getData();
+            bg(() -> {
+                try {
+                    java.io.InputStream in = getContentResolver().openInputStream(fu);
+                    java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+                    byte[] b = new byte[16384];
+                    int n;
+                    while ((n = in.read(b)) > 0) o.write(b, 0, n);
+                    in.close();
+                    byte[] raw = o.toByteArray();
+                    say((font ? "字库" : "语言") + "文件读进来了：" + Firmware.pretty(raw.length));
+                    // 挑进来的文件先核一遍头，对就顺手存进手机（files/fonts），下次「②/③」不用联网
+                    try {
+                        if (font) {
+                            FontPack.parseFnt(raw);
+                            fontKeep("cjk.bin", raw);
+                        } else {
+                            FontPack.parseLang(new String(raw, "UTF-8"));
+                            fontKeep("zh.json", raw);
+                        }
+                    } catch (Throwable ig) {
+                        say("这份头不对，没存进手机（写入那边会再说原因）");
+                    }
+                    fontWrite(font ? "font" : "lang", raw);
+                } catch (Throwable t) {
+                    final String msg = em(t);
+                    say("读文件失败：" + msg);
+                    runOnUiThread(() -> lockEnd("字库", "文件读不进来", msg, false, null));
+                }
+            });
+            return;
+        }
         if (req == REQ_BK_DIR) {
             if (res != RESULT_OK || data == null || data.getData() == null) {
                 say("没换目录，保持：" + bkWhere());
@@ -6053,17 +7057,17 @@ public class MainActivity extends Activity {
                 "中文界面直接编在镜像里，刷完菜单就是中文，不用另外写字库。\n"
                         + "点进去挑版本 → 下回来 → 回刷写页点「一键刷入」。",
                 C_GREEN, () -> {
+            // 进「这一家的全部版本」那一屏（和刷写页「挑一份固件」走同一条路：
+            // 必须把 picking 立起来，否则清单在后台拉回来时会把这一屏重画回刷写页）
             pickProject = "DM32 中文优化版（BI1BIF）";
-            body.removeAllViews();
-            tabFwPicker("open");
+            openPicker("open");
         }));
         items.add(new MenuItem("RadioFoundry 云端编一份带中文的",
                 "官方不发现成镜像：在 App 里选好配置，勾上「中文界面」，云端编好直接下。\n"
                         + "镜像会比英文的大一点（多带一份字库），刷法和别的镜像一样。",
                 C_GREY, () -> {
             pickProject = "RadioFoundry（官方安装页）";
-            body.removeAllViews();
-            tabFwPicker("open");
+            openPicker("open");
         }));
         menuSheet("中文固件",
                 "两条路刷完都是中文界面：\n"

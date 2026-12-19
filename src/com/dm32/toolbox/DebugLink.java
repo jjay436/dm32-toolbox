@@ -17,6 +17,13 @@ public final class DebugLink {
     private int seq = 0x40;
     public String lastError;
 
+    /** 现在这条线跑多少：115200 起，OpenDMR 提速后是 250k / 375k / 750k。 */
+    private int baud = BAUD_BASE;
+    /** 最后一次收到字节的时刻：电台确认过的高速，5 秒没请求会自己落回 115200。 */
+    private long lastTalk = System.currentTimeMillis();
+    /** 连续「没吭声」的次数：干净链路上不每扇区清缓冲（drain 一次就要 150 ms）。 */
+    private int fails = 0;
+
     public DebugLink(Port port, int timeoutMs) { this.port = port; this.timeout = timeoutMs; }
 
     /** 给外面按「这条链路上的是哪个串口」去查块长缓存用。 */
@@ -138,6 +145,135 @@ public final class DebugLink {
      * 4096/32768 这种它一声都不吭。要读大块就自己切成 256 一段，用 cpsReadBig。
      */
     public static final int CPS_MAX = 256;
+
+    // ── 线上的速率：OpenDMR 的 'D' 'S' / 'D' 'Y'，跟电脑端 tools/common/cable_speed.py 同一套 ──
+    /** 电台开机时的速率，也是回落的速率。 */
+    public static final int BAUD_BASE = 115200;
+    /** 电台 UART 时钟 84 MHz / 16：baud = 这个数 / divisor（固件 uart0_divisor()）。 */
+    public static final int UART_CLOCK16 = 84000000 / 16;
+    /**
+     * 自动档依次试的分频：375000 / 250000（官方是 (7, 14, 21) 即 750k/375k/250k）。
+     * 750k 这档真机栽过：「写串口失败 rc=-1」，官方注释也写明 CH340 在 375k 以上会丢长回话字节，
+     * 所以 App 封顶 375k —— 提速 4 倍够用，稳当优先。
+     */
+    private static final int[] SPEED_DIVISORS = {14, 21};
+    /** 一块最多 1520 字节：固件接收缓冲 1536 减 8 字节头（CABLE_LINK_BUFFER_SIZE），再多就整条丢掉。 */
+    static final int CHUNK = 1520;
+
+    public static int divisorOf(int baud) { return (UART_CLOCK16 + baud / 2) / baud; }
+
+    /** 现在这条线的速率。 */
+    public int baud() { return baud; }
+
+    /** 提速通过后的速率；115200 = 这条线只跑得起原速。 */
+    public interface Check { boolean ok(); }
+
+    /**
+     * 试一个速率：按原速发 'D' 'S' + 分频（回 'D' 'S' 1 才算收了）→ 本端切过去 → 在新速率上发 'D' 'Y'
+     * （回 'D' 'Y' 才算电台认了）→ 用 check（一次短请求）连测 4 次。任何一步不成，回 115200 并返回 false。
+     */
+    private boolean setSpeed(int divisor, Check check) {
+        if (divisor == divisorOf(baud)) return true;
+        if (baud != BAUD_BASE) speedDown();
+        if (divisor == divisorOf(BAUD_BASE)) return true;
+        boolean asked;
+        try { asked = speedAsk(divisor); } catch (Throwable t) { asked = false; }
+        if (!asked) return false;
+        Loader.sleep(20);
+        if (!port.setBaud(UART_CLOCK16 / divisor)) {
+            // 本端切不了：电台已经换了，它 0.4 秒没收着 'D' 'Y' 会自己回 115200，等它一下
+            Loader.sleep(600);
+            try { port.setBaud(BAUD_BASE); } catch (Throwable ignored) { }
+            baud = BAUD_BASE;
+            return false;
+        }
+        baud = UART_CLOCK16 / divisor;
+        Loader.sleep(50);
+        boolean confirmed;
+        try { confirmed = speedConfirm(); } catch (Throwable t) { confirmed = false; }
+        if (confirmed) {
+            boolean allOk = true;
+            for (int i = 0; i < 4 && allOk; i++) {
+                try { allOk = check.ok(); } catch (Throwable t) { allOk = false; }
+            }
+            if (allOk) return true;
+            speedDown();
+            return false;
+        }
+        port.setBaud(BAUD_BASE);
+        baud = BAUD_BASE;
+        Loader.sleep(500);   // 没确认的：电台 0.4 秒后自己回 115200
+        return false;
+    }
+
+    /** auto：从 750k 往下试，第一个两端都稳的就是它；全都不成就 115200。返回实际用的速率。 */
+    public int speedUp(Check check) {
+        for (int d : SPEED_DIVISORS) if (setSpeed(d, check)) return baud;
+        if (baud != BAUD_BASE) speedDown();
+        return baud;
+    }
+
+    /** 回 115200：先在这个速率上请它回去，再切本端；请不到就等它自己 5 秒后回落。 */
+    public void speedDown() {
+        if (baud == BAUD_BASE) return;
+        boolean asked;
+        try { asked = speedAsk(divisorOf(BAUD_BASE)); } catch (Throwable t) { asked = false; }
+        Loader.sleep(20);
+        try { port.setBaud(BAUD_BASE); } catch (Throwable ignored) { }
+        baud = BAUD_BASE;
+        Loader.sleep(50);
+        boolean back = false;
+        try { back = speedConfirm(); } catch (Throwable ignored) { }
+        // 请到了却没确认：电台可能还停在高速（它确认过才等 5 秒），等它自己回落
+        if (!asked || !back) Loader.sleep(5600);
+    }
+
+    /**
+     * 电台卡在某个高速上时把它找回来。上一次写到一半断了、这边又一直按 115200 说话，
+     * 电台就会一直「收到垃圾字节 → 忙着 → 不到 5 秒静默不回落」，结果谁说话它都不答。
+     * 办法：挨个速率（750k/375k/250k）发一条「请回 115200」的 'D' 'S'，谁回了就走谁。
+     */
+    public boolean recover() {
+        if (baud != BAUD_BASE) speedDown();
+        int d = divisorOf(BAUD_BASE);
+        for (int b : new int[]{750000, 375000, 250000}) {
+            try {
+                if (!port.setBaud(b)) continue;
+                baud = b;
+                Loader.sleep(30);
+                port.resetInput();
+                port.write(new byte[]{0x44, 0x53, (byte) (d >> 8), (byte) d});
+                byte[] r = poll(400);
+                if (r.length >= 3 && (r[0] & 0xFF) == 0x44 && (r[1] & 0xFF) == 0x53 && (r[2] & 0xFF) == 1) {
+                    Loader.sleep(20);
+                    port.setBaud(BAUD_BASE);
+                    baud = BAUD_BASE;
+                    Loader.sleep(50);
+                    speedConfirm();
+                    return true;
+                }
+            } catch (Throwable ignored) { }
+        }
+        try { port.setBaud(BAUD_BASE); } catch (Throwable ignored) { }
+        baud = BAUD_BASE;
+        return false;
+    }
+
+    /** 'D' 'S' + 分频（大端）：原速上问，回 'D' 'S' 1 才算收了。 */
+    private boolean speedAsk(int divisor) throws FlashError {
+        port.resetInput();
+        port.write(new byte[]{0x44, 0x53, (byte) (divisor >> 8), (byte) divisor});
+        byte[] r = poll(1000);
+        return r.length >= 3 && (r[0] & 0xFF) == 0x44 && (r[1] & 0xFF) == 0x53 && (r[2] & 0xFF) == 1;
+    }
+
+    /** 'D' 'Y'：在新速率上确认，回 'D' 'Y' 就保留这个速率。 */
+    private boolean speedConfirm() throws FlashError {
+        port.resetInput();
+        port.write(new byte[]{0x44, 0x59});
+        byte[] r = poll(1000);
+        return r.length >= 2 && (r[0] & 0xFF) == 0x44 && (r[1] & 0xFF) == 0x59;
+    }
 
     /** 把线上残留的字节读干净：连着几轮没新字节就算干净。写命令前必须先来一下。 */
     public void drain() {
@@ -531,9 +667,22 @@ public final class DebugLink {
 
     /** CPS 的 X：1 准备扇区、2 送数据（每片 ≤1024）、3 提交。一个 4 KB 扇区，扇区外的字节电台自己保留。 */
     public boolean writeSector(int addr, byte[] data) throws FlashError {
-        int sector = addr >>> 12;
+        return writeAt(addr >>> 12, addr, data);
+    }
+
+    /**
+     * 同上，但扇区号最高位置 1：OpenDMR 约定这表示「外部 Flash 的原始地址」，
+     * 只收 0x280000–0x68C000（语言槽、字库目录、字库本体）。供字库写入用。
+     */
+    public boolean writeSectorRaw(int addr, byte[] data) throws FlashError {
+        return writeAt(0x800000 | (addr >>> 12), addr, data);
+    }
+
+    private boolean writeAt(int sector, int addr, byte[] data) throws FlashError {
+        // 电台确认过的高速只留 5 秒：上一次收发改完超过 3 秒，就先落回 115200 再写（宁慢不错位）
+        if (baud != BAUD_BASE && System.currentTimeMillis() - lastTalk > 3000) speedDown();
         byte[] prep = {0x58, 1, (byte) (sector >> 16), (byte) (sector >> 8), (byte) sector};
-        drain();
+        if (fails > 0) drain();   // 上一次没吭声才清缓冲；干净时省下 150 ms/扇区
         Boolean ready = null;
         for (int i = 0; i < 3; i++) {
             ready = prepAck(prep);
@@ -545,8 +694,8 @@ public final class DebugLink {
         }
         if (ready == null) { lastStep = "准备扇区 x1（0x" + Integer.toHexString(addr) + "）没吭声"; return false; }
         if (!ready) { lastStep = "准备扇区 x1（0x" + Integer.toHexString(addr) + "）回 '-'，不让写"; return false; }
-        for (int o = 0; o < data.length; o += 1024) {
-            int n = Math.min(1024, data.length - o);
+        for (int o = 0; o < data.length; o += CHUNK) {
+            int n = Math.min(CHUNK, data.length - o);
             int a = addr + o;
             byte[] req = new byte[8 + n];      // 8 字节头 + 数据，别多带尾巴（多一个字节电台会当噪声回 '-'）
             req[0] = 0x58; req[1] = 2;
@@ -554,7 +703,7 @@ public final class DebugLink {
             req[6] = (byte) (n >> 8); req[7] = (byte) n;
             System.arraycopy(data, o, req, 8, n);
             try {
-                if (!ack(req)) { lastStep = "送数据 x2（0x" + Integer.toHexString(a) + "）回 '-'"; return false; }
+                if (!ackChunk(req, (byte) 2)) { lastStep = "送数据 x2（0x" + Integer.toHexString(a) + "）回 '-'"; return false; }
             } catch (FlashError e) {
                 lastStep = "送数据 x2（0x" + Integer.toHexString(a) + "）没吭声"; return false;
             }
@@ -568,14 +717,57 @@ public final class DebugLink {
         }
     }
 
+    /**
+     * 扇区 CRC（OpenDMR 的 'D' 'K' + 地址，地址最高位置 1 = 外部 Flash 原始地址）：
+     * 回 6 字节 'D' 'K' crc32(大端)。官方 tools/lang/lang_tool.py 就是拿它验每一扇区的。
+     */
+    public long sectorCrc(int addr) throws FlashError {
+        byte[] req = {0x44, 0x4B, (byte) ((addr >>> 24) | 0x80), (byte) (addr >>> 16), (byte) (addr >> 8), (byte) addr};
+        port.resetInput();
+        port.write(req);
+        byte[] r = poll(6000);
+        if (r.length < 6) {
+            lastStep = "扇区 CRC（0x" + Integer.toHexString(addr) + "）没回全";
+            throw new FlashError("扇区 CRC 没回全（0x" + Integer.toHexString(addr) + "，收到 " + r.length + " 字节）");
+        }
+        return ((long) (r[2] & 0xFF) << 24) | ((long) (r[3] & 0xFF) << 16)
+                | ((long) (r[4] & 0xFF) << 8) | (long) (r[5] & 0xFF);
+    }
+
+    /** 'C' 8：让电台重新读一遍语言/字库区（官方工具写完也这么收尾）。回什么都无所谓。 */
+    public void reloadLang() {
+        try {
+            port.resetInput();
+            port.write(new byte[]{0x43, 8});
+            poll(1500);
+        } catch (Throwable ignored) { }
+    }
+
     /** 准备扇区：true = 收了，false = 明确回 '-'，null = 一声不吭（可能收也可能没收）。 */
     // 读回话统一按「一次最多 8 字节、60 毫秒轮询」——实测这套读法在这台 CH340 上最稳，
     // 按字节 readExact(1) 会碰到「电台明明回了、这边一个字节都没收到」的怪现象（2.18.2 真机日志）。
+    /**
+     * 等一条短回话（命令应答都是 2–6 字节）。
+     *
+     * 老写法 readExact(8, 60) 要凑够 8 字节才返回：电台只回 2 字节，于是每次都要等满 60 ms 超时。
+     * 一个扇区 7 次来回 = 0.43 秒纯等待（占单扇区耗时四成）。现在改成「先读到第一个字节，再把同一批
+     * 剩下的抓完」，一次来回 ~8 ms。
+     */
     private byte[] poll(int waitMs) {
         long end = System.currentTimeMillis() + waitMs;
         while (System.currentTimeMillis() < end) {
-            byte[] r = port.readExact(8, 60);
-            if (r.length > 0) return r;
+            byte[] first = port.readExact(1, 60);
+            if (first.length == 0) continue;
+            lastTalk = System.currentTimeMillis();
+            ByteArrayOutputStream acc = new ByteArrayOutputStream();
+            acc.write(first, 0, first.length);
+            // 同一批字节跟着就到：逐字节抓到断为止（回话最长 6 字节，留余量抓到 8）
+            for (int i = 0; i < 7; i++) {
+                byte[] more = port.readExact(1, 6);
+                if (more.length == 0) break;
+                acc.write(more, 0, more.length);
+            }
+            return acc.toByteArray();
         }
         return new byte[0];
     }
@@ -584,7 +776,8 @@ public final class DebugLink {
         port.resetInput();
         port.write(req);
         byte[] r = poll(6000);
-        if (r.length == 0) return null;
+        if (r.length == 0) { fails++; return null; }
+        fails = 0;
         return (r[0] & 0xFF) == 0x2D ? Boolean.FALSE : Boolean.TRUE;
     }
 
@@ -597,10 +790,34 @@ public final class DebugLink {
         port.write(req);
         byte[] r = poll(Math.max(6000, timeout));
         if (r.length == 0) {
+            fails++;
             throw new FlashError("CPS 写没有回应（命令 0x" + Integer.toHexString(req[0] & 0xFF) + "，"
                     + req.length + " 字节）：这版固件这条命令不应答");
         }
+        fails = 0;
         return (r[0] & 0xFF) != 0x2D;
+    }
+
+    /**
+     * 送数据块的快应答（一扇区 3 块，块间不再清缓冲——purge 一次要几十毫秒，963 个扇区就是好几分钟）。
+     * 只认「0x58 + 子命令」两字节：收不齐、或者头不对，就清一遍再补一次；还不行才算没吭声。
+     */
+    private boolean ackChunk(byte[] req, byte sub) throws FlashError {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (attempt > 0) drain();
+            port.write(req);
+            byte[] r = poll(Math.max(3000, timeout));
+            if (r.length == 0) { fails++; continue; }
+            if ((r[0] & 0xFF) == 0x2D) { fails = 0; return false; }
+            byte[] two = r.length >= 2 ? r : poll(300);
+            if (two.length >= 2) {
+                // 正常是 0x58 + 子命令；差一个字节也让过（固件只回了头），缓冲有残渣交给下一次 drain
+                fails = 0;
+                return (r[0] & 0xFF) == 0x58 || (two[1] & 0xFF) == sub;
+            }
+            fails++;
+        }
+        throw new FlashError("送数据 x2 没有回应（" + req.length + " 字节）");
     }
 
     /**

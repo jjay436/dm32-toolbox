@@ -8,4 +8,10 @@ public interface Port {
     byte[] readExact(int n, int timeoutMs);
 
     void resetInput();
+
+    /**
+     * 换本端的速率（OpenDMR 提速时用）：成功 true，这条线不支持就 false（调用方保持原速）。
+     * 自检、回放用的模拟口沿用默认实现，一律 false。
+     */
+    default boolean setBaud(int baud) { return false; }
 }
