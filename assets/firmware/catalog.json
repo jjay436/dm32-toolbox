@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-17",
+  "updated": "2026-12-19",
   "items": [
     {
       "id": "hk6b",
@@ -29,6 +29,22 @@
       "url": "",
       "page": "https://radiofoundry.org/zh/flash/",
       "note": "RadioFoundry 官方不发现成镜像（releases.json 是空的），网页上是点了当场编。点这一行进 App 内的在线生成：选完整/业余/商用三档 + 中文或英文界面 → 调同一个编译接口 → 编好自动下回来核 SHA-256 → 再问你一次就选中。生成的镜像没带在线升级，刷的时候要进更新模式。"
+    },
+    {
+      "id": "mayhem",
+      "name": "DM32Mayhem",
+      "family": "mayhem",
+      "line": "mayhem",
+      "kind": "bin",
+      "version": "v26.23",
+      "date": "",
+      "url": "https://dm32mayhem.com/firmware/dm32mayhem.bin",
+      "manifest": "https://dm32mayhem.com/firmware/dm32mayhem.json",
+      "baseUrl": "https://dm32mayhem.com/firmware/",
+      "page": "https://dm32mayhem.com/flasher/",
+      "bytes": 496408,
+      "sha256": "3ef84bb76bc83bdac174d654707835699788f3186c9183ae2e628e3be2f92fdc",
+      "note": "SarahRose 做的 DM32Mayhem（RadioFoundry 树上的 fork，HackRF PortaPack 那种味道）：开机先过责任确认页，输入屏上那六位码才进 App 网格——SAME / OOK / MDC-1200 / P25 CC / APRS / RTTY 发射，RX 有 RTTY 接收，TRX 是 FM 收发。码表还是 OpenGD77 那套（基址 0x700000），信道、联系人、卫星都能照常读写。这份镜像不带 AMBE 语音编解码，DMR 语音不出声是固件本身没带。官网的 firmware/dm32mayhem.json 写着最新版的版本号/大小/SHA-256，App 打开清单会去读它，有新版本就直接换成最新那版。它没带在线升级程序（镜像里没有那段 loader），电台正常开机时借当前固件的写入器刷；万一进了更新模式也能刷。"
     },
     {
       "id": "opendmr-0.12.8",

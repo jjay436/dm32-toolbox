@@ -89,6 +89,11 @@ public class MainActivity extends Activity {
     long rmanAt;                      // 上次联网取清单的时刻
     String rmanNote = "";             // 上次取的结果（「4 家在线取到最新」这种）
     String manifestUrl = "";          // 空 = 用 APK 里内置的 catalog.json
+    /**
+     * 上一次从 App 里刷进去的是哪一族（键名同 Firmware.SIGNS）。调试链路不带 repo= 的 fork
+     * （DM32Mayhem / HK6B / dm32-zh）光看 version 认不出是哪家，用它把族名说准；刷了别家就跟着换。
+     */
+    String lastFlashedKey = "";
     java.util.List<File> localFws;    // 本地已下载的镜像
     File markedLocal;                 // 本地第一个带在线升级 loader 的镜像（扫一次就记住）
     boolean fwChosenByUser;           // 用户自己点过镜像（之后就不再自动替他换）
@@ -168,6 +173,7 @@ public class MainActivity extends Activity {
         f.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
         registerReceiver(usbRx, f, Build.VERSION.SDK_INT >= 33 ? Context.RECEIVER_NOT_EXPORTED : 0);
         manifestUrl = getSharedPreferences("dm32", MODE_PRIVATE).getString("manifestUrl", "");
+        lastFlashedKey = getSharedPreferences("dm32", MODE_PRIVATE).getString("lastFlashedKey", "");
         rfVariant = getSharedPreferences("dm32", MODE_PRIVATE).getString("rfVariant", "full");
         pins.clear();
         try {
@@ -1816,7 +1822,11 @@ public class MainActivity extends Activity {
     String switchHint(Firmware.Ident id) {
         if (id == null) return "刷之前建议先在「备份」页把整片映像存一份；认不出的镜像我只能按型号串校验，别的保不了。";
         String how;
-        if ("radiofoundry".equals(id.key)) how = "刷完就是 RadioFoundry 系：开机不用按键就能识别，信道按开放固件码表读（基址 0x700000），卫星走 0x26。";
+        if ("mayhem".equals(id.key)) how = "刷完就是 DM32Mayhem（RadioFoundry 树上的 fork）：开机先过责任确认页，"
+                + "输入屏上那串六位码才进 App 网格（SAME / OOK / MDC-1200 / P25 CC / APRS / RTTY / FM 收发）。"
+                + "码表还是开放固件那套（基址 0x700000），信道、联系人、卫星照常读写。"
+                + "这份镜像不带 AMBE 语音编解码：FM 和分组正常，DMR 语音不会出声（固件本身就没带，不是刷坏了）。";
+        else if ("radiofoundry".equals(id.key)) how = "刷完就是 RadioFoundry 系：开机不用按键就能识别，信道按开放固件码表读（基址 0x700000），卫星走 0x26。";
         else if ("opendmr".equals(id.key)) how = "刷完就是 OpenDMR 系：区域 9 报机型，信道按 OpenGD77 码表读，卫星只能读不能写。";
         else if ("wavex".equals(id.key)) how = "刷完就是 WaveX：信道区变成它自己的 48 扇区（WXC1），原来的码表不再适用，得用 WaveX 那套重新写。";
         else if ("hk6b".equals(id.key)) how = "刷完还是原厂布局这一类：信道仍按 0x12 频道页读。";
@@ -2465,18 +2475,27 @@ public class MainActivity extends Activity {
         String ver = after(od, "版本：");
         String build = after(od, "构建：");
         String prod = openProduct(p);
-        if ("RadioFoundry".equals(prod)) {
-            // 区 9 那套两边一样，真身看调试链路的 repo= ：RadioFoundry 的码表在 0x700000，模式只有 FM/DMR
-            radioMode = "运行固件 · RadioFoundry";
+        if ("RadioFoundry".equals(prod) || "Mayhem".equals(prod) || "RF-fork".equals(prod)) {
+            // 区 9 那套都长一样，真身靠调试链路的 version 分：RadioFoundry 树的 fork（DM32Mayhem 等）也是
+            // 码表在 0x700000、FM/DMR 那套，只是各自多了自己的界面/应用
+            boolean mayhem = "Mayhem".equals(prod)
+                    || ("RF-fork".equals(prod) && "mayhem".equals(lastFlashedKey));
+            radioMode = mayhem ? "运行固件 · RadioFoundry · DM32Mayhem" : "运行固件 · RadioFoundry";
             chKind = 3; ofKind = OpenFw.KIND_RF;
             try { ofBase = RadioFoundry.detectBase(p, new StringBuilder()); }
             catch (Throwable ignored) { ofBase = RadioFoundry.DEFAULT_BASE; }
-            fwNow = "RadioFoundry 系" + (ver.isEmpty() ? "" : " " + ver)
+            fwNow = (mayhem ? "DM32Mayhem" : "RadioFoundry 系") + (ver.isEmpty() ? "" : " " + ver)
                     + (build.isEmpty() ? "" : "（" + build + "）");
-            radioDetail = odShown(od) + "\n\n调试链路报的是 repo=RadioFoundry，所以这是 RadioFoundry 系（不是 OpenDMR）。\n"
-                    + "码表在数据 flash 的 0x" + Integer.toHexString(ofBase) + "，模式 FM / DMR，"
-                    + "开机不用按键就能读写、也能在线升级。";
-            say("开放固件基座，调试链路报 RadioFoundry：码表基址 0x" + Integer.toHexString(ofBase));
+            String why = "Mayhem".equals(prod) ? "调试链路里带 mayhem 字样，所以这是 DM32Mayhem"
+                    : mayhem ? "调试链路没有 repo= 字段，认不出具体哪家 fork；按上次从 App 刷进去的镜像认作 DM32Mayhem"
+                    + "（刷过别家固件就点「重识别」，或按下面那行自己看）"
+                    : "RadioFoundry".equals(prod) ? "调试链路报的是 repo=RadioFoundry，所以这是 RadioFoundry 系"
+                    : "调试链路用的是 RadioFoundry 那套 version 字段（board=/preset=/features=），但没有 repo=："
+                    + "这是 RadioFoundry 树上的第三方 fork（DM32Mayhem、HK6B、dm32-zh 都是这样）";
+            radioDetail = odShown(od) + "\n\n" + why + "（不是 OpenDMR，不能按基址 0 读）。\n"
+                    + "码表在数据 flash 的 0x" + Integer.toHexString(ofBase) + "，开机不用按键就能读写、也能在线升级。"
+                    + (mayhem ? "\nDM32Mayhem 这一份没有 AMBE 语音编解码：FM 和分组照常，DMR 语音不出声是固件本身就没带。" : "");
+            say("开放固件基座，" + (mayhem ? "DM32Mayhem" : "RadioFoundry 系") + "：码表基址 0x" + Integer.toHexString(ofBase));
         } else {
             radioMode = "运行固件 · OpenDMR 系";
             chKind = 1; ofKind = OpenFw.KIND_OPENDMR;
@@ -2508,6 +2527,7 @@ public class MainActivity extends Activity {
         if (m.contains("更新模式")) return "更新模式（loader 在线）";
         if (m.contains("WaveX")) return "WaveX";
         if (m.contains("OpenDMR")) return "OpenDMR 系";
+        if (m.contains("Mayhem")) return "DM32Mayhem";
         if (m.contains("RadioFoundry")) return "RadioFoundry 系";
         if (m.contains("CPS")) return "原厂 / 中文优化";
         return m;
@@ -2535,20 +2555,30 @@ public class MainActivity extends Activity {
         try { kv = new DebugLink(p, 1200).version(); } catch (Throwable t) { return ""; }
         if (kv == null) return "";
         String l = kv.toLowerCase(java.util.Locale.US);
+        if (l.contains("mayhem")) return "Mayhem";
         if (l.contains("radiofoundry") || l.contains("rfoundry")) return "RadioFoundry";
         if (l.contains("opendmr")) return "OpenDMR";
+        // 第三方 fork（DM32Mayhem、HK6B、dm32-zh、NXDN…）都在 RadioFoundry 树上，version 里有 board=/preset= 这套字段，
+        // 但 repo= 那行不一定带：认不出具体哪家也算 RadioFoundry 系，绝不能当 OpenDMR 按基址 0 去读。
+        if (l.contains("board=") && (l.contains("preset=") || l.contains("features="))) return "RF-fork";
         return "";
     }
 
-    /** 族编号：0 原厂 / 1 OpenDMR / 2 WaveX / 3 RadioFoundry；-1 = 还没认出来（含更新模式）。 */
+    /** 族编号：0 原厂 / 1 OpenDMR / 2 WaveX / 3 RadioFoundry（含 DM32Mayhem 等 fork）；-1 = 还没认出来（含更新模式）。 */
     int famKind() {
         String m = radioMode == null ? "" : radioMode;
         if (m.isEmpty() || m.contains("更新模式")) return -1;
         if (m.contains("WaveX")) return 2;
         if (m.contains("OpenDMR")) return 1;
         if (m.contains("RadioFoundry")) return 3;
+        if (m.contains("Mayhem")) return 3;
         if (m.contains("CPS")) return 0;
         return -1;
+    }
+
+    /** 这台是不是 DM32Mayhem：码表、卫星、刷写全走 RadioFoundry 那套，只是界面和功能不一样。 */
+    boolean isMayhem() {
+        return radioMode != null && radioMode.contains("Mayhem");
     }
 
     /**
@@ -2667,10 +2697,12 @@ public class MainActivity extends Activity {
     /** 这一族在这一页能干什么、哪些区块绝对不碰。 */
     String famScope(String page) {
         int k = famKind();
+        String mh = isMayhem() ? "DM32Mayhem 是 RadioFoundry 树上的 fork：码表、卫星地址一模一样，只是界面换成 App 网格"
+                + "（SAME / OOK / MDC-1200 / P25 CC / APRS / RTTY），这份镜像没带 DMR 语音编解码。\n" : "";
         if ("备份".equals(page)) {
             if (k == 1) return "这一族：码表 32 KB 走区 1 / 区 2，程序区 1 MB 走 A5 5A，整片按芯片容量读。"
                     + "备份只读不写；写回只碰你选的那几段码表，引导和别的块不碰。";
-            if (k == 3) return "这一族：码表在数据 flash 基址 0x" + Integer.toHexString(ofBase) + "（自动探测），程序区 / 整片走 A5 5A。"
+            if (k == 3) return mh + "这一族：码表在数据 flash 基址 0x" + Integer.toHexString(ofBase) + "（自动探测），程序区 / 整片走 A5 5A。"
                     + "备份只读不写。";
             if (k == 2) return "这一族：信道区是 WaveX 自己的 48 扇区（WXC1），设置块单独读；"
                     + "整片和程序区没有它自己的快通道，只能试 CPS 慢通道，读不动就不硬来。";
@@ -2681,8 +2713,8 @@ public class MainActivity extends Activity {
         if ("电台".equals(page)) {
             if (k == 1) return "信道按 OpenGD77 码表（0x3790 起，之后每 128 条一个 bank）；"
                     + "卫星在数据区 0x20000 的块链（type=3、长 2520、最多 25 颗）。改一条信道只重写它那一页 4 KB。";
-            if (k == 3) return "码表基址 0x" + Integer.toHexString(ofBase) + "（自动探测），字段布局同 OpenGD77；"
-                    + "卫星同样走 A5 5A 的 0x26 命令。";
+            if (k == 3) return mh + "码表基址 0x" + Integer.toHexString(ofBase) + "（自动探测），字段布局同 OpenGD77；"
+                    + "卫星块在同一基址 +0x20000 的块链里。";
             if (k == 2) return "信道走 WaveX 自己的 WXC1（48 扇区），卫星用 WXTL（176 字节一条，最多 10 颗）。";
             if (k == 0) return "原厂固件：信道只能改名称、收发频率、收发亚音；没有 A5 5A 调试链路，"
                     + "卫星写不进去，只能刷一份带卫星库的镜像。";
@@ -2691,7 +2723,7 @@ public class MainActivity extends Activity {
         if ("信道".equals(page)) {
             if (k == 1) return "按 OpenGD77 码表：信道 1–128 在 0x3790，之后每 128 条一个 bank；"
                     + "联系人 +0x87620、接收组 +0x8D6A0、DTMF +0x2F88、区域 +0x8010。改一条只重写它所在的 4 KB 页。";
-            if (k == 3) return "码表基址 0x" + Integer.toHexString(ofBase) + "（自动探测），字段布局同 OpenGD77；"
+            if (k == 3) return mh + "码表基址 0x" + Integer.toHexString(ofBase) + "（自动探测），字段布局同 OpenGD77；"
                     + "改一条只重写它所在的 4 KB 页。";
             if (k == 2) return "走 WaveX 自己的 WXC1 信道区（48 扇区），字段按 WaveX 的表，不是 OpenGD77 那套。";
             if (k == 0) return "原厂码表只能改名称、收发频率、收发亚音；联系人 / 接收组 / DTMF / 区域这些表在原厂固件里不存在，这一页不显示。";
@@ -2700,7 +2732,9 @@ public class MainActivity extends Activity {
         if (k == 1) return "卫星走数据区 0x20000 的块链（type=3、长 2520、最多 25 颗），"
                 + "只写有变化的那几个 4 KB 扇区，写前自动把旧块存一份到 下载/DM32。";
         if (k == 2) return "WaveX 用 WXTL 扇区（176 字节一条，最多 10 颗）：写用 'U'，恢复自带表用 'V'。";
-        if (k == 0 || k == 3) return "这一族没有卫星写入通道（没有 A5 5A / 0x26），卫星只能靠刷带卫星库的镜像；"
+        if (k == 3) return mh + "卫星块在码表基址 +0x20000 的自定义数据块链里（和 OpenDMR 同一套）："
+                + "只写有变化的那几个 4 KB 扇区，写前把旧块存到 下载/DM32，写完回读核对。";
+        if (k == 0) return "这一族没有卫星写入通道（没有 A5 5A / 0x26），卫星只能靠刷带卫星库的镜像；"
                 + "这一页的写入按钮会留灰，点了也不会发命令。";
         return "还没认出族：认出来才知道卫星块在哪、能不能写。";
     }
@@ -4209,6 +4243,7 @@ public class MainActivity extends Activity {
         if ("zh".equals(f)) return "DM32 中文优化版（BI1BIF）";
         if ("nxdn".equals(f)) return "NXDN-P25-DM32";
         if ("wavex".equals(f)) return "WaveX";
+        if ("mayhem".equals(f)) return "DM32Mayhem（SarahRose）";
         return it.name;
     }
 
@@ -5107,6 +5142,7 @@ public class MainActivity extends Activity {
             }
             new Loader(p, Loader.DM32, cb, sigs()).flash(raw, nameOf(selFw));
             lastFlash = raw;
+            rememberFlashed(raw, picked != null ? "" : selFw);
             radioMode = "更新模式";
             radioDetail = "更新模式（刚写完，还没关机重开）";
             hint.post(() -> hint.setText("写完了：把电台关机再开一次（旋钮拧到底关，再开）就进新固件。"));
@@ -5131,6 +5167,16 @@ public class MainActivity extends Activity {
             try { closePort(); } catch (Throwable ignored) { }
             flashBusy = false;
         }
+    }
+
+    /** 记下这次刷进去的是哪一族：认不出具体 fork 时，族名按它说，不瞎猜也不装认得。 */
+    void rememberFlashed(byte[] raw, String id) {
+        try {
+            Firmware.Ident fit = id == null || id.isEmpty() ? Firmware.identify(raw) : Firmware.identOfCatalog(id);
+            lastFlashedKey = fit == null ? "" : fit.key;
+            getSharedPreferences("dm32", MODE_PRIVATE).edit().putString("lastFlashedKey", lastFlashedKey).apply();
+            if (!lastFlashedKey.isEmpty()) say("记下这次刷的是 " + lastFlashedKey + "，识别时按它认 fork");
+        } catch (Throwable ignored) { }
     }
 
     String nameOf(String id) {
@@ -5328,6 +5374,7 @@ public class MainActivity extends Activity {
                 Loader.sleep(300);
                 new SerialUpdate(p, bset, cb).update(raw, upd, false);
                 lastFlash = raw;
+                rememberFlashed(raw, picked != null ? "" : selFw);
                 radioMode = null;                 // 刷完是新固件，重新认一遍
                 chKind = 0;
                 refreshStatus();
@@ -11280,7 +11327,8 @@ public class MainActivity extends Activity {
     }
 
     void loadTle(Uri u) {
-        if (famKind() != 1 && famKind() != 2) {
+        // RadioFoundry / DM32Mayhem 的卫星块也是 OpenDMR 那套自定义数据块链（基址 +0x20000），一样能写
+        if (famKind() != 1 && famKind() != 2 && famKind() != 3) {
             say("这一族（" + famOf() + "）没有卫星写入通道，TLE 不解析。");
             return;
         }

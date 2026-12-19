@@ -48,6 +48,11 @@ public final class Remote {
         public String listUrl = "", listBoard = "dm32", listVariant = "";
         /** 在线站点数据：官方只发「预编译镜像 + site.json 里的版本信息」的（中文优化版）。 */
         public String siteUrl = "", siteKey = "", baseUrl = "";
+        /**
+         * 发布清单（rfoundry-release/1 那种 .json）：DM32Mayhem 官网把最新版的版本号、文件名、
+         * 大小、SHA-256 全写在 firmware/dm32mayhem.json 里，拉一次就知道有没有新版、该下哪个文件。
+         */
+        public String mfn = "";
         /** 这条是不是从在线清单里现拉出来的（界面据此显示「在线」）。 */
         public boolean live;
 
@@ -227,6 +232,7 @@ public final class Remote {
             it.siteUrl = str(e, "siteUrl");
             it.siteKey = str(e, "siteKey");
             it.baseUrl = str(e, "baseUrl");
+            it.mfn = str(e, "manifest");
             if (it.line.isEmpty()) it.line = it.family;
             // manual = 官方没发直链、也没挂网页，只能自己下好再导入；这种条目也得留在清单里
             if (!it.url.isEmpty() || !it.page.isEmpty() || "manual".equals(it.kind)) m.items.add(it);
@@ -344,6 +350,48 @@ public final class Remote {
     }
 
     /**
+     * 发布清单（DM32Mayhem 的 firmware/dm32mayhem.json，格式 rfoundry-release/1）：
+     * 顶层 version/git_time，image 里是 {file, size, sha256}。镜像路径相对清单所在目录。
+     */
+    static List<Item> fromManifest(Item it) throws IOException {
+        Object root = new Json(fetchText(it.mfn)).value();
+        if (!(root instanceof java.util.Map)) throw new IOException("镜像清单最外层不是对象");
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, Object> top = (java.util.Map<String, Object>) root;
+        String ver = str(top, "version");
+        String file = "", sha = "";
+        long size = 0;
+        Object img = top.get("image");
+        if (img instanceof java.util.Map) {
+            @SuppressWarnings("unchecked")
+            java.util.Map<String, Object> im = (java.util.Map<String, Object>) img;
+            file = str(im, "file");
+            sha = str(im, "sha256").toLowerCase();
+            size = num(im, "size");
+        }
+        if (file.isEmpty() || sha.isEmpty() || size <= 0) throw new IOException("镜像清单里没有 image.file / size / sha256");
+        String base = it.baseUrl;
+        if (base.isEmpty()) base = it.mfn.substring(0, it.mfn.lastIndexOf('/') + 1);
+        Item c = new Item();
+        c.id = it.id + (ver.isEmpty() ? "" : "-" + slug(ver));
+        c.name = it.name;
+        c.family = it.family;
+        c.line = it.line;
+        c.note = it.note;
+        c.page = it.page;
+        c.kind = "bin";
+        c.version = ver.isEmpty() ? it.version : ver;
+        c.date = dateOf(top.get("git_time"));
+        c.url = abs(base, file);
+        c.bytes = size;
+        c.sha256 = sha;
+        c.live = true;
+        List<Item> out = new ArrayList<>();
+        out.add(c);
+        return out;
+    }
+
+    /**
      * 把清单里「在线清单」那几条换成现拉到的具体版本。一家拉失败就只影响那一家：
      * 留着 catalog 里写死的那一份（url/size/sha 都在），照样能下、能刷。
      * 返回成功现拉到的家数。
@@ -384,6 +432,7 @@ public final class Remote {
                 try {
                     if (!it.listUrl.isEmpty()) got = fromReleases(it);
                     else if (!it.siteUrl.isEmpty()) got = fromSite(it);
+                    else if (!it.mfn.isEmpty()) got = fromManifest(it);
                 } catch (Exception e) {
                     last = e;
                     if (attempt == 0) {

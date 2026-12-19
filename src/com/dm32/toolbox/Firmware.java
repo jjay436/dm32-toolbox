@@ -114,6 +114,8 @@ public final class Firmware {
             // WaveX 排在 OpenDMR 前面：WaveX 镜像里可能带 OpenDMR 字样，而它的 WXC1 / ABCD 帧是独一份的
             {"wavex", "WaveX", "ABCD 帧，自己的 48 扇区信道区（WXC1）", "WXC1", "WaveRadio", "WAVEX", "WaveX"},
             {"opendmr", "OpenDMR 系", "区域 9 机型信息，OpenGD77 码表，基址 0", "va3bpf/OpenDMR", "OpenDMR", "opendmr"},
+            // DM32Mayhem 也是 RadioFoundry 树上的 fork，镜像里同样有 RadioFoundry 字样，必须排在它前面
+            {"mayhem", "DM32Mayhem", "App 网格（SAME / OOK / MDC-1200 / P25 CC / APRS / RTTY）+ 开机确认码；码表仍是 RadioFoundry 那套（基址 0x700000），这份镜像不含 DMR 语音编解码", "DM32Mayhem"},
             {"radiofoundry", "RadioFoundry", "调试链路 A5 5A，开放固件码表，基址 0x700000", "RadioFoundry/RadioFoundry", "rfoundry-debug", "The RadioFoundry Authors"},
             {"stock", "原厂 / 宝锋系", "原厂 CPS 布局（0x12 频道页）", "BFUV32", "BaoFeng"},
     };

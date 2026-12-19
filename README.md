@@ -2,11 +2,11 @@
 
 给 **DP570 / DM-32UV** 这类电台做本地工具的原生 Android App：识别电台、读写信道、刷各家开源固件、做备份与写回、写卫星库。纯 Java、不用 AndroidX，一个 Activity 跑完，装到手机插上写频线就能用。
 
-作者 **BD7MSL**。包名 `com.dm32.toolbox`，当前版本 2.20.12（versionCode 246），minSdk 21 / targetSdk 33。
+作者 **BD7MSL**。包名 `com.dm32.toolbox`，当前版本 2.20.13（versionCode 247），minSdk 21 / targetSdk 33。
 
 ## 能做什么
 
-- **认电台**：打开写频线就自动识别端口与固件族（OpenDMR 系、RadioFoundry、WaveX、官方 CPS 等），并显示固件版本。
+- **认电台**：打开写频线就自动识别端口与固件族（OpenDMR 系、RadioFoundry / DM32Mayhem 等 fork、WaveX、官方 CPS 等），并显示固件版本。
 - **刷固件**：内置官方包；开源固件走二级菜单（每家固件 → 该固件下的版本 / 功能分支），支持在线拉最新 bin、自定义直链、本机已有文件。刷前两道确认，程序区 / 整片写入前强制先备份。
 - **信道**：读码表、看列表、改名称与参数、写回；开放固件下另有联系人、接收组、DTMF、区域表、台站信息。
 - **卫星**：写 TLE 到电台的卫星库，支持离线自检。
@@ -48,6 +48,18 @@ bash build.sh    # 产出 dm32-native.apk
 本项目按作者自己的机器与电台调试，协议细节来自各家开源固件与网页刷写工具的源码（OpenDMR / RadioFoundry / WaveX / OpenGD77 系），刷机有变砖风险，动手前先备份。
 
 ## 更新日志（近期）
+
+- **2.20.13** 固件库多一家：**DM32Mayhem**（SarahRose 的 fork，RadioFoundry 树）。
+  ① 刷写页的清单里加了这一条：官网 `dm32mayhem.com` 的 `firmware/dm32mayhem.json` 是标准发布清单
+  （`rfoundry-release/1`），App 打开清单会读它拿最新版的版本号 / 大小 / SHA-256，下载后按 SHA-256 校验再问一次；
+  清单拉不到就用内置那一份（v26.23，496,408 字节）。
+  ② 镜像认亲加了 `DM32Mayhem` 签名，排在 RadioFoundry 前面，选好文件就告诉你「刷完是 App 网格 + 开机确认码，
+  码表仍按开放固件那套读，这份不带 DMR 语音编解码」。
+  ③ 识别这一侧修了一个真会读错地址的坑：DM32Mayhem / HK6B / dm32-zh 这类 fork 的调试链路 `version` 里
+  不一定有 `repo=RadioFoundry`，以前会被当成 OpenDMR 按基址 0 去读码表；现在只要有 `board=/preset=/features=`
+  就按 RadioFoundry 系处理，并用 `detectBase()` 探出实际基址（0x700000）。认出 Mayhem 时族名直接显示 DM32Mayhem。
+  ④ 顺手修了两处卫星：RadioFoundry / Mayhem 的「从 .tle 文件写入」原来被一句「这一族没有卫星通道」挡掉，
+  实际卫星块就在 `基址 + 0x20000`（和 OpenDMR 同一套），现在放行；卫星页的族说明也跟着改准了。
 
 - **2.20.12** 这一版按真机反馈修了四处「看着没反应 / 说了不算」：
   ① **码表有记忆了**（新增 `Cache.java`）：信道（连改了还没写的、标了待删的）、联系人、接收组、DTMF、区域，
