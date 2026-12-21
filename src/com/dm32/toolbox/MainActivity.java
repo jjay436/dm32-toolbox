@@ -77,6 +77,7 @@ public class MainActivity extends Activity {
     TextView verChip;          // 首页页头那行小版本号（点它开「关于」，2.20.59）
     LinearLayout busyBar;             // 顶在标题下面那条「正在读…」提示，不跟着页面滚
     TextView busyText;
+    TextView busyPct;
     ProgressBar busySpin;
     ProgressBar bar;
     ScrollView logScroll;
@@ -959,6 +960,12 @@ public class MainActivity extends Activity {
         busyText.setTextColor(Theme.acc());
         busyText.setPadding(dp(8), 0, dp(6), 0);
         busyBar.addView(busyText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        busyPct = new TextView(this);
+        busyPct.setTextSize(12);
+        busyPct.setTypeface(Typeface.MONOSPACE);
+        busyPct.setTextColor(Theme.acc());
+        busyPct.setVisibility(View.GONE);
+        busyBar.addView(busyPct);
         TextView busyTip = new TextView(this);
         busyTip.setText("看日志 \u203A");
         busyTip.setTextSize(11);
@@ -1177,9 +1184,26 @@ public class MainActivity extends Activity {
 
     /** 卫星那张卡的一句话状态。 */
     String satelliteLine() {
-        String l = "已勾 " + satCount() + " 颗 · 一次写入";
+        String l;
+        int wr = satWillWrite(), ck = satCount();
+        if (wr == 0 && ck > 0) l = "勾了 " + ck + " 颗 · 但手上还没星历";
+        else l = "已勾 " + wr + " 颗 · 一次写入";
         if (!satInRadio.isEmpty()) l += " · 电台里 " + satInRadio.size() + " 颗";
         return l + "\n拉星历 · 看这颗在不在天上";
+    }
+
+    /** 卫星上限那句话（卡二原来挂在这里，现在只给二级页用）。 */
+    String satCapNote() {
+        int fk = famKind();
+        if (satCap > 0) return "上限 " + satCap + " 颗 · 卫星协议 v" + satVer;
+        if (fk == 1 || fk == 3) return "这块能放 25 颗（卫星块 2520 字节 · 一条 100 字节）";
+        return "上限还没读 · 先按 10 颗算";
+    }
+
+    /** 卫星页只有顶部 segNote 一行状态：进度、结果都往这一行上写。 */
+    void satNote(String line) {
+        if (segNote == null || radioSeg != 1 || line == null) return;
+        segNote.setText(line);
     }
 
     void showTab(int i) { showTabFrom(i, 0); }
@@ -1217,7 +1241,7 @@ public class MainActivity extends Activity {
         }
         else if (i == 2 || i == 6 || i == 3) {
             // 6 = 老「码表页」、3 = 老「卫星页」：现在都并回电台页，只切分段
-            if (i == 6) radioSeg = 0;
+            if (i == 6 || i == 2) radioSeg = 0;
             if (i == 3) radioSeg = 1;
             tabChannels();
             autoFamForPage(2);
@@ -1623,6 +1647,41 @@ public class MainActivity extends Activity {
     /** iOS 行：左标题 17、右值 13 灰、末尾灰色 ›。act=null 时不可点、不显示箭头。 */
     LinearLayout addRow(LinearLayout card, String title, String value, Runnable act) {
         return addRow(card, title, value, act, true);
+    }
+
+    /**
+     * 2.23.22：一行里两个动作。「选文件」吸进「写进去」那一行 —— 左边点＝用手机里这份写，
+     * 右边「换一份」＝去挑/去下。这样字库页六行收成四行，选文件不再是独立的一步。
+     */
+    LinearLayout addRowPick(LinearLayout card, String title, String sub, String pickText,
+                            Runnable mainAct, Runnable pickAct) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(52));
+        row.setPadding(dp(16), dp(10), dp(16), dp(10));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(text(title, Theme.txt(), 16));
+        if (sub != null && !sub.isEmpty()) {
+            TextView sb = text(sub, Theme.sub2(), 12);
+            sb.setPadding(0, dp(3), 0, 0);
+            sb.setMaxLines(2);
+            sb.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(sb);
+        }
+        col.setOnClickListener(v -> { if (mainAct != null) mainAct.run(); });
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView pick = text(pickText, C_BLUE, 13);
+        pick.setPadding(dp(10), dp(4), dp(2), dp(4));
+        pick.setOnClickListener(v -> { if (pickAct != null) pickAct.run(); });
+        row.addView(pick);
+
+        if (card.getChildCount() > 0) card.addView(hairline());
+        card.addView(row);
+        return row;
     }
 
     /** arrow=false：行本身可点，但右边只留「ⓘ」，不再多一个箭头。 */
@@ -2163,14 +2222,45 @@ public class MainActivity extends Activity {
         runOnUiThread(() -> {
             if (busyBar == null) return;
             if (s != null && busyText != null) busyText.setText(s);
+            if (busySpin != null && !busySpin.isIndeterminate()) busySpin.setIndeterminate(true);
+            if (busyPct != null) busyPct.setVisibility(View.GONE);
             if (busyBar.getVisibility() != View.VISIBLE) busyBar.setVisibility(View.VISIBLE);
         });
     }
 
     void busyStep(String s) {
         if (s == null) return;
-        runOnUiThread(() -> { if (busyText != null && busyBar != null
-                && busyBar.getVisibility() == View.VISIBLE) busyText.setText(s); });
+        runOnUiThread(() -> {
+            if (busyText != null && busyBar != null && busyBar.getVisibility() == View.VISIBLE) busyText.setText(s);
+            // 说「第 N / M 条」这种没百分数的，圈回到转圈
+            if (busySpin != null && !busySpin.isIndeterminate()) busySpin.setIndeterminate(true);
+            if (busyPct != null) busyPct.setVisibility(View.GONE);
+        });
+    }
+
+    /** 2.23.24：带百分比的进度 —— 转圈变进度圈，右侧多一个「37%」。 */
+    void busyProg(String s, int done, int max) {
+        if (max <= 0) { busyStep(s); return; }
+        if (done < 0) done = 0;
+        if (done > max) done = max;
+        final int d = done, m = max;
+        runOnUiThread(() -> {
+            if (busyBar == null) return;
+            if (busyBar.getVisibility() != View.VISIBLE) busyBar.setVisibility(View.VISIBLE);
+            if (busyText != null && s != null) busyText.setText(s);
+            if (busySpin != null) {
+                if (busySpin.isIndeterminate()) {
+                    busySpin.setIndeterminate(false);
+                    busySpin.setMax(100);
+                }
+                busySpin.setProgress(Math.round(d * 100f / m));
+                busySpin.setVisibility(View.VISIBLE);
+            }
+            if (busyPct != null) {
+                busyPct.setVisibility(View.VISIBLE);
+                busyPct.setText(Math.round(d * 100f / m) + "%");
+            }
+        });
     }
 
     void busyHide() {
@@ -3010,7 +3100,7 @@ public class MainActivity extends Activity {
                 ofBase = base;
                 java.util.List<OpenFw.Ch> list = OpenFw.list(p, ofKind, ofBase,
                         (d, tot) -> {
-                            busyStep("正在读取信道 " + d + "/" + tot + " 条");
+                            busyProg("正在读取信道  " + d + " / " + tot + " 条", d, tot);
                             if (d % 8 == 0 || d == tot) say("  信道 " + d + "/" + tot);
                         });
                 fwNow = "RadioFoundry 系" + (rf == null || rf.trim().isEmpty() ? "" : " · " + oneLine(rf, 40));
@@ -3181,6 +3271,23 @@ public class MainActivity extends Activity {
     /** 这台是不是 DM32Mayhem：码表、卫星、刷写全走 RadioFoundry 那套，只是界面和功能不一样。 */
     boolean isMayhem() {
         return radioMode != null && radioMode.contains("Mayhem");
+    }
+
+    /**
+     * 2.23.15：功能门禁别认「还没识别」。
+     * 开机后 / 拔插线后 radioMode 是空的，这一刻点任何要族名的功能都会被当成「这一族不支持」，
+     * 明明插着是对的固件却被拒——所以门禁这里先现场问一趟，问出来再判。只在后台线程调。
+     */
+    int famKindLive(Port p) {
+        int fk = famKind();
+        if (fk >= 0 || p == null) return fk;
+        say("这台还没识别，先问一下电台是哪一族…");
+        try {
+            probeFamily(p);
+        } catch (Throwable t) {
+            say("现场识别没成：" + em(t));
+        }
+        return famKind();
     }
 
     /**
@@ -4744,6 +4851,14 @@ public class MainActivity extends Activity {
     boolean subBack;
     int backTo = 0;                   // 当前页是从哪一页点进来的（0 = 首页）
     /** 红线（开发规则 22.1）：功能主页面整页锁死，手指上滑画面不许动、不许出滚动条。 */
+    /** 二级页从锁死的一级页进来时，把纵向滚动放开（否则内容超屏也滚不动）。 */
+    void unlockScroll() {
+        if (pageScroll != null) {
+            pageScroll.lock = false;
+            pageScroll.setVerticalScrollBarEnabled(true);
+        }
+    }
+
     void lockPage() {
         if (pageScroll != null) {
             pageScroll.lock = true;
@@ -5269,11 +5384,13 @@ public class MainActivity extends Activity {
         fontOut.setPadding(0, dp(8), 0, 0);
         c.addView(fontOut);
         c.addView(button("① 读电台里的语言与字库（只读）", v -> fontRead()));
-        c.addView(button("② 写入中文字库 cjk.bin（3.95 MB，约 6 分钟）", v -> fontAsk("font")));
-        c.addView(button("③ 写入中文界面 zh.json（16 KB，几秒）", v -> fontAsk("lang")));
-        c.addView(button("④ 选字库 .bin（系统选择器 / 手机里直接挑）", v -> pickFontFile(1004)));
-        c.addView(button("⑤ 选语言 .json（系统选择器 / 手机里直接挑）", v -> pickFontFile(1005)));
-        c.addView(button("⑥ 只重建字库目录（字库本体已经在电台里时用）", v -> fontAsk("dir")));
+        // 2.23.22：②③ 把「选文件」吸进来（右边「换一份」），原 ④⑤ 两行撤掉
+        addRowPick(c, "② 写入中文字库 cjk.bin", fontLocalNote("cjk.bin", true),
+                "换一份", () -> fontAsk("font"), () -> pickFontFile(1004));
+        addRowPick(c, "③ 写入中文界面 zh.json", fontLocalNote("zh.json", false),
+                "换一份", () -> fontAsk("lang"), () -> pickFontFile(1005));
+        addRowPick(c, "④ 只重建字库目录", "字库本体已经在电台里、只差目录时用", "写",
+                () -> fontAsk("dir"), null);
         body.addView(c);
 
         LinearLayout c2 = cardH("写入期间要注意",
@@ -5930,6 +6047,18 @@ public class MainActivity extends Activity {
         return out;
     }
 
+    /** ②③ 行下面那行小字：手机里有没有这份、多大、什么时候下的。 */
+    String fontLocalNote(String file, boolean font) {
+        byte[] local = fontLocal(file);
+        if (local == null) {
+            return font ? "3.95 MB · 约 6 分钟 · 手机里还没有，点「换一份」挑或下"
+                    : "16 KB · 几秒 · 手机里还没有，点「换一份」挑或下";
+        }
+        File lf = fontFile(file);
+        String when = android.text.format.DateFormat.format("MM-dd HH:mm", lf.lastModified()).toString();
+        return Firmware.pretty(local.length) + (font ? " · 约 6 分钟" : " · 几秒") + " · 手机里这份 " + when;
+    }
+
     void pickFontFile(int req) {
         if (fontBusy) {
             say("正在写，等这一次完了再选");
@@ -6184,6 +6313,7 @@ public class MainActivity extends Activity {
                         : "从 opendmr-languages 仓库下 zh.json（连不上会自动走镜像），编成 16 KB 的语言槽，写进空槽（已经有 zh 就覆盖它）。\n\n"
                         + "十几秒就好。写之前会先看这一族是不是 OpenDMR。"))
                 .setNegativeButton("算了", null)
+                .setNeutralButton("手机里挑一份", (d, w) -> pickFontFile(dir ? 1004 : (font ? 1004 : 1005)))
                 .setPositiveButton("开始", (d, w) -> bg(() -> {
                     try {
                         fontSetOut("正在下载 " + file + "…");
@@ -6218,6 +6348,47 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    /**
+     * 2.23.15：字库区在不在，看实物不看族名。返回 null = 0x2A1000 有 DM32FNT1 或 0x2A0000 有 DM32FDIR，
+     * 这块语言区真在，可以写；否则返回一句「读到的是什么」，让人知道是选错族还是根本没这块。
+     */
+    String fontRegionWhy(Port p) {
+        String head, dir;
+        try {
+            DebugLink dl = new DebugLink(p, 4000);
+            dl.reloadLang();
+            head = fontHeadAt(dl, FontPack.FONT_ADDR);
+            dir = fontHeadAt(dl, FontPack.DIR_ADDR);
+        } catch (Throwable t) {
+            return "读 0x2A1000 没回应（" + em(t) + "）";
+        }
+        if (head.startsWith("DM32FNT1") || dir.startsWith("DM32FDIR")) return null;
+        return "0x" + Integer.toHexString(FontPack.FONT_ADDR).toUpperCase() + " 头是「" + show8(head)
+                + "」（要 DM32FNT1），0x" + Integer.toHexString(FontPack.DIR_ADDR).toUpperCase()
+                + " 头是「" + show8(dir) + "」（要 DM32FDIR）";
+    }
+
+    /** 读某个地址开头的 8 个字节，读不到返回空串。 */
+    String fontHeadAt(DebugLink dl, int addr) {
+        try {
+            byte[] b = dl.cpsReadBig(10, addr, 4096, 1);
+            if (b == null || b.length < 8) return "";
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 8; i++) {
+                int c = b[i] & 0xFF;
+                sb.append(c >= 0x20 && c <= 0x7E ? (char) c : '.');
+            }
+            return sb.toString();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    static String show8(String s) {
+        if (s == null || s.isEmpty()) return "读不到";
+        return s.replaceAll("\\.+$", "") + (s.endsWith(".") ? "…" : "");
+    }
+
     void fontWrite(final String kind, final byte[] data) {
         fontBusy = true;
         try {
@@ -6226,16 +6397,24 @@ public class MainActivity extends Activity {
                 noCable();
                 return;
             }
-            if (famKind() != 1) {
-                say("现在这台认到的是「" + famOf() + "」，不是 OpenDMR：字库区只对 OpenDMR 有效。");
-                fontSetOut("这一族没有语言/字库区（现在：" + famOf() + "）");
-                runOnUiThread(() -> textSheet("这一族用不上字库写入",
-                        "现在认到的是「" + famOf() + "」。\n\n"
-                                + "0x280000 那块语言/字库区是 OpenDMR 0.10.1 以后才有的：\n"
-                                + "· 中文优化版（RadioFoundry 树）字库编在固件里，刷完就有，不用写；\n"
-                                + "· 原厂、WaveX 没有这块空间。\n\n"
-                                + "电台一点都没动。"));
-                return;
+            int fk = famKindLive(p);
+            if (fk != 1) {
+                // 2.23.15：族名只是「按签名猜」，实物才是准。先读 0x2A1000 / 0x2A0000 的头，
+                // 真读到 DM32FNT1 / DM32FDIR 就说明语言区在，照写真话；读不到才拒，并把读到的原文说出来。
+                final String bad = fontRegionWhy(p);
+                if (bad != null) {
+                    say("字库区不在这台上：" + bad + "（族名：" + famOf() + "）");
+                    fontSetOut("这一族没有语言/字库区（" + famOf() + " · " + bad + "）");
+                    final String fam = famOf();
+                    runOnUiThread(() -> textSheet("这台没有语言 / 字库区",
+                            "族名：" + fam + "\n实测：" + bad + "\n\n"
+                                    + "0x280000 那块语言/字库区是 OpenDMR 0.10.1 以后才有的：\n"
+                                    + "· 中文优化版（RadioFoundry 树）字库编在固件里，刷完就有，不用写；\n"
+                                    + "· 原厂、WaveX 没有这块空间。\n\n"
+                                    + "电台一点都没动。"));
+                    return;
+                }
+                say("族名是「" + famOf() + "」，但 0x2A1000 上真读到了字库头，照写（实物为准）。");
             }
             DebugLink dl = new DebugLink(p, 6000);
             try {
@@ -12158,7 +12337,8 @@ public class MainActivity extends Activity {
             LinearLayout pr = new LinearLayout(this);
             pr.setOrientation(LinearLayout.HORIZONTAL);
             pr.setPadding(dp(16), 0, dp(16), dp(8));
-            Button pkSave = chip("打包存一份", v -> cpExport());
+            final int haveCh = ofList == null ? 0 : ofList.size();
+            Button pkSave = chip(haveCh > 0 ? "打包存一份 · " + haveCh + " 条" : "打包存一份 · 还没读", v -> cpExport());
             Button pkLoad = chip("导入一份", v -> cpImportPick());
             LinearLayout.LayoutParams pl1 = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -12484,9 +12664,10 @@ public class MainActivity extends Activity {
             if (chKind != 1 && chKind != 3) { say("先读一次信道表，确认固件族。"); return; }
             try {
                 busyShow("正在重读联系人……");
-                ctList = Cps.contacts(p, ofBase, (d, t) -> busyStep("联系人 " + d + "/" + t + " 字节"));
+                ctList = Cps.contacts(p, ofBase, (d, t) -> busyProg("正在读取联系人  " + d + " / " + t + " 字节", d, t));
                 saveCacheSoon();
                 say("联系人重读完成：" + ctList.size() + " 个");
+                readSatAprsAside(p);
                 runOnUiThread(() -> {
                     showContacts();
                     refreshStatus();
@@ -12562,9 +12743,11 @@ public class MainActivity extends Activity {
             taps.add(() -> editRxList(l));
             dels.add(() -> confirmDeleteRxList(l));
         }
-        pageDels = dels;      // 长按一条才有「删除这条」，底栏仍然是空的
-        openListPage("接收组", "点一组改名字和成员 · 8 个槽", rows, taps, null, false,
-                null, null, null, "重读", this::rereadRxNow);
+        pageDels = null;      // 2.23.10：删除走列表页自己的那套（底栏「选择」/长按「删除这条」）
+        pageAddLabel = "＋ 新增接收组";
+        pageSort = rlSort();
+        openListPage("接收组", "点一组改名字和成员 · 底栏新建 · 长按删", rows, taps, dels, false,
+                this::newRxList, null, null, "重读", this::rereadRxNow);
     }
 
     /** 删掉一整个接收组：计数清 0、记录清 0xFF，直接写电台（写之前把那一格所在扇区备一份）。 */
@@ -12693,9 +12876,11 @@ public class MainActivity extends Activity {
             taps.add(() -> editDtmf(d));
             dels.add(() -> confirmDeleteDtmf(d));
         }
-        pageDels = dels;
-        openListPage("DTMF 联系人", "点一个改名字 / 数码", rows, taps, null, false,
-                null, null, null, "重读", this::rereadDtmfNow);
+        pageDels = null;
+        pageAddLabel = "＋ 新增 DTMF";
+        pageSort = dtSort();
+        openListPage("DTMF 联系人", "点一个改名字 / 数码 · 底栏新建 · 长按删", rows, taps, dels, false,
+                this::newDtmf, null, null, "重读", this::rereadDtmfNow);
     }
 
     void rereadDtmfNow() {
@@ -12739,9 +12924,11 @@ public class MainActivity extends Activity {
             taps.add(() -> editZone(z));
             dels.add(() -> confirmDeleteZone(z));
         }
-        pageDels = dels;
-        openListPage("区域", "点一个改名字 / 成员", rows, taps, null, false,
-                null, null, null, "重读", this::rereadZoneNow);
+        pageDels = null;
+        pageAddLabel = "＋ 新增区域";
+        pageSort = znSort();
+        openListPage("区域", "点一个改名字 / 成员 · 底栏新建 · 长按删", rows, taps, dels, false,
+                this::newZone, null, null, "重读", this::rereadZoneNow);
     }
 
     void rereadZoneNow() {
@@ -12960,13 +13147,15 @@ public class MainActivity extends Activity {
         final int fk = famKind();
         final String[] names = fk == 0 || fk == 2
                 ? new String[]{"信道表"}
-                : new String[]{"信道表", "联系人", "接收组", "DTMF 联系人", "区域", "呼号 / DMR ID"};
+                : new String[]{"信道表", "联系人", "接收组", "DTMF 联系人", "区域", "呼号 / DMR ID",
+                        "卫星 + APRS"};
         final boolean[] sel = new boolean[names.length];
         for (int i = 0; i < sel.length; i++) sel[i] = true;
         multiPick("一键全读",
                 fk == 0 || fk == 2
                         ? "这版固件只有信道表可读，其它几张表它没有。"
-                        : "默认全勾。信道 60–80 秒，联系人十几秒；读完自动存一份，退出再进来不用重读。",
+                        : "默认全勾。信道 60–80 秒，联系人十几秒；「卫星 + APRS」会顺手把电台里那几颗卫星的"
+                        + " APRS 收发频率一起读出来（读的时候报第几颗）。读完自动存一份，退出再进来不用重读。",
                 names, sel, "先不读", "开始读", this::readAllRun);
     }
 
@@ -12976,9 +13165,10 @@ public class MainActivity extends Activity {
             if (p == null) { noCable(); return; }
             final java.util.List<String> ok = new java.util.ArrayList<>();
             final java.util.List<String> bad = new java.util.ArrayList<>();
+            final java.util.List<Satellite.InRadio>[] satBox = new java.util.List[1];
             busyShow("一键全读：先读信道表……");
             try {
-                doReadChannels();          // 它自己认族，再分派到 OpenDMR / RF / WaveX / 原厂
+                doReadChannels(ASIDE_SKIP); // 它自己认族；卫星下面单独读，别读两遍
             } catch (Throwable t) {
                 bad.add("信道表（" + t.getMessage() + "）");
             }
@@ -12993,14 +13183,14 @@ public class MainActivity extends Activity {
                 if (sel[1]) {
                     try {
                         busyStep("正在读联系人……");
-                        ctList = Cps.contacts(p, ofBase, (d, t) -> busyStep("联系人 " + d + "/" + t + " 字节"));
+                        ctList = Cps.contacts(p, ofBase, (d, t) -> busyProg("正在读取联系人  " + d + " / " + t + " 字节", d, t));
                         ok.add("联系人 " + ctList.size() + " 个");
                     } catch (Throwable t) { bad.add("联系人（" + t.getMessage() + "）"); }
                 }
                 if (sel[2]) {
                     try {
                         busyStep("正在读接收组……");
-                        rlList = Cps.rxLists(p, ofBase, (d, t) -> busyStep("接收组 第 " + d + "/" + t + " 条"));
+                        rlList = Cps.rxLists(p, ofBase, (d, t) -> busyProg("接收组  " + d + " / " + t + " 条", d, t));
                         ok.add("接收组 " + rlList.size() + " 个");
                     } catch (Throwable t) { bad.add("接收组（" + t.getMessage() + "）"); }
                 }
@@ -13026,10 +13216,23 @@ public class MainActivity extends Activity {
                                 + " / ID " + (userDmrId == 0 ? "（空）" : String.valueOf(userDmrId)));
                     } catch (Throwable t) { bad.add("呼号（" + t.getMessage() + "）"); }
                 }
+                // 2.23.23：卫星表顺手读 —— 每颗带 APRS 收/发（记录里 +60 / +64），读的时候报「第几颗」
+                if (sel.length > 6 && sel[6]) {
+                    try {
+                        busyStep("正在读卫星 + APRS……");
+                        satBox[0] = OpenDmr.satelliteList(p, OpenDmr.customBase(ofBase), (d, mx) ->
+                                busyProg("卫星 + APRS  " + d + " / " + mx + " 颗", d, mx));
+                        int withAprs = 0;
+                        for (Satellite.InRadio r : satBox[0]) if (r.aprsRxHz > 0) withAprs++;
+                        ok.add("卫星 " + satBox[0].size() + " 颗"
+                                + (withAprs > 0 ? "（" + withAprs + " 颗带 APRS 频率）" : "（都没填 APRS）"));
+                    } catch (Throwable t) { bad.add("卫星 + APRS（" + t.getMessage() + "）"); }
+                }
             }
             releaseRadio();
             saveCacheSoon();
             runOnUiThread(() -> {
+                if (satBox[0] != null) satApplyInRadio(satBox[0]);
                 renderChannels();
                 showContacts();
                 showRxLists();
@@ -13230,12 +13433,15 @@ public class MainActivity extends Activity {
      * · 其它 → 旧的 .dm32p 信道包，还照旧能吃，老用户的包不白存。
      */
     void cpExport() {
-        if (chKind != 1 && chKind != 3) {
-            say("打包只对开放固件有意义：先刷成 OpenDMR / RadioFoundry 并读一次信道。");
-            return;
-        }
+        // 2.23.15：不再按族名拦（原厂 / 中文优化版读到信道一样能打包）；没数据时也必须有可见反馈，
+        // 原来只在日志里说一句，点了按钮像没反应。
         if (ofList == null || ofList.isEmpty()) {
-            say("先「一键全读」或「① 读取信道表」，再来导出。");
+            say("这一页还没读到信道，先「一键全读」或者进信道表读一次。");
+            runOnUiThread(() -> textSheet("还导不了：手上 0 条信道",
+                    "打包是把 App 里已经读到的六张表写成 zip，现在一条信道都没有。\n\n"
+                            + "· 回上一层点「读电台」（或进「信道表」读一次）；\n"
+                            + "· 读完这里会变成「打包存一份 · 78 条信道」，点一下就把 6 张 csv 打进一个 zip。\n\n"
+                            + "存的位置：「下载/DM32/备份/」，文件名 DM32码表_日期_时间.zip。"));
             return;
         }
         bgLine("打电脑写频包", () -> {
@@ -13255,15 +13461,23 @@ public class MainActivity extends Activity {
                 final String where = save(nm, bo.toByteArray());
                 say("存到：" + where);
                 final int nch = p.ch.size(), nct = p.ct.size(), nzn = p.zn.size();
-                runOnUiThread(() -> lockEnd("打包完成", nch + " 条信道 · " + nct + " 联系人 · " + nzn + " 个区域",
-                        "文件：" + nm + "\n存到：" + where + "\n\n"
+                // 2.23.15：打包只是写手机里的文件、根本没碰串口，别用「读码表」那张锁卡（它把 ok 传 false，
+                // 顶上会冒出大红「✕ 没读成」，明明成了也像失败）。就一张普通结果卡。
+                runOnUiThread(() -> textSheet("打包完成 · " + nch + " 条信道",
+                        nch + " 条信道 · " + nct + " 联系人 · " + nzn + " 个区域\n"
+                                + "文件：" + nm + "\n存到：" + where + "\n\n"
                                 + "这个 zip 和电脑网页写频工具是同一个格式（6 张 csv：channels / contacts / zones / "
                                 + "rx-group-lists / dtmf-contacts / aprs），电脑那边直接导入；"
                                 + "手机上点这一页的「导入」选它，原样能回来。\n"
-                                + "这台不认的列（APRS / Tone Burst / DMO / Talker Alias / SFR …）是原样带过去的。",
-                        false, null));
+                                + "这台不认的列（APRS / Tone Burst / DMO / Talker Alias / SFR …）是原样带过去的。"));
+                say("打包好了：" + where);
             } catch (Throwable t) {
-                say("导出失败：" + t.getMessage());
+                final String msg = em(t);
+                say("导出失败：" + msg);
+                runOnUiThread(() -> textSheet("导出没成", "原因：" + msg + "\n\n"
+                        + "· 「文件太大 / 写不进去」是手机存储的「下载」目录不可写，换个存储位置再来；\n"
+                        + "· 别的错把这段发我，我照原文对着看。\n\n"
+                        + "App 里读到的码表还在，不用重新读电台，修好直接再点一次。"));
             }
         });
     }
@@ -13349,7 +13563,39 @@ public class MainActivity extends Activity {
                         + "\n核对一遍没问题，点「② 写入电台」统一写进去 —— 它会给新号位置位图，写完逐条回读。"));
     }
 
-    void doReadChannels() {
+    /** 2.23.24：读信道 / 联系人时顺手把卫星表一并读进来（每条里就带 APRS 收/发），全程报百分比。
+     *  用户要的是「点一次读电台，APRS 也一起回来」，不用再单独进卫星页读一遍。 */
+    void readSatAprsAside(Port p) {
+        if (p == null || satAside == ASIDE_SKIP) return;
+        final boolean talk = satAside == ASIDE_TALK;
+        try {
+            java.util.List<Satellite.InRadio> list = OpenDmr.satelliteList(p, OpenDmr.customBase(ofBase),
+                    (d, mx) -> busyProg("顺带读卫星 + APRS  " + d + " / " + mx + " 颗", d, mx));
+            if (list == null) return;
+            int withAprs = 0;
+            for (Satellite.InRadio r : list) if (r.aprsRxHz > 0 || r.aprsTxHz > 0) withAprs++;
+            final java.util.List<Satellite.InRadio> got = list;
+            runOnUiThread(() -> satApplyInRadio(got));
+            final String line = "顺带读了卫星表：" + list.size() + " 颗"
+                    + (withAprs > 0 ? "，其中 " + withAprs + " 颗带 APRS 收发频率" : "（都没填 APRS 频率）");
+            say(line);
+            if (talk) runOnUiThread(() -> toastLong(line));
+        } catch (Throwable t) {
+            String m = t.getMessage() == null ? String.valueOf(t) : t.getMessage();
+            // 全都试一下：读不到只记一条日志，不弹 toast（读信道本身是成功的）
+            say("顺带读卫星没成（不影响信道）：" + m);
+        }
+    }
+
+    void doReadChannels() { doReadChannels(ASIDE_TALK); }
+
+    void doReadChannels(int aside) {
+        int keep = satAside;
+        satAside = aside;
+        try { doReadChannelsOnce(); } finally { satAside = keep; }
+    }
+
+    void doReadChannelsOnce() {
         Port p = port != null ? port : cable();
         if (p == null) { say("先插线、允许 USB，再读。"); return; }
         if (radioMode != null && !radioMode.startsWith("运行固件")) {
@@ -13370,7 +13616,7 @@ public class MainActivity extends Activity {
                 byte[] img;
                 try {
                     img = WaveX.readImage(p, (d, tot) -> {
-                        busyStep("正在读取 WaveX 信道区 扇区 " + d + "/" + tot);
+                        busyProg("正在读取 WaveX 信道区 扇区 " + d + " / " + tot, d, tot);
                         say("  扇区 " + d + "/" + tot);
                     });
                 } catch (FlashError e) {
@@ -13391,6 +13637,7 @@ public class MainActivity extends Activity {
                 say("读出 " + wxList.size() + " 条信道，分区 " + wx.zones + " 个"
                         + (wx.readInto ? "（逐区读）" : "") );
                 renderChannels();
+                readSatAprsAside(p);
                 return;
             }
             String od = OpenDmr.probe(p);
@@ -13416,6 +13663,7 @@ public class MainActivity extends Activity {
                 ofList = list;
                 ofListKind = ofKind; ofListBase = ofBase;
                 cacheAt = 0;
+                readSatAprsAside(p);
                 if (!chDelList.isEmpty()) {
                     final int was = chDelList.size();
                     chDelList.clear();
@@ -13437,7 +13685,7 @@ public class MainActivity extends Activity {
             say("开始读信道区，共 " + ((Codeplug.PAGES_END - Codeplug.PAGES_START) / 1024) + " KB");
             final int[] tick = {0};
             byte[] flash = Codeplug.readAll(p, (done, total) -> {
-                busyStep("正在读取码表区 " + (done / 1024) + " / " + (total / 1024) + " KB");
+                busyProg("正在读取码表区  " + (done / 1024) + " / " + (total / 1024) + " KB", done, total);
                 if (++tick[0] % 4 == 0 || done >= total) say("  " + (done / 1024) + " / " + (total / 1024) + " KB");
             });
             if (flash.length < 0x2000) {
@@ -13459,6 +13707,7 @@ public class MainActivity extends Activity {
             refreshStatus();
             say("频道块在 0x" + Integer.toHexString(t.pageAddr) + "，解析出 " + t.channels.size() + " 条信道");
             renderChannels();
+            readSatAprsAside(p);
         } catch (FlashError e) {
             say(e.getMessage());
         } catch (Throwable t) {
@@ -14043,7 +14292,7 @@ public class MainActivity extends Activity {
         top.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView no = new TextView(this);
-        no.setText(f[0] == null || slot ? "" : f[0]);   // 2.22.9：空槽行不显示号，免得看着像「第 1 条」
+        no.setText(f[0] == null ? "" : f[0]);   // 2.23.11：空槽行也显示号（最后一条的下一号），不再空着
         no.setTextSize(11);
         no.setTextColor(Theme.sub3());
         no.setTypeface(Typeface.MONOSPACE);
@@ -14064,17 +14313,12 @@ public class MainActivity extends Activity {
         if (!mode.isEmpty()) top.addView(modePill(mode, digital));
 
         final boolean canSel = rowDelTaps != null && i < rowDelTaps.size() && rowDelTaps.get(i) != null;
+        if (canSel && !slot) {      // 2.23.10：点序号 = 一次挪到位（不用一格一格点箭头）
+            no.setPadding(0, dp(5), 0, dp(5));
+            no.setOnClickListener(v -> moveChTo(i));
+        }
         if (canSel) {
-            // 2.23.6：行尾「≡ 拖动」换成两个实体箭头 —— 点一下挪一位，不跟手、不误触
-            LinearLayout mv = new LinearLayout(this);
-            mv.setOrientation(LinearLayout.VERTICAL);
-            mv.setPadding(dp(4), 0, 0, 0);
-            mv.setVisibility(selMode ? android.view.View.GONE : android.view.View.VISIBLE);
-            mv.addView(mvArrow("\u25B2", i, -1), new LinearLayout.LayoutParams(dp(38), dp(30)));
-            mv.addView(mvArrow("\u25BC", i, 1), new LinearLayout.LayoutParams(dp(38), dp(30)));
-            top.addView(mv);
-            selX.put(i, mv);
-
+            // 2.23.13：行尾 ▲▼ 去掉 —— 排序只留「按住整行举起再滑」
             TextView dot = text(selSet.contains(i) ? "\u25CF" : "\u25CB",
                     selSet.contains(i) ? C_BLUE : Theme.sub3(), 14);
             dot.setGravity(Gravity.CENTER);
@@ -14139,17 +14383,121 @@ public class MainActivity extends Activity {
         return box;
     }
 
-    /** 2.23.6：行尾的一个小箭头，点一下这一行上/下挪一位。 */
-    TextView mvArrow(String glyph, final int i, final int dir) {
-        TextView b = new TextView(this);
+    /**
+     * 2.23.11：行尾箭头 —— 短按挪一位；按住 0.42 秒起飞，连着一格一格挪，越挪越快（A 按住连挪）。
+     * 连挪期间只改 ofList 里的次序、不重画（重画会把按着的那根手指打断），
+     * 松手那一下才重编号 + 重画一次，中间靠浮动小条报「已挪 N 位」。
+     */
+    TextView mvArrow(final String glyph, final int i, final int dir) {
+        final TextView b = new TextView(this);
         b.setText(glyph);
         b.setTextSize(13);
         b.setTextColor(Theme.acc());
         b.setGravity(Gravity.CENTER);
         b.setBackground(round(Theme.inner(), 6));
         b.setPadding(0, 0, 0, 0);
-        b.setOnClickListener(v -> moveChOne(i, dir));
+        final ArrowRun[] run = new ArrowRun[1];
+        final Runnable kick = new Runnable() {
+            public void run() {
+                ArrowRun r = new ArrowRun(b, i, dir);
+                run[0] = r;
+                r.run();
+            }
+        };
+        b.setOnTouchListener(new android.view.View.OnTouchListener() {
+            public boolean onTouch(android.view.View v, android.view.MotionEvent e) {
+                int a = e.getAction();
+                if (a == android.view.MotionEvent.ACTION_DOWN) {
+                    v.setPressed(true);
+                    v.postDelayed(kick, 420);
+                    return true;
+                }
+                if (a == android.view.MotionEvent.ACTION_UP) {
+                    v.setPressed(false);
+                    v.removeCallbacks(kick);
+                    ArrowRun r = run[0];
+                    if (r != null) {
+                        run[0] = null;
+                        r.dead = true;
+                        v.removeCallbacks(r);
+                        hideTickPill();
+                        if (r.moved > 0) finishOrder();
+                    } else {
+                        moveChOne(i, dir);
+                    }
+                    return true;
+                }
+                if (a == android.view.MotionEvent.ACTION_CANCEL) {
+                    v.setPressed(false);
+                    v.removeCallbacks(kick);
+                    ArrowRun r = run[0];
+                    if (r != null) {
+                        run[0] = null;
+                        r.dead = true;
+                        v.removeCallbacks(r);
+                        hideTickPill();
+                        if (r.moved > 0) finishOrder();
+                    }
+                    return true;
+                }
+                return false;
+            }
+        });
         return b;
+    }
+
+    /** 连挪的节拍器：挪 → 报数 → 再排下一次，间隔 240/130/70 毫秒逐级加速。 */
+    final class ArrowRun implements Runnable {
+        final android.view.View host;
+        final int row, dir;
+        int moved;
+        boolean dead;
+
+        ArrowRun(android.view.View host, int row, int dir) {
+            this.host = host;
+            this.row = row;
+            this.dir = dir;
+        }
+
+        public void run() {
+            if (dead) return;
+            if (!moveChOneQuiet(row, dir)) { dead = true; return; }
+            moved++;
+            showTickPill(dir, moved);
+            host.postDelayed(this, moved < 3 ? 240 : (moved < 8 ? 130 : 70));
+        }
+    }
+
+    /** 连挪结束：按新顺序重编号、标待写、重画一次（顺带把 toast 打出来）。 */
+    void finishOrder() {
+        hideTickPill();
+        if (ofList != null && !ofList.isEmpty()) applyChannelOrder(new java.util.ArrayList<>(ofList));
+    }
+
+    TextView tickPill;
+
+    void showTickPill(int dir, int n) {
+        if (pageOverlay == null) return;
+        if (tickPill == null) {
+            tickPill = new TextView(this);
+            tickPill.setTextSize(13);
+            tickPill.setTypeface(Typeface.DEFAULT_BOLD);
+            tickPill.setTextColor(0xFFFFFFFF);
+            tickPill.setGravity(Gravity.CENTER);
+            tickPill.setBackground(round(0xE61C1C1E, 14));
+            tickPill.setPadding(dp(16), dp(9), dp(16), dp(9));
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+            lp.bottomMargin = dp(84);
+            pageOverlay.addView(tickPill, lp);
+        }
+        tickPill.setText((dir < 0 ? "\u25B2 连挪中" : "\u25BC 连挪中") + " · 已挪 " + n + " 位 · 松手就停");
+        tickPill.setVisibility(android.view.View.VISIBLE);
+    }
+
+    void hideTickPill() {
+        if (tickPill != null) tickPill.setVisibility(android.view.View.GONE);
     }
 
     /**
@@ -14157,17 +14505,112 @@ public class MainActivity extends Activity {
      * 还是老规矩：点 ② 写入电台才真进电台。拖动手势整条下线。
      */
     void moveChOne(int row, int dir) {
+        if (moveChOneQuiet(row, dir)) {
+            applyChannelOrder(new java.util.ArrayList<>(ofList));
+            return;
+        }
         if (ofList == null || chRowChs == null || row < 0 || row >= chRowChs.size()) return;
         OpenFw.Ch c = chRowChs.get(row);
         if (c == null) { say("空槽行不参与排序。"); return; }
         int at = ofList.indexOf(c);
         if (at < 0) { say("这份表和列表对不上，点右上「重读」再来。"); return; }
+        say(dir < 0 ? "已经在最上面了。" : "已经在最下面了。");
+    }
+
+    /** 只换 ofList 里的次序，不动界面、不发 toast —— 连挪时一次一次地调它。 */
+    boolean moveChOneQuiet(int row, int dir) {
+        if (ofList == null || chRowChs == null || row < 0 || row >= chRowChs.size()) return false;
+        OpenFw.Ch c = chRowChs.get(row);
+        if (c == null) return false;
+        int at = ofList.indexOf(c);
+        if (at < 0) return false;
         int to = at + dir;
         while (to >= 0 && to < ofList.size() && !(namedCh(ofList.get(to)) && ofList.get(to).number > 0)) to += dir;
-        if (to < 0 || to >= ofList.size()) { say(dir < 0 ? "已经在最上面了。" : "已经在最下面了。"); return; }
+        if (to < 0 || to >= ofList.size()) return false;
         ofList.set(at, ofList.get(to));
         ofList.set(to, c);
-        applyChannelOrder(new java.util.ArrayList<>(ofList));
+        return true;
+    }
+
+    /** 2.23.11：接收组 / DTMF / 区域 的行尾箭头 —— 点一下两格内容对调（直接写电台，不做连挪）。 */
+    TextView mvArrowClick(String glyph, final int i, final int dir) {
+        TextView b = new TextView(this);
+        b.setText(glyph);
+        b.setTextSize(13);
+        b.setTextColor(Theme.acc());
+        b.setGravity(Gravity.CENTER);
+        b.setBackground(round(Theme.inner(), 6));
+        b.setPadding(0, 0, 0, 0);
+        b.setOnClickListener(v -> { if (rowMoverNow != null) rowMoverNow.move(i, dir); });
+        return b;
+    }
+
+    /** 一行一条的那几页：行尾箭头的动作由进页时挂上来（没挂就没有箭头）。 */
+    interface RowMover {
+        void move(int i, int dir);
+    }
+
+    RowMover rowMover, rowMoverNow;
+    /** 底栏主按钮的字（一次一页，openListPage 取走就清空）。 */
+    String footAddText;
+
+    /** 对调两格内容前的统一入口：真道上写；这页要是能排序就走各自的 mover。 */
+    void sortStep(int i, int dir) {
+        if (rowMoverNow != null) rowMoverNow.move(i, dir);
+        else moveChOne(i, dir);
+    }
+
+    /**
+     * 2.23.10：一次挪到位 —— 点行尾序号（或长按条「挪到…」）填「第几位」，一步跳过去。
+     * 空槽行保持原位不参与编号，所以「第几位」只数有名字、有号的行。
+     */
+    void moveChTo(final int row) {
+        if (ofList == null || chRowChs == null || row < 0 || row >= chRowChs.size()) return;
+        final OpenFw.Ch c = chRowChs.get(row);
+        if (c == null || !namedCh(c) || c.number <= 0) { say("空槽行不参与排序。"); return; }
+        final java.util.List<Integer> named = new java.util.ArrayList<>();
+        for (int k = 0; k < ofList.size(); k++) {
+            OpenFw.Ch x = ofList.get(k);
+            if (namedCh(x) && x.number > 0) named.add(k);
+        }
+        final int cur = named.indexOf(ofList.indexOf(c)) + 1;
+        if (cur <= 0) { say("这份表和列表对不上，点右上「重读」再来。"); return; }
+        final int total = named.size();
+        if (total <= 1) { say("只有一条，没得挪。"); return; }
+        final EditText et = new EditText(this);
+        et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        et.setText(String.valueOf(cur));
+        et.setSelectAllOnFocus(true);
+        et.setHint("1\u2013" + total);
+        et.setTextColor(Theme.txt());
+        themed().setTitle("挪到第几位？")
+                .setMessage("「" + c.name.trim() + "」现在第 " + cur + " 位，共 " + total + " 位。\n"
+                        + "填 1 就是放到最上面，填 " + total + " 就是放到最下面。")
+                .setView(et)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("挪过去", (d, w) -> {
+                    int p;
+                    try { p = Integer.parseInt(et.getText().toString().trim()); }
+                    catch (NumberFormatException e) { say("要填数字。"); return; }
+                    if (p < 1 || p > total) { say("只能填 1\u2013" + total + "。"); return; }
+                    if (p == cur) return;
+                    moveChToPos(p, named, c);
+                })
+                .show();
+    }
+
+    /** 把 c 插到第 p 位（只数有名字的行），空槽行原位不动。 */
+    void moveChToPos(int p, java.util.List<Integer> named, OpenFw.Ch c) {
+        java.util.List<OpenFw.Ch> order = new java.util.ArrayList<>();
+        for (int k : named) order.add(ofList.get(k));
+        order.remove(c);
+        order.add(p - 1, c);
+        java.util.List<OpenFw.Ch> out = new java.util.ArrayList<>();
+        int n = 0;
+        for (OpenFw.Ch x : ofList) {
+            out.add((namedCh(x) && x.number > 0) ? order.get(n++) : x);
+        }
+        applyChannelOrder(out);
     }
 
     /** 模式小胶囊：数字模式浅蓝底蓝字、模拟灰底灰字，和六格那套同一副形。 */
@@ -14323,11 +14766,7 @@ public class MainActivity extends Activity {
     void rowHold(final TextView tv, final View row, final int i, final Runnable tap, final boolean canSel) {
         if (tv == null) return;
         tv.setLongClickable(true);
-        tv.setOnLongClickListener(v -> {
-            rowBarFor(row, i);
-            liftArm(row);
-            return true;
-        });
+        tv.setOnLongClickListener(v -> true);   // 2.23.13：行条取消，长按统一由整行接管
         tv.setOnClickListener(v -> rowClick(i, tap, canSel));
         tv.setOnTouchListener((v, e) -> liftTouch(v, e));
     }
@@ -14352,9 +14791,12 @@ public class MainActivity extends Activity {
         target.setClickable(true);
         target.setLongClickable(false);
         target.setOnClickListener(null);
+        // 2.23.13：整行退出无障碍文本树 —— 顺手压掉 MIUI「文本识别」长按弹层
+        target.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         target.setOnTouchListener((v, e) -> {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN: {
+                    android.util.Log.i("dm32lp", "down raw=" + e.getRawY() + " cls=" + v.getClass().getSimpleName());
                     hpDead = false;
                     hpFired = false;
                     lpRow = null;
@@ -14364,19 +14806,21 @@ public class MainActivity extends Activity {
                     hpTarget = v;
                     final View rv = row;
                     final int idx = i;
+                    dgbArmRaw = e.getRawY();
                     hpTask = new Runnable() {
                         public void run() {
+                            android.util.Log.i("dm32lp", "fire hpDead=" + hpDead);
                             if (hpDead) return;
                             hpFired = true;
-                            rowBarFor(rv, idx);   // 2.23.6：只出条，不再「举起来拖」（换顺序改用行尾 ▲▼）
+                            holdToDrag(rv);       // 2.23.13：按住不动 0.38 秒 → 直接举起这条开始拖
                         }
                     };
                     v.postDelayed(hpTask, 380);
                     return true;                       // 自己吃掉 DOWN，系统就不会再判长按
                 }
                 case MotionEvent.ACTION_MOVE: {
-                    if (hpFired) return liftTouch(v, e);
-                    if (!hpDead && Math.abs(e.getRawY() - lpDownRaw) > dp(8)) dropHold(v);
+                    if (hpFired) return dgbOn ? dgbTouch(e) : liftTouch(v, e);
+                    if (!hpDead && Math.abs(e.getRawY() - lpDownRaw) > dp(8)) { android.util.Log.i("dm32lp", "move beyond slop -> dropHold"); dropHold(v); }
                     return hpFired;
                 }
                 case MotionEvent.ACTION_UP: {
@@ -14385,7 +14829,7 @@ public class MainActivity extends Activity {
                     hpFired = false;
                     hpTarget = null;
                     if (fired) {
-                        liftTouch(v, e);
+                        if (dgbOn) dgbTouch(e); else liftTouch(v, e);
                     } else if (!hpDead) {
                         rowClick(i, tap, canSel);
                     }
@@ -14394,11 +14838,12 @@ public class MainActivity extends Activity {
                 }
                 case MotionEvent.ACTION_CANCEL: {
                     if (hpTask != null) v.removeCallbacks(hpTask);
+                    android.util.Log.i("dm32lp", "cancel fired=" + hpFired);
                     boolean fired = hpFired;
                     hpFired = false;
                     hpTarget = null;
                     hpDead = false;
-                    if (fired) liftTouch(v, e);
+                    if (fired) { if (dgbOn) dgbTouch(e); else liftTouch(v, e); }
                     return true;
                 }
             }
@@ -14488,6 +14933,275 @@ public class MainActivity extends Activity {
     static boolean hasCh(java.util.List<OpenFw.Ch> l, OpenFw.Ch c) {
         for (OpenFw.Ch x : l) if (x == c) return true;
         return false;
+    }
+
+    // ------------------------------------------------ 2.23.12 滑动排序：举起一条，其余全锁
+
+    View dgbRow;                       // 被举起的那一条
+    View dgbMask;                      // 全屏透明遮罩：只让它收手势，其他行一律点不到
+    View dgbHud;
+    TextView dgbHudText;
+    boolean dgbOn;
+    int ctDragBase;                    // 四表分页时这一批行的起始序号
+    float dgbDownRaw;
+    int dgbFrom, dgbCur;
+    boolean dgbMoved;
+    final java.util.ArrayList<View> dgbRows = new java.util.ArrayList<>();
+
+    void dgbCollect() {
+        dgbRows.clear();
+        if (dragBox == null) return;
+        for (int i = 0; i < dragBox.getChildCount(); i++) {
+            View c = dragBox.getChildAt(i);
+            if (c.getTag() instanceof Integer) dgbRows.add(c);
+        }
+    }
+
+    FrameLayout dgbOverlay() {
+        View v = listHost;
+        // ScrollView 也是 FrameLayout 的子类，别把遮罩塞进滚动的那个容器
+        while (v != null && (!(v instanceof FrameLayout) || v instanceof android.widget.ScrollView)) {
+            android.view.ViewParent p = v.getParent();
+            v = p instanceof View ? (View) p : null;
+        }
+        return (FrameLayout) v;
+    }
+
+    /** 2.23.13：按住整行 0.38 秒 → 直接举起这一条，手指不抬就能接着滑。 */
+    float dgbArmRaw;
+
+    void holdToDrag(View row) {
+        android.util.Log.i("dm32lp", "holdToDrag rowNull=" + (row == null) + " boxNull=" + (dragBox == null) + " on=" + dgbOn);
+        if (dgbOn) return;
+        if (row == null || dragBox == null) return;
+        dragStart(row);
+        if (dgbOn) dgbDownRaw = dgbArmRaw;      // 之后落下来的 MOVE 从按下那一点算偏移
+        android.util.Log.i("dm32lp", "holdToDrag done on=" + dgbOn + " armRaw=" + dgbArmRaw + " from=" + dgbFrom);
+    }
+
+    /** 只记账的触摸监听：记按下的纵向位置；举起之后把 MOVE / UP 全转给拖动。 */
+    void dgbArmRow(final View row) {
+        row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        // 2.23.14：自己数 0.42 秒，不信系统长按 —— 子控件抢长按、ScrollView 拦截都不影响举起来
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        final Runnable[] hp = new Runnable[1];
+        row.setOnTouchListener((v, e) -> {
+            if (dgbOn && dgbRow == row) return dgbTouch(e);
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    dgbArmRaw = e.getRawY();
+                    hp[0] = () -> {
+                        if (!dgbOn && row.isShown()) holdToDrag(row);
+                    };
+                    h.postDelayed(hp[0], 420);
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (hp[0] != null && Math.abs(e.getRawY() - dgbArmRaw) > dp(10))
+                        h.removeCallbacks(hp[0]);
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (hp[0] != null) h.removeCallbacks(hp[0]);
+                    break;
+            }
+            return false;
+        });
+    }
+
+    /** 行条里点「≡ 拖」：这一条举起来跟手，别的行变灰、点都点不到。 */
+    void dragStart(final View row) {
+        android.util.Log.i("dm32lp", "dragStart row=" + (row != null) + " box=" + (dragBox != null) + " ok=" + dgbRowsOk());
+        if (row == null || dragBox == null || !dgbRowsOk()) return;
+        rowBarGone();
+        dgbCollect();
+        dgbFrom = dgbRows.indexOf(row);
+        if (dgbFrom < 0) return;
+        FrameLayout ov = dgbOverlay();
+        android.util.Log.i("dm32lp", "dragStart overlay=" + (ov != null) + " from=" + dgbFrom + " n=" + dgbRows.size());
+        if (ov == null) return;
+        dgbRow = row;
+        dgbCur = dgbFrom;
+        dgbOn = true;
+        dgbMoved = false;
+        dgbDownRaw = -1;
+        if (dragBox != null) dragBox.requestDisallowInterceptTouchEvent(true);
+        for (View v : dgbRows) {
+            if (v == row) continue;
+            v.setAlpha(0.3f);
+            v.setEnabled(false);
+        }
+        row.setElevation(dp(6));
+        row.setTranslationZ(dp(6));
+        row.setBackground(round(Theme.card(), 12));
+        // 遮罩先加、hud 后加：后加的在上，hud 上那个「取消」才点得到
+        dgbMask = new View(this);
+        dgbMask.setClickable(true);
+        dgbMask.setOnTouchListener((v, e) -> dgbTouch(e));
+        ov.addView(dgbMask, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout hud = new LinearLayout(this);
+        hud.setOrientation(LinearLayout.HORIZONTAL);
+        hud.setGravity(Gravity.CENTER_VERTICAL);
+        hud.setBackground(round(0xF21C1C1E, 12));
+        hud.setPadding(dp(14), dp(9), dp(8), dp(9));
+        dgbHudText = text("", 0xFFFFFFFF, 12);
+        dgbHudText.setTypeface(Typeface.DEFAULT_BOLD);
+        dgbHudText.setSingleLine(true);
+        dgbHudText.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        hud.addView(dgbHudText, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView cx = text("取消", 0xFFFFFFFF, 12);
+        cx.setPadding(dp(12), dp(3), dp(6), dp(3));
+        cx.setOnClickListener(v -> dragCancel());
+        hud.addView(cx);
+        FrameLayout.LayoutParams hl = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hl.setMargins(dp(12), 0, dp(12), dp(92));   // 2.23.13：黑条挪到底栏上方，不再压标题
+        hl.gravity = Gravity.BOTTOM;
+        ov.addView(hud, hl);
+        dgbHud = hud;
+        dgbHudUpdate();
+        say("这条举起来了：上下滑，别的行锁住；松手才落位。");
+    }
+
+    boolean dgbRowsOk() {
+        if (listIsChan) return ofList != null && !ofList.isEmpty();
+        return curSort != null && curSort.size() > 1;
+    }
+
+    void dgbHudUpdate() {
+        if (dgbHudText == null) return;
+        int n = (!listIsChan && curSort != null) ? curSort.size() : dgbRows.size();
+        dgbHudText.setText(dgbCur == dgbFrom
+                ? ("\u2261 按住这条上下滑 · 共 " + n + " 条 · 松手才保存")
+                : ("\u2261 第 " + (dgbFrom + 1) + " 位 \u2192 第 " + (dgbCur + 1) + " 位 · 松手保存"));
+    }
+
+    boolean dgbTouch(MotionEvent e) {
+        if (!dgbOn || dgbRow == null) return false;
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN: {
+                int[] l = new int[2];
+                dgbRow.getLocationOnScreen(l);
+                float y = e.getRawY();
+                dgbMoved = false;
+                if (y < l[1] || y > l[1] + dgbRow.getHeight()) {
+                    dgbDownRaw = -1;
+                    dragCancel();             // 按在别处 = 不拖了
+                    return true;
+                }
+                dgbDownRaw = y;
+                return true;
+            }
+            case MotionEvent.ACTION_MOVE: {
+                if (dgbDownRaw < 0) return true;
+                float off = e.getRawY() - dgbDownRaw;
+                if (!dgbMoved && Math.abs(off) < dp(8)) return true;
+                dgbMoved = true;
+                dgbRow.setTranslationY(off);
+                dgbRecalc();
+                return true;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL: {
+                if (dgbDownRaw < 0) return true;
+                boolean moved = dgbMoved;
+                dgbDownRaw = -1;
+                if (!moved) { dragCancel(); return true; }   // 只点了一下，不动顺序
+                dragDrop();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 手指拖到哪：越过邻行中线就换一格，其余行整体让开一格（只改绘制偏移，不动顺序）。 */
+    void dgbRecalc() {
+        if (dgbRow == null) return;
+        float h = dgbRow.getHeight();
+        if (h <= 0) return;
+        int n = dgbRows.size();
+        float c = dgbRow.getTop() + h / 2f + dgbRow.getTranslationY();
+        while (dgbCur < n - 1) {
+            View nx = dgbRows.get(dgbCur + 1);
+            if (c > nx.getTop() + nx.getHeight() / 2f) dgbCur++; else break;
+        }
+        while (dgbCur > 0) {
+            View pv = dgbRows.get(dgbCur - 1);
+            if (c < pv.getTop() + pv.getHeight() / 2f) dgbCur--; else break;
+        }
+        for (int j = 0; j < n; j++) {
+            View r = dgbRows.get(j);
+            if (r == dgbRow) continue;
+            float t = 0;
+            if (dgbCur > dgbFrom && j > dgbFrom && j <= dgbCur) t = -h;
+            else if (dgbCur < dgbFrom && j >= dgbCur && j < dgbFrom) t = h;
+            r.setTranslationY(t);
+        }
+        dgbHudUpdate();
+    }
+
+    /** 按「拖完之后谁排第几」抄一份信道（空槽行不在 dragRowCh 里，自然被跳过）。 */
+    java.util.List<OpenFw.Ch> dgbVirtualChs() {
+        java.util.ArrayList<View> ord = new java.util.ArrayList<>(dgbRows);
+        if (dgbRow != null && ord.remove(dgbRow))
+            ord.add(Math.max(0, Math.min(dgbCur, ord.size())), dgbRow);
+        java.util.List<OpenFw.Ch> seq = new java.util.ArrayList<>();
+        for (View v : ord) {
+            OpenFw.Ch c = dragRowCh.get(v);
+            if (c != null) seq.add(c);
+        }
+        return seq;
+    }
+
+    void dragDrop() {
+        final int from = dgbFrom, to = dgbCur;
+        final boolean chan = listIsChan;
+        final RowSort st = curSort;
+        if (dgbRow != null) dgbRow.setTranslationY(0);
+        if (to == from) { dragCancel(); return; }
+        java.util.List<OpenFw.Ch> seq = chan ? dgbVirtualChs() : null;
+        dgbTeardown();
+        if (chan) {
+            if (seq != null && seq.size() > 1) dragCommitOrderOf(seq);
+        } else if (st != null) {
+            st.jump(ctDragBase + from, ctDragBase + to + 1);
+            st.done();
+        }
+    }
+
+    void dgbTeardown() {
+        if (dragBox != null) dragBox.requestDisallowInterceptTouchEvent(false);
+        if (dgbMask != null) {
+            ViewGroup gp = (ViewGroup) dgbMask.getParent();
+            if (gp != null) gp.removeView(dgbMask);
+            dgbMask = null;
+        }
+        if (dgbHud != null) {
+            ViewGroup gp = (ViewGroup) dgbHud.getParent();
+            if (gp != null) gp.removeView(dgbHud);
+            dgbHud = null;
+        }
+        for (View v : dgbRows) {
+            v.setAlpha(1f);
+            v.setEnabled(true);
+            v.setTranslationY(0);
+        }
+        if (dgbRow != null) {
+            dgbRow.setElevation(0);
+            dgbRow.setTranslationZ(0);
+            dgbRow.setBackground(null);
+            dgbRow = null;
+        }
+        dgbHudText = null;
+        dgbOn = false;
+        dgbMoved = false;
+        dgbDownRaw = -1;
+    }
+
+    void dragCancel() {
+        dgbTeardown();
+        say("没改顺序。");
     }
 
     /**
@@ -14676,6 +15390,11 @@ public class MainActivity extends Activity {
         if (wrapRoot == null) return;
         closePage();
         pageTitleNow = title;
+        final String addLabel = pageAddLabel != null ? pageAddLabel
+                : (chan ? "＋ 新增信道" : "＋ 新增");
+        pageAddLabel = null;
+        curSort = pageSort;
+        pageSort = null;
         final FrameLayout ov = new FrameLayout(this);
         ov.setBackgroundColor(0xE60A0C10);
         ov.setClickable(true);
@@ -14812,6 +15531,8 @@ public class MainActivity extends Activity {
         panel.addView(foot, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        listIsChan = chan;      // 2.23.10：信道表那套走 ofList
+        listSortable = chan || curSort != null;   // 2.23.11：这几个表也能排（按住连挪 + 挪到…）
         final boolean canSel = delSrc != null;
         final int selTotal = canSel ? countDel(delSrc) : 0;
         final Runnable[] footRender = new Runnable[1];
@@ -14839,7 +15560,7 @@ public class MainActivity extends Activity {
                 }
                 if (delSrc != null || chan || addAction != null) {
                     final Runnable add = addAction != null ? addAction : () -> newOfChannel(-1);
-                    TextView a = footBtn(chan ? "＋ 新增信道" : "＋ 新增", 0xFFFFFFFF, C_BLUE);
+                    TextView a = footBtn(addLabel, 0xFFFFFFFF, C_BLUE);
                     a.setTypeface(Typeface.DEFAULT_BOLD);
                     a.setOnClickListener(v -> add.run());
                     foot.addView(a, footLp(twoAct ? 0f : 1f));
@@ -14926,61 +15647,16 @@ public class MainActivity extends Activity {
     // ---- 2.23.0：列表里长按一条 → 行下插一条「选择 / 删除这条 / 完成」 ----------------------
     /** 行挂在哪个容器里（chChunk / ctChunk 画的那个 list）。 */
     LinearLayout listHost;
+    /** 2.23.10：当前这页是不是信道表（只有它排序有意义）。 */
+    boolean listIsChan;
+    boolean listSortable;
     /** 跟行号一一对应的删除动作（空槽 / 读歪的行是 null，就没有删除）。 */
     final java.util.List<Runnable> listDels = new java.util.ArrayList<>();
     /** 只给「长按一条」用、不进底栏多选的那几页（接收组 / DTMF / 区域）在这里塞一次。 */
     java.util.List<Runnable> pageDels;
+    /** 2.23.11：底栏那个「＋ 新增」按钮按页点名（接触组 / DTMF / 区域 各叫各的）。用过即清。 */
+    String pageAddLabel;
     LinearLayout rowBar;
-
-    /** 长按第 i 条：在它底下插操作条。删除只作用于这一条，不是整张表。 */
-    void rowBarFor(final View row, final int i) {
-        rowBarGone();
-        if (row == null || listHost == null) return;
-        if (listHost.indexOfChild(row) < 0) return;
-        if (i < 0 || i >= listDels.size() || listDels.get(i) == null) return;   // 空槽 / 读歪：没东西可删
-        final LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(14), dp(6), dp(10), dp(6));
-        bar.setBackgroundColor(Theme.inner());
-        TextView sel = microBtn("选择", Theme.acc(), 0xFFFFFFFF);
-        sel.setOnClickListener(v -> {
-            selMode = true;
-            selSet.clear();
-            selSet.add(i);
-            syncSel();
-            if (listFootRefresh != null) listFootRefresh.run();
-            rowBarGone();
-        });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = dp(8);
-        bar.addView(sel, lp);
-        TextView up = microBtn("\u25B2 上移", Theme.acc(), 0xFFFFFFFF);
-        up.setOnClickListener(v -> { rowBarGone(); moveChOne(i, -1); });
-        bar.addView(up, lp);
-        TextView dn = microBtn("\u25BC 下移", Theme.acc(), 0xFFFFFFFF);
-        dn.setOnClickListener(v -> { rowBarGone(); moveChOne(i, 1); });
-        bar.addView(dn, lp);
-        TextView del = microBtn("删除这条", 0xFFFFFFFF, C_RED);
-        del.setOnClickListener(v -> {
-            final Runnable act = listDels.get(i);
-            rowBarGone();
-            act.run();
-        });
-        bar.addView(del, lp);
-        TextView hint = text("一次挪一位 · 挪完点 ② 写入", Theme.sub2(), 11);
-        hint.setSingleLine(true);
-        hint.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        hint.setPadding(dp(8), 0, dp(8), 0);
-        bar.addView(hint, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView done = microBtn("完成", Theme.txt(), 0xFFFFFFFF);
-        done.setOnClickListener(v -> rowBarGone());
-        bar.addView(done);
-        int at = listHost.indexOfChild(row);
-        if (at >= 0) listHost.addView(bar, at + 1);
-        rowBar = bar;
-    }
 
     void rowBarGone() {
         if (rowBar != null) {
@@ -15054,6 +15730,8 @@ public class MainActivity extends Activity {
     /** 一行一整句的列表；dels 非空时行尾多一个红色 ✕（联系人删条目用）。 */
     void ctChunk(LinearLayout list, java.util.List<String[]> rows, java.util.List<Runnable> taps,
                  java.util.List<Runnable> dels, int[] from, TextView more) {
+        dragBox = list;                 // 2.23.13：这几张表的行也归这个容器，长按拖动要认它
+        ctDragBase = from[0];
         int end = Math.min(rows.size(), from[0] + 80);
         for (int i = from[0]; i < end; i++) {
             boolean zebra = i % 2 == 0;
@@ -15070,18 +15748,17 @@ public class MainActivity extends Activity {
                 only.addView(rt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 TextView ch = text("\u203a", Theme.sub3(), 15);
                 ch.setGravity(Gravity.CENTER);
+                // 2.23.13：行尾 ▲▼ 全去掉，排序只靠「按住一行举起再滑」
                 only.addView(ch, new LinearLayout.LayoutParams(dp(22), ViewGroup.LayoutParams.WRAP_CONTENT));
+                only.setTag(i);             // 2.23.13：行号，长按拖动按它认「哪条排第几」
                 only.setOnClickListener(v -> tap.run());
                 // 2.23.0：这几张表也有「删除这条」（长按出条），长按别交给系统文本识别
                 final int oi = i;
                 final View onlyV = only;
-                rt.setLongClickable(true);
-                rt.setOnLongClickListener(v -> {
-                    rowBarFor(onlyV, oi);
-                    return true;
-                });
+                // 2.23.14：子 TextView 不再抢长按（以前为了压文本识别抢过来，结果整行收不到长按）
+                dgbArmRow(onlyV);
                 only.setOnLongClickListener(v -> {
-                    rowBarFor(onlyV, oi);
+                    holdToDrag(onlyV);
                     return true;
                 });
                 list.addView(only, new LinearLayout.LayoutParams(
@@ -15108,11 +15785,14 @@ public class MainActivity extends Activity {
                 x.setGravity(Gravity.CENTER);
                 x.setLayoutParams(new LinearLayout.LayoutParams(dp(26), ViewGroup.LayoutParams.WRAP_CONTENT));
                 x.setVisibility(selMode ? android.view.View.GONE : android.view.View.VISIBLE);
+                // 2.23.13：行尾 ▲▼ 全去掉，排序只靠「按住一行举起再滑」
                 row.addView(x);
                 selX.put(i, x);
+                row.setTag(i);              // 2.23.13：行号，长按拖动按它认「哪条排第几」
                 row.setOnClickListener(v -> rowClick(idx, tap, true));
+                dgbArmRow(row);
                 row.setOnLongClickListener(v -> {
-                    rowBarFor(row, idx);
+                    holdToDrag(row);
                     return true;
                 });
                 list.addView(row, new LinearLayout.LayoutParams(
@@ -15180,12 +15860,14 @@ public class MainActivity extends Activity {
         java.util.List<String[]> gapRows = new java.util.ArrayList<>();
         java.util.List<Runnable> gapTaps = new java.util.ArrayList<>();
         int last = 0;
+        int mxNo = 0;
+        for (OpenFw.Ch c0 : ofList) if (c0.number > mxNo) mxNo = c0.number;
+        // 2.23.11：空槽不再按物理空位号画 —— 那样末尾会冒出一个「1」，看着像第 1 条。
+        // 只留一行「新建入口」，序号 = 现在最后一条的下一号，排序一变它跟着变。
+        gapRows.add(new String[]{String.valueOf(Math.min(1024, mxNo + 1)),
+                "（空槽 · 点这行新建）", "—", "—", "", "", "接在最后一条后面", ""});
+        gapTaps.add(() -> newOfChannel(-1));
         for (final OpenFw.Ch c : ofList) {
-            for (int g = last + 1; g < c.number; g++) {
-                final int slot = g;
-                gapRows.add(new String[]{String.valueOf(slot), "（空槽 · 点这行新建）", "—", "—", "", "", "", ""});
-                gapTaps.add(() -> newOfChannel(slot));
-            }
             last = c.number;
             if (c.bad) {
                 dels.add(null);
@@ -15507,7 +16189,7 @@ public class MainActivity extends Activity {
         int empties = 0;
         for (String[] f : rows) if (f[1] != null && f[1].startsWith("（空槽")) empties++;
         // 2.22.1：副标题只留一行（原来「…点一行看详情 · 待删 1 条」会折成两行把页面顶下去）
-        String sub = chDelList.isEmpty() ? "点行尾 \u25B2\u25BC 换顺序·挪完点 ② 写入"
+        String sub = chDelList.isEmpty() ? "按住一行往上/下拖·松手才落位"
                 : "待删 " + chDelList.size() + " 条\u00b7写入才真删";
         if (cacheAt > 0 && chDelList.isEmpty()) {
             sub = new java.text.SimpleDateFormat("MM-dd HH:mm", Locale.US)
@@ -15689,7 +16371,7 @@ public class MainActivity extends Activity {
                             cpTable.page.clone()));
                     Codeplug.writeBack(p, cpTable);
                     say("写入并回读校验通过：「" + name.getText() + "」 " + ft[0].getText() + " / " + ft[1].getText());
-                    doReadChannels();
+                    doReadChannels(ASIDE_QUIET);
                 } catch (FlashError e) {
                     say("写入失败：" + e.getMessage());
                 } catch (Throwable t) {
@@ -15724,6 +16406,8 @@ public class MainActivity extends Activity {
                 if (i >= 0 && i < ctRowCts.size() && ctRowCts.get(i) != null) pick.add(ctRowCts.get(i));
             if (!pick.isEmpty()) deleteContactsBatch(pick);
         };
+        pageAddLabel = "＋ 新增联系人";
+        pageSort = ctSort();
         openListPage("联系人表", "点一个人看详情", rows, taps, dels, false,
                 this::newContact, null, bulk, "重读", this::rereadCtNow);
     }
@@ -16256,6 +16940,31 @@ public class MainActivity extends Activity {
         sizeDialog(d);
     }
 
+    /** 2.23.10：新建接收组 —— 先跟电台要一格空的，填完「写回电台」才真写。 */
+    void newRxList() {
+        if (ofBase <= 0) { say("先点「① 读取信道表」认出基站，再新建接收组。"); ensureChTable(this::newRxList); return; }
+        bgLine("读写电台", () -> {
+            Port p = port != null ? port : cable();
+            if (p == null) { noCable(); return; }
+            if (chKind != 1 && chKind != 3) { say("先读一次信道表，确认固件族。"); return; }
+            try {
+                final int slot = Cps.rxListFreeSlot(p, ofBase);
+                if (slot < 0) throw new FlashError("接收组 76 格全满，先删一个再新建。");
+                final Cps.RxList l = new Cps.RxList();
+                l.index = slot;
+                l.addr = ofBase + Cps.LISTS + slot * Cps.LIST_SIZE;
+                java.util.Arrays.fill(l.raw, (byte) 0xFF);
+                l.name = "";
+                l.contacts = new int[0];
+                l.count = 1;
+                say("用第 " + (slot + 1) + " 格，填完点「写回电台」。");
+                runOnUiThread(() -> editRxList(l, "", new java.util.ArrayList<Integer>()));
+            } catch (FlashError e) {
+                say("找空接收组失败：" + e.getMessage());
+            }
+        });
+    }
+
     void editRxList(Cps.RxList l) { editRxList(l, l.name, null); }
 
     /** 接收组弹窗：只剩名字与「成员」入口，成员在整屏二级页里调（不再塞在弹窗里滚）。 */
@@ -16302,6 +17011,12 @@ public class MainActivity extends Activity {
                 try {
                     Cps.writeRxList(p, base, l);
                     say("写入并回读通过：" + l.line());
+                    if (rlList == null) rlList = new java.util.ArrayList<>();
+                    if (!rlList.contains(l)) {
+                        rlList.add(l);
+                        java.util.Collections.sort(rlList, (a, b) -> Integer.compare(a.index, b.index));
+                    }
+                    runOnUiThread(() -> { if (pageOverlay != null) openRxPage(); });
                     saveCacheSoon();
                     showRxLists();
                     wrapUpRadio();
@@ -16339,6 +17054,28 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** 2.23.10：新建 DTMF —— 找第一条空格，填名字和数码。 */
+    void newDtmf() {
+        if (ofBase <= 0) { say("先点「① 读取信道表」认出基站，再新建 DTMF。"); ensureChTable(this::newDtmf); return; }
+        bgLine("读写电台", () -> {
+            Port p = port != null ? port : cable();
+            if (p == null) { noCable(); return; }
+            if (chKind != 1 && chKind != 3) { say("先读一次信道表，确认固件族。"); return; }
+            try {
+                final int slot = Cps.dtmfFreeSlot(p, ofBase);
+                if (slot < 0) throw new FlashError("DTMF 63 格全满，先删一个再新建。");
+                final Cps.Dtmf d = new Cps.Dtmf();
+                d.index = slot;
+                d.addr = ofBase + Cps.DTMF_BASE + slot * Cps.DTMF_SIZE;
+                java.util.Arrays.fill(d.raw, (byte) 0xFF);
+                say("用第 " + (slot + 1) + " 格，填完点「写回电台」。");
+                runOnUiThread(() -> editDtmf(d));
+            } catch (FlashError e) {
+                say("找空 DTMF 失败：" + e.getMessage());
+            }
+        });
+    }
+
     void editDtmf(Cps.Dtmf d) {
         Form f = new Form(this);
         Form.Group g = f.group("DTMF " + (d.index + 1));
@@ -16362,6 +17099,12 @@ public class MainActivity extends Activity {
                 try {
                     Cps.writeDtmf(p, d);
                     say("写入并回读通过：" + d.line());
+                    if (dtList == null) dtList = new java.util.ArrayList<>();
+                    if (!dtList.contains(d)) {
+                        dtList.add(d);
+                        java.util.Collections.sort(dtList, (a, b) -> Integer.compare(a.index, b.index));
+                    }
+                    runOnUiThread(() -> { if (pageOverlay != null) openDtmfPage(); });
                     saveCacheSoon();
                     showDtmf();
                     wrapUpRadio();
@@ -16514,6 +17257,32 @@ public class MainActivity extends Activity {
         sizeDialog(d);
     }
 
+    /** 2.23.10：新建区域 —— 找位图第一个 0 位，写的时候连位图一起置 1。 */
+    void newZone() {
+        if (ofBase <= 0) { say("先点「① 读取信道表」认出基站，再新建区域。"); ensureChTable(this::newZone); return; }
+        bgLine("读写电台", () -> {
+            Port p = port != null ? port : cable();
+            if (p == null) { noCable(); return; }
+            if (chKind != 1 && chKind != 3) { say("先读一次信道表，确认固件族。"); return; }
+            try {
+                final int slot = Cps.zoneFreeSlot(p, ofBase);
+                if (slot < 0) throw new FlashError("区域 68 格全满，先删一个再新建。");
+                final Cps.Zone z = new Cps.Zone();
+                z.index = slot;
+                z.addr = ofBase + Cps.ZONE_DATA + slot * Cps.ZONE_RECORD;
+                z.raw = new byte[Cps.ZONE_RECORD];
+                java.util.Arrays.fill(z.raw, (byte) 0xFF);
+                z.channels = new int[0];
+                z.name = "";
+                z.isNew = true;
+                say("用第 " + (slot + 1) + " 格，填完点「写回电台」。");
+                runOnUiThread(() -> editZone(z, "", new java.util.ArrayList<Integer>()));
+            } catch (FlashError e) {
+                say("找空区域失败：" + e.getMessage());
+            }
+        });
+    }
+
     void editZone(Cps.Zone z) { editZone(z, z.name, null); }
 
     /** 区域弹窗：只剩名字与「成员」入口，成员在整屏二级页里调。 */
@@ -16557,8 +17326,15 @@ public class MainActivity extends Activity {
                 if (p == null) { noCable(); return; }
                 if (!saveSector(p, z.addr)) return;
                 try {
-                    Cps.writeZone(p, z);
+                    if (z.isNew) Cps.addZone(p, ofBase, z); else Cps.writeZone(p, z);
+                    z.isNew = false;
                     say("写入并回读通过：区 " + (z.index + 1) + " " + z.name + " " + z.channels.length + " 条");
+                    if (znList == null) znList = new java.util.ArrayList<>();
+                    if (!znList.contains(z)) {
+                        znList.add(z);
+                        java.util.Collections.sort(znList, (a, b) -> Integer.compare(a.index, b.index));
+                    }
+                    runOnUiThread(() -> { if (pageOverlay != null) openZonePage(); });
                     saveCacheSoon();
                     showZones();
                     wrapUpRadio();
@@ -16636,6 +17412,355 @@ public class MainActivity extends Activity {
     }
 
     /** 新建联系人：找第一个空槽（名字首字节 0xFF）写 24 字节，写前存扇区备份、写完回读比对。 */
+
+    // =====================================================================================
+    // 2.23.11：列表排序（联系人 / 接收组 / DTMF / 区域）
+    // A 按住箭头连挪：按住 0.42 秒起飞，越挪越快，松手才写电台。
+    // B 点「挪到…」填第几位，一步到位（内部还是靠一次次相邻交换走过去的）。
+    // 只交换两条记录的“内容”，槽位号 / 物理地址都不动，所以电台那边只改这两格。
+    // =====================================================================================
+
+    interface RowSort {
+        int size();
+        boolean step(int row, int dir);
+        void jump(int row, int to);
+        void done();
+    }
+
+    RowSort pageSort;    // 页面在 openListPage 之前设，进页面时取走
+    RowSort curSort;     // 当前这个列表页正在用的那套；其它页面不设就是 null
+    final java.util.LinkedHashSet<Integer> sortTouched = new java.util.LinkedHashSet<>();
+
+    /** 行尾竖排 ▲▼：短按一格，按住连挪。 */
+    View tickBox(final int row) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(dp(1), 0, dp(3), 0);
+        box.addView(tickBtn("\u25B2", row, -1), new LinearLayout.LayoutParams(dp(32), dp(21)));
+        box.addView(tickBtn("\u25BC", row, 1), new LinearLayout.LayoutParams(dp(32), dp(21)));
+        return box;
+    }
+
+    TextView tickBtn(final String glyph, final int row0, final int dir) {
+        final TextView b = new TextView(this);
+        b.setText(glyph);
+        b.setTextSize(11);
+        b.setGravity(Gravity.CENTER);
+        b.setTextColor(Theme.acc());
+        b.setBackground(round(Theme.inner(), 6));
+        final int[] at = new int[]{row0};
+        final int[] moved = new int[]{0};
+        final Runnable[] tick = new Runnable[1];
+        tick[0] = new Runnable() {
+            public void run() {
+                if (!b.isPressed() || curSort == null) return;
+                if (!curSort.step(at[0], dir)) return;
+                at[0] += dir;
+                moved[0]++;
+                showTickPill(dir, moved[0]);
+                b.postDelayed(tick[0], moved[0] < 4 ? 200 : (moved[0] < 10 ? 120 : 70));
+            }
+        };
+        b.setOnTouchListener(new android.view.View.OnTouchListener() {
+            public boolean onTouch(android.view.View v, android.view.MotionEvent e) {
+                int a = e.getAction();
+                if (a == android.view.MotionEvent.ACTION_DOWN) {
+                    v.setPressed(true);
+                    v.postDelayed(new Runnable() {
+                        public void run() {
+                            if (v.isPressed()) tick[0].run();
+                        }
+                    }, 420);
+                    return true;
+                }
+                if (a == android.view.MotionEvent.ACTION_UP
+                        || a == android.view.MotionEvent.ACTION_CANCEL) {
+                    v.setPressed(false);
+                    hideTickPill();
+                    if (moved[0] > 0) {
+                        if (curSort != null) curSort.done();
+                    } else if (a == android.view.MotionEvent.ACTION_UP && curSort != null) {
+                        if (curSort.step(at[0], dir)) {
+                            at[0] += dir;
+                            curSort.done();
+                        }
+                    }
+                    return true;
+                }
+                return false;
+            }
+        });
+        return b;
+    }
+
+    /** 行条里「▲ 上移 / ▼ 下移」用：挪一格，马上就写。 */
+    void rowStepOnce(int row, int dir) {
+        if (curSort == null) return;
+        if (curSort.step(row, dir)) curSort.done();
+    }
+
+    /** 行条里「挪到…」用：填第几位，一路相邻交换过去。 */
+    void rowJumpDlg(final int row) {
+        final RowSort st = curSort;
+        if (st == null) return;
+        final int total = st.size();
+        if (total <= 1) { say("只有一条，没得挪。"); return; }
+        final int cur = row + 1;
+        final EditText et = new EditText(this);
+        et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        et.setText(String.valueOf(cur));
+        et.setSelectAllOnFocus(true);
+        et.setHint("1\u2013" + total);
+        et.setTextColor(Theme.txt());
+        themed().setTitle("挪到第几位？")
+                .setMessage("现在第 " + cur + " 位，共 " + total + " 位。\n填 1 放到最前，填 " + total + " 放到最后。")
+                .setView(et)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("挪过去", (d, w) -> {
+                    int q;
+                    try { q = Integer.parseInt(et.getText().toString().trim()); }
+                    catch (NumberFormatException e) { say("要填数字。"); return; }
+                    if (q < 1 || q > total) { say("只能填 1\u2013" + total + "。"); return; }
+                    if (q == cur) return;
+                    rowJumpByStep(st, row, q);
+                    st.done();
+                })
+                .show();
+    }
+
+    void rowJumpByStep(RowSort st, int row, int to) {
+        int from = row, t = to - 1;
+        while (from != t) {
+            int d = from < t ? 1 : -1;
+            if (!st.step(from, d)) break;
+            from += d;
+        }
+    }
+
+    // ---------------- 联系人 ----------------
+    RowSort ctSort() {
+        return new RowSort() {
+            public int size() { return ctList == null ? 0 : ctList.size(); }
+            public boolean step(int row, int dir) { return ctSwap(row, dir); }
+            public void jump(int row, int to) { rowJumpByStep(this, row, to); }
+            public void done() { ctWriteOrder(); }
+        };
+    }
+
+    boolean ctSwap(int row, int dir) {
+        if (ctList == null) return false;
+        int j = row + dir;
+        if (row < 0 || row >= ctList.size() || j < 0 || j >= ctList.size()) return false;
+        Cps.Contact a = ctList.get(row), b = ctList.get(j);
+        String n = a.name; a.name = b.name; b.name = n;
+        int v = a.id; a.id = b.id; b.id = v;
+        v = a.type; a.type = b.type; b.type = v;
+        v = a.ts; a.ts = b.ts; b.ts = v;
+        byte[] r = a.raw; a.raw = b.raw; b.raw = r;
+        boolean rc = a.recode; a.recode = b.recode; b.recode = rc;
+        sortTouched.add(a.index);
+        sortTouched.add(b.index);
+        return true;
+    }
+
+    void ctWriteOrder() {
+        final java.util.List<Integer> idxs = new java.util.ArrayList<>(sortTouched);
+        sortTouched.clear();
+        if (idxs.isEmpty()) return;
+        if (ofBase <= 0) {
+            say("顺序只在 App 里改了：没认出固件，写不进电台。");
+            openContactsPage();
+            return;
+        }
+        bgLine("写联系人顺序", () -> {
+            Port p = port != null ? port : cable();
+            if (p == null) { noCable(); runOnUiThread(this::openContactsPage); return; }
+            busyShow("正在把联系人顺序写进电台……");
+            try {
+                int n = 0;
+                for (int ix : idxs) {
+                    Cps.Contact c = null;
+                    if (ctList != null) for (Cps.Contact x : ctList) if (x.index == ix) { c = x; break; }
+                    if (c == null || c.raw == null) continue;
+                    Cps.writeContactRecord(p, c.addr, c.raw);
+                    n++;
+                }
+                say("联系人顺序已写进电台（" + n + " 条）");
+            } catch (FlashError e) {
+                say("写联系人顺序没成：" + e.getMessage());
+            }
+            releaseRadio();
+            runOnUiThread(this::openContactsPage);
+        });
+    }
+
+    // ---------------- 接收组 ----------------
+    RowSort rlSort() {
+        return new RowSort() {
+            public int size() { return rlList == null ? 0 : rlList.size(); }
+            public boolean step(int row, int dir) { return rlSwap(row, dir); }
+            public void jump(int row, int to) { rowJumpByStep(this, row, to); }
+            public void done() { rlWriteOrder(); }
+        };
+    }
+
+    boolean rlSwap(int row, int dir) {
+        if (rlList == null) return false;
+        int j = row + dir;
+        if (row < 0 || row >= rlList.size() || j < 0 || j >= rlList.size()) return false;
+        Cps.RxList a = rlList.get(row), b = rlList.get(j);
+        String n = a.name; a.name = b.name; b.name = n;
+        int[] cs = a.contacts; a.contacts = b.contacts; b.contacts = cs;
+        int cn = a.count; a.count = b.count; b.count = cn;
+        byte[] r = a.raw; a.raw = b.raw; b.raw = r;
+        boolean rc = a.recode; a.recode = b.recode; b.recode = rc;
+        sortTouched.add(a.index);
+        sortTouched.add(b.index);
+        return true;
+    }
+
+    void rlWriteOrder() {
+        final java.util.List<Integer> idxs = new java.util.ArrayList<>(sortTouched);
+        sortTouched.clear();
+        if (idxs.isEmpty()) return;
+        if (ofBase <= 0) {
+            say("顺序只在 App 里改了：没认出固件，写不进电台。");
+            openRxPage();
+            return;
+        }
+        bgLine("写接收组顺序", () -> {
+            Port p = port != null ? port : cable();
+            if (p == null) { noCable(); runOnUiThread(this::openRxPage); return; }
+            busyShow("正在把接收组顺序写进电台……");
+            try {
+                int n = 0;
+                for (int ix : idxs) {
+                    Cps.RxList l = null;
+                    if (rlList != null) for (Cps.RxList x : rlList) if (x.index == ix) { l = x; break; }
+                    if (l == null) continue;
+                    Cps.writeRxList(p, ofBase, l);
+                    n++;
+                }
+                say("接收组顺序已写进电台（" + n + " 组）");
+            } catch (FlashError e) {
+                say("写接收组顺序没成：" + e.getMessage());
+            }
+            releaseRadio();
+            runOnUiThread(this::openRxPage);
+        });
+    }
+
+    // ---------------- DTMF ----------------
+    RowSort dtSort() {
+        return new RowSort() {
+            public int size() { return dtList == null ? 0 : dtList.size(); }
+            public boolean step(int row, int dir) { return dtSwap(row, dir); }
+            public void jump(int row, int to) { rowJumpByStep(this, row, to); }
+            public void done() { dtWriteOrder(); }
+        };
+    }
+
+    boolean dtSwap(int row, int dir) {
+        if (dtList == null) return false;
+        int j = row + dir;
+        if (row < 0 || row >= dtList.size() || j < 0 || j >= dtList.size()) return false;
+        Cps.Dtmf a = dtList.get(row), b = dtList.get(j);
+        String n = a.name; a.name = b.name; b.name = n;
+        String cd = a.code; a.code = b.code; b.code = cd;
+        byte[] r = a.raw; a.raw = b.raw; b.raw = r;
+        boolean rc = a.recode; a.recode = b.recode; b.recode = rc;
+        sortTouched.add(a.index);
+        sortTouched.add(b.index);
+        return true;
+    }
+
+    void dtWriteOrder() {
+        final java.util.List<Integer> idxs = new java.util.ArrayList<>(sortTouched);
+        sortTouched.clear();
+        if (idxs.isEmpty()) return;
+        if (ofBase <= 0) {
+            say("顺序只在 App 里改了：没认出固件，写不进电台。");
+            openDtmfPage();
+            return;
+        }
+        bgLine("写 DTMF 顺序", () -> {
+            Port p = port != null ? port : cable();
+            if (p == null) { noCable(); runOnUiThread(this::openDtmfPage); return; }
+            busyShow("正在把 DTMF 顺序写进电台……");
+            try {
+                int n = 0;
+                for (int ix : idxs) {
+                    Cps.Dtmf d = null;
+                    if (dtList != null) for (Cps.Dtmf x : dtList) if (x.index == ix) { d = x; break; }
+                    if (d == null) continue;
+                    Cps.writeDtmf(p, d);
+                    n++;
+                }
+                say("DTMF 顺序已写进电台（" + n + " 条）");
+            } catch (FlashError e) {
+                say("写 DTMF 顺序没成：" + e.getMessage());
+            }
+            releaseRadio();
+            runOnUiThread(this::openDtmfPage);
+        });
+    }
+
+    // ---------------- 区域 ----------------
+    RowSort znSort() {
+        return new RowSort() {
+            public int size() { return znList == null ? 0 : znList.size(); }
+            public boolean step(int row, int dir) { return znSwap(row, dir); }
+            public void jump(int row, int to) { rowJumpByStep(this, row, to); }
+            public void done() { znWriteOrder(); }
+        };
+    }
+
+    boolean znSwap(int row, int dir) {
+        if (znList == null) return false;
+        int j = row + dir;
+        if (row < 0 || row >= znList.size() || j < 0 || j >= znList.size()) return false;
+        Cps.Zone a = znList.get(row), b = znList.get(j);
+        String n = a.name; a.name = b.name; b.name = n;
+        int[] cs = a.channels; a.channels = b.channels; b.channels = cs;
+        byte[] r = a.raw; a.raw = b.raw; b.raw = r;
+        boolean rc = a.recode; a.recode = b.recode; b.recode = rc;
+        sortTouched.add(a.index);
+        sortTouched.add(b.index);
+        return true;
+    }
+
+    void znWriteOrder() {
+        final java.util.List<Integer> idxs = new java.util.ArrayList<>(sortTouched);
+        sortTouched.clear();
+        if (idxs.isEmpty()) return;
+        if (ofBase <= 0) {
+            say("顺序只在 App 里改了：没认出固件，写不进电台。");
+            openZonePage();
+            return;
+        }
+        bgLine("写区域顺序", () -> {
+            Port p = port != null ? port : cable();
+            if (p == null) { noCable(); runOnUiThread(this::openZonePage); return; }
+            busyShow("正在把区域顺序写进电台……");
+            try {
+                int n = 0;
+                for (int ix : idxs) {
+                    Cps.Zone z = null;
+                    if (znList != null) for (Cps.Zone x : znList) if (x.index == ix) { z = x; break; }
+                    if (z == null || z.raw == null) continue;
+                    Cps.writeZone(p, z);
+                    n++;
+                }
+                say("区域顺序已写进电台（" + n + " 个）");
+            } catch (FlashError e) {
+                say("写区域顺序没成：" + e.getMessage());
+            }
+            releaseRadio();
+            runOnUiThread(this::openZonePage);
+        });
+    }
+
     void newContact() {
         if (ofBase <= 0) { say("先点「① 读取信道表」认出基站，再新建联系人。"); ensureChTable(this::newContact); return; }
         Form f = new Form(this);
@@ -17262,7 +18387,7 @@ public class MainActivity extends Activity {
                         }
                     }
                     say("核对通过：第 " + (c.index + 1) + " 条「" + name.getText() + "」已写入");
-                    doReadChannels();
+                    doReadChannels(ASIDE_QUIET);
                 } catch (FlashError e) {
                     say("写入失败：" + e.getMessage());
                 } catch (Throwable t) {
@@ -17331,12 +18456,20 @@ public class MainActivity extends Activity {
     final java.util.List<Satellite.InRadio> satInRadio = new java.util.ArrayList<>();
     int satInRadioAt;              // 这份清单是什么时候读的（0 = 还没读）
     boolean satInRadioBusy;
-    TextView satInRadioText;
+    LinearLayout satInRadioBox;    // 2.23.15：电台里现在那几颗的逐行明细（名字 / 收 / 发 / 亚音 / 星历）
+    boolean satAllPage;            // 2.23.28：现在停在「看全部」二级页（明细放开到底）
+    static final int ASIDE_TALK = 0;    // 主动读：日志 + 一条 toast
+    static final int ASIDE_QUIET = 1;   // 写回后的自动重读：只写日志
+    static final int ASIDE_SKIP = 2;    // 一键全读：后面自己会读卫星，别读两遍
+    int satAside = ASIDE_TALK;
     LinearLayout rowSatAlm, rowSatFetch, rowSatInRadio;   // 三行的右值要能就地改字：读完 / 拉完不必整页重画
     TextView segNote;              // 「码表 / 卫星」分段卡里那句状态，切段和勾选变了都要跟着改
 
     /** 一次能勾几颗：问到固件上限就用它，没问到时按 10 颗保守算。 */
     int satMax() {
+        // OpenDMR 系（含 RadioFoundry / 中文优化版 / Mayhem）的卫星表在块链里：一条 100 字节、
+        // 整块 2520 字节 = 最多 25 颗。它们没有 0x26 那条「报上限」的命令，别按 10 颗算。
+        if (famKind() == 1 || famKind() == 3) return 25;
         return satCap > 0 ? satCap : 10;
     }
 
@@ -17352,7 +18485,9 @@ public class MainActivity extends Activity {
     String satTleNote = "";
 
     void satelliteCards() {
-        lockPage();                       // 卫星页也是一屏到底，锁死不滚
+        // 2.23.20：这一页当初锁死不滚，结果「读电台现在用哪几颗」读到 7 颗以后，逐颗明细把
+        // 最下面那颗「写入」按钮顶出屏幕外，用户看到的就是「卫星写入不了」。改成可以滚，
+        // 并在页面顶上留一个始终看得见的写入按钮（见 satelliteCards 里 satWriteBtn 的位置）。
         final int fk = famKind();
         // RadioFoundry 的卫星块也在开放固件的 custom data（码表基址 + 0x20000），一样能写
         boolean can = fk == 1 || fk == 2 || fk == 3;
@@ -17361,39 +18496,13 @@ public class MainActivity extends Activity {
             satPick.add("SO-50");
             satPick.add("AO-91");
         }
-        LinearLayout c = listCardT("卫星", can ? null
-                : "这一族（" + famOf() + "）没有卫星通道：写了发不出去，只能刷自带星历的镜像。");
-        satCapText = text(satCap > 0
-                        ? "上限 " + satCap + " 颗 · 卫星协议 v" + satVer
-                        : "上限还没读 · 先按 10 颗算",
-                Theme.sub2(), 13);
-        satCapText.setPadding(dp(16), 0, dp(16), dp(10));
-        c.addView(satCapText);
+        // ---- 2.23.22 方案 A 排版：一页只留一个主按钮，其余收进两张卡 ----
+        // 2.23.29：上面 segNote（satelliteLine）已经把「勾了几颗 / 电台里几颗 / 有没有星历」说全了，
+        // 这里再画一行 satStatusLine 是同一件事说两遍，而且白占一屏高度，删掉。
 
-        satInRadioText = text(satInRadioLine(), Theme.sub2(), 13);
-        satInRadioText.setPadding(dp(16), 0, dp(16), dp(10));
-        c.addView(satInRadioText);
-
-        rowSatAlm = addRow(c, "卫星星历", satEntryTextValue(), () -> satAlmanac());
-        rowSatFetch = addRow(c, "在线拉取星历", satTleNote.isEmpty() ? "CelesTrak" : satTleNote, () -> satFetchTle());
-        addRow(c, "查固件卫星协议", "只读", () -> satProbeProtocol());
-        rowSatInRadio = addRow(c, "读电台现在用哪几颗",
-                satInRadio.isEmpty() ? "只读 · 读完自动勾上" : "已读 " + satInRadio.size() + " 颗",
-                () -> satSyncInRadio(true));
-        final int satUnk = satInRadioUnknown().size();
-        if (can && satUnk > 0) {
-            addRow(c, "给这 " + satUnk + " 颗补星历", "按 NORAD 号查 CelesTrak", () -> satFetchUnknown());
-        }
-        if (fk == 2) addRow(c, "恢复固件自带的卫星表", null, () -> satResetWavex());
-        addRow(c, "从 .tle 文件写入", "逐颗问频率", () -> {
-            Intent i = new Intent(Intent.ACTION_GET_CONTENT);
-            i.setType("*/*");
-            startActivityForResult(Intent.createChooser(i, "选 TLE 文件"), 1002);
-        });
-        body.addView(c);
-
-        satWriteBtn = bigButton(can ? "写入选中的 " + satCount() + " 颗" : "这一族没有卫星通道，写不了",
-                can ? C_RED : C_GREY,
+        // 主按钮：全页唯一，放第一屏。写入是正常操作，用蓝不用红
+        satWriteBtn = bigButton(can ? satWriteLabel() : "这一族没有卫星通道，写不了",
+                can ? C_BLUE : C_GREY,
                 v -> {
                     if (!can) {
                         say("这一族（" + famOf() + "）没有卫星通道：写了发不出去，只能刷自带星历的镜像。");
@@ -17403,6 +18512,49 @@ public class MainActivity extends Activity {
                     satWritePicked();
                 });
         body.addView(satWriteBtn);
+
+        // 卡一：电台里这几颗，逐行名字 / 收发 / 亚音 / 星历新鲜度
+        LinearLayout cA = listCardT("电台里这几颗", can ? null
+                : "这一族（" + famOf() + "）没有卫星通道：写了发不出去，只能刷自带星历的镜像。");
+        satInRadioBox = new LinearLayout(this);
+        satInRadioBox.setOrientation(LinearLayout.VERTICAL);
+        satInRadioBox.setPadding(dp(10), 0, dp(10), dp(6));
+        cA.addView(satInRadioBox);
+        satAllPage = false;            // 一级页一屏到底：只列 3 颗，多的走「看全部」
+        rowSatInRadio = addRow(cA, "重读电台", satInRadio.isEmpty() ? "只读 · 读完自动勾上" : "已读 " + satInRadio.size() + " 颗",
+                () -> satSyncInRadio(true));
+        body.addView(cA);
+        // 2.23.31：上一轮已经读过电台（缓存里有 6 颗）时，进这一页不会再有异步回填，
+        // 只靠 satApplyInRadio 触发 refill 的话这张卡就是空的（「已读 6 颗」却一行没有）。
+        refillSatInRadio();
+
+        // 卡二：星历与工具（拉一次 / 勾选清单 / 导入 .tle / 查协议 / 恢复自带表）
+        String capLine = satCap > 0
+                ? "上限 " + satCap + " 颗 · 卫星协议 v" + satVer
+                : (fk == 1 || fk == 3
+                    ? "这块能放 25 颗（卫星块 2520 字节 · 一条 100 字节）"
+                    : "上限还没读 · 先按 10 颗算");
+        // 2.23.30：这一页锁死不滚，说明行会挤掉最后一行，所以卡头不再挂说明，
+        // 上限那句挪到能滚的「勾选清单」二级页顶部（satAlmanac 里读 satCapNote()）
+        LinearLayout cB = listCardT("星历与工具", null);
+        rowSatFetch = addRow(cB, "在线拉取星历", satTleNote.isEmpty() ? "CelesTrak · 几秒" : satTleNote, () -> satFetchTle());
+        rowSatAlm = addRow(cB, "勾选清单", satEntryTextValue(), () -> satAlmanac());
+        final int satUnk = satInRadioUnknown().size();
+        if (can && satUnk > 0) {
+            addRow(cB, "给这 " + satUnk + " 颗补星历", "按 NORAD 号查 CelesTrak", () -> satFetchUnknown());
+        }
+        addRow(cB, "从 .tle 文件写入", "逐颗问频率", () -> {
+            Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+            i.setType("*/*");
+            startActivityForResult(Intent.createChooser(i, "选 TLE 文件"), 1002);
+        });
+        // 只读的协议探测、固件自带表恢复：并进卡二，不再单开一张卡占高度
+        addRow(cB, "查固件卫星协议", "只读", () -> satProbeProtocol());
+        if (fk == 2) addRow(cB, "恢复固件自带的卫星表", null, () -> satResetWavex());
+        body.addView(cB);
+
+        // 上限细字改成卡二说明（capLine），这里只留一个不上屏的 TextView 承接异步补读
+        satCapText = text(capLine, Theme.sub2(), 13);
 
         if (can && satCap == 0) satProbeCap(false);
 
@@ -17420,6 +18572,9 @@ public class MainActivity extends Activity {
                             + "要卫星就刷一份自带卫星库的镜像（OpenDMR 的镜像里就带），刷完回这一页还能改频率重写。", true);
             body.addView(w);
         }
+        // 2.23.27：按开发规则，一级页禁止上下滑动。方案 A 已把写入按钮提到第一屏，
+        // 锁滚不会再出现「按钮被顶出屏幕」那类事；明细只列 3 颗，多的进二级页看。
+        lockPage();
     }
 
 
@@ -17476,8 +18631,41 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 写入按钮上的话：一颗星历都没有时，点它该干的是去拉星历，不是写。 */
+    String satWriteLabel() {
+        int n = satWillWrite();
+        if (n > 0) return "写入选中的 " + n + " 颗";
+        return satCount() > 0 ? "先拉星历 · 勾了 " + satCount() + " 颗" : "写入选中的 0 颗";
+    }
+
     int satCount() {
         return satPick.size() + satPick2.size();
+    }
+
+    /**
+     * 2.23.18：真正会被写下去几颗——名单里有、而且手上有星历的才算。
+     * 早先按钮按 satCount() 报数，把「勾了但没星历、会被跳过」的也算进去，
+     * 于是顶部说「已勾 7 颗」、按钮说「写入 10 颗」，用户以为写错东西。
+     */
+    int satWillWrite() {
+        int n = 0;
+        synchronized (satTle) {
+            for (String[] f : SAT_FREQ) {
+                if (!satPick.contains(f[0])) continue;
+                if (satTle.get(f[0]) == null) continue;
+                if (n >= satMax()) break;
+                n++;
+            }
+        }
+        synchronized (satAll) {
+            for (Satellite.Record r : satAll) {
+                String nm = r.name == null ? "" : r.name;
+                if (!satPick2.contains(nm)) continue;
+                if (n >= satMax()) break;
+                n++;
+            }
+        }
+        return n;
     }
 
     String satEntryText() {
@@ -17493,10 +18681,106 @@ public class MainActivity extends Activity {
         runOnUiThread(() -> toastLong("还没插写频线，插上再来"));
     }
 
+    /**
+     * 2.23.15：电台里现在装的那几颗，逐行列出来——名字、NORAD、收/发、亚音、APRS 频率、星历新旧。
+     * 原来只有一句话，读完也不知道到底写进去的是什么；名字电台上存了就直接用它的。
+     */
+    /** 这颗的星历多新：1 天内绿、3 天内橙、更旧或没有灰。 */
+    int satFreshColor(Satellite.Record tle) {
+        if (tle == null) return Theme.sub3();
+        String age = tleAge(tle.line1);
+        if (age.contains("小时") || age.contains("1 天")) return Theme.ok();
+        if (age.contains("2 天") || age.contains("3 天")) return Theme.warn();
+        return Theme.sub3();
+    }
+
+    void refillSatInRadio() {
+        if (satInRadioBox == null) return;
+        satInRadioBox.removeAllViews();
+        if (satInRadio.isEmpty()) return;
+        int show = Math.min(satInRadio.size(), satAllPage ? 12 : 2);
+        for (int i = 0; i < show; i++) {
+            final Satellite.InRadio r = satInRadio.get(i);
+            String label = satInRadioLabel(r);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(8), dp(6), dp(8), dp(6));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.topMargin = dp(2);
+            row.setLayoutParams(rlp);
+            row.setBackground(round(Theme.inner(), 8));
+
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.addView(text((i + 1) + "　" + label, Theme.txt(), 13));
+            StringBuilder sub = new StringBuilder();
+            if (r.catalogId > 0) sub.append("NORAD ").append(r.catalogId).append("　· ");
+            if (r.rxHz > 0 || r.txHz > 0) {
+                sub.append(String.format(java.util.Locale.US, "收 %.5f / 发 %.5f", r.rxHz / 1e6, r.txHz / 1e6));
+            } else {
+                sub.append("频率没读到");
+            }
+            if (r.toneTenths > 0) {
+                sub.append(String.format(java.util.Locale.US, "　· 亚音 %.1f", r.toneTenths / 10.0));
+            }
+            // 2.23.22：APRS 收发一起读、一起显示（块里 +60 / +64 那两个频率，之前读到了却没画出来）
+            if (r.aprsRxHz > 0) {
+                if (r.aprsTxHz > 0) {
+                    sub.append(String.format(java.util.Locale.US, "　· APRS 收 %.5f / 发 %.5f",
+                            r.aprsRxHz / 1e6, r.aprsTxHz / 1e6));
+                } else {
+                    sub.append(String.format(java.util.Locale.US, "　· APRS %.5f", r.aprsRxHz / 1e6));
+                }
+            }
+            String key = satInRadioName(r);
+            Satellite.Record tle = null;
+            synchronized (satTle) {
+                if (!key.isEmpty()) tle = satTle.get(key);
+                if (tle == null) tle = satTle.get(label);
+            }
+            col.addView(text(sub.toString(), Theme.sub3(), 11));
+            row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            // 星历新鲜度收成一个点：绿＝1 天内、橙＝更旧、灰＝手上没这颗的星历
+            TextView dot = new TextView(this);
+            dot.setBackground(round(satFreshColor(tle), 5));
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(9), dp(9));
+            dlp.leftMargin = dp(8);
+            dot.setLayoutParams(dlp);
+            row.addView(dot);
+            satInRadioBox.addView(row);
+        }
+        if (satInRadio.size() > show) {
+            if (!satAllPage) {
+                LinearLayout rowM = new LinearLayout(this);
+                rowM.setOrientation(LinearLayout.HORIZONTAL);
+                rowM.setGravity(Gravity.CENTER_VERTICAL);
+                rowM.setPadding(dp(8), dp(9), dp(8), dp(9));
+                LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                mlp.topMargin = dp(2);
+                rowM.setLayoutParams(mlp);
+                rowM.setBackground(round(Theme.inner(), 8));
+                rowM.addView(text("看全部 " + satInRadio.size() + " 颗", Theme.acc(), 13),
+                        new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                rowM.addView(text("\u203A", Theme.sub3(), 15));
+                rowM.setOnClickListener(v -> satInRadioAll());
+                satInRadioBox.addView(rowM);
+            } else {
+                TextView more = text("…还有 " + (satInRadio.size() - show) + " 颗", Theme.sub3(), 11);
+                more.setPadding(dp(8), dp(4), dp(8), dp(2));
+                satInRadioBox.addView(more);
+            }
+        }
+    }
+
     void satCountsRefresh() {
         if (satEntry != null) satEntry.setText(satEntryText());
-        if (satWriteBtn != null) satWriteBtn.setText("写入选中的 " + satCount() + " 颗");
-        if (satInRadioText != null) satInRadioText.setText(satInRadioLine());
+        if (satWriteBtn != null) satWriteBtn.setText(satWriteLabel());
+        satNote(satelliteLine());
+        refillSatInRadio();
         if (segNote != null && radioSeg == 1) segNote.setText(satelliteLine());
         // 2.20.69：读完电台 / 拉到星历以后，这三行的右值也跟着变，不然页面上一半新一半旧
         setRowValue(rowSatAlm, satEntryTextValue());
@@ -17522,6 +18806,14 @@ public class MainActivity extends Activity {
 
     /** 电台里这颗叫它什么：先按收发频率对常用表，再按 NORAD 号对，最后对已经拉到的星历。 */
     String satInRadioName(Satellite.InRadio r) {
+        // 2.23.15：OpenDMR 系的记录里存了名字，先按名字对常用表，比反猜频率准得多
+        if (r.name != null && !r.name.trim().isEmpty()) {
+            String rn = r.name.trim().toUpperCase(java.util.Locale.US);
+            for (String[] f : SAT_FREQ) {
+                String fn = f[0].toUpperCase(java.util.Locale.US);
+                if (rn.equals(fn) || rn.startsWith(fn + " ") || rn.contains(" " + fn)) return f[0];
+            }
+        }
         for (String[] f : SAT_FREQ) {
             if (r.rxHz > 0 && mhzHz(f[1]) == r.rxHz && mhzHz(f[2]) == r.txHz) return f[0];
         }
@@ -17536,6 +18828,14 @@ public class MainActivity extends Activity {
         return "";
     }
 
+    /** 界面上这一行怎么叫它：优先用电台里存的名字，其次常用表，最后 NORAD 号。 */
+    String satInRadioLabel(Satellite.InRadio r) {
+        String nm = satInRadioName(r);
+        if (!nm.isEmpty()) return nm;
+        if (r.name != null && !r.name.trim().isEmpty()) return oneLine(r.name.trim(), 22);
+        return r.catalogId > 0 ? "NORAD " + r.catalogId : "未命名";
+    }
+
     /** 常用表里这一行现在装没装在电台里（装了返回那一条，没装返回 null）。 */
     Satellite.InRadio satInRadioOf(String[] f) {
         int rx = mhzHz(f[1]), tx = mhzHz(f[2]), id = satIdOf(f);
@@ -17547,6 +18847,10 @@ public class MainActivity extends Activity {
     }
 
     /** 一句话说清电台里现在是哪几颗。 */
+    /**
+     * 2.23.22：一级页顶上那一行只留「几颗 + 星历多新」。原来这里把 7 个星名串成一长句，
+     * 跟下面逐行明细完全重复，还把写入按钮往下推。
+     */
     String satInRadioLine() {
         if (satInRadio.isEmpty()) {
             return satInRadioAt == 0 ? "还没读电台里现在用哪几颗（点下面那行读一次）"
@@ -17555,8 +18859,7 @@ public class MainActivity extends Activity {
         StringBuilder sb = new StringBuilder("电台里现在 " + satInRadio.size() + " 颗：");
         for (int i = 0; i < satInRadio.size(); i++) {
             Satellite.InRadio r = satInRadio.get(i);
-            String nm = satInRadioName(r);
-            sb.append(i == 0 ? "" : "、").append(nm.isEmpty() ? "NORAD " + r.catalogId : nm);
+            sb.append(i == 0 ? "" : "、").append(satInRadioLabel(r));
         }
         java.util.List<String> unknown = new java.util.ArrayList<>();
         for (Satellite.InRadio r : satInRadio) if (satInRadioName(r).isEmpty()) unknown.add("NORAD " + r.catalogId);
@@ -17569,10 +18872,15 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
-    /** 电台里有、常用表里认不出的那几颗（只有 NORAD 号和频率）。 */
+    /** 电台里有、连名字都没有的那几颗（只有 NORAD 号和频率）。 */
     java.util.List<Satellite.InRadio> satInRadioUnknown() {
         java.util.List<Satellite.InRadio> out = new java.util.ArrayList<>();
-        for (Satellite.InRadio r : satInRadio) if (satInRadioName(r).isEmpty()) out.add(r);
+        for (Satellite.InRadio r : satInRadio) {
+            if (!satInRadioName(r).isEmpty()) continue;
+            if (r.name != null && !r.name.trim().isEmpty()) continue;
+            if (r.catalogId <= 0) continue;
+            out.add(r);
+        }
         return out;
     }
 
@@ -17633,7 +18941,7 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** 读电台现在装的那几颗（连频率）：只读，不动电台；读完把常用的自动勾上。 */
+    /** 读电台现在装的那几颗（连频率、名字、APRS 频率）：只读，不动电台；读完把常用的自动勾上。 */
     void satSyncInRadio(final boolean asked) {
         if (satInRadioBusy) { if (asked) say("正在读，等这一轮完"); return; }
         final Port p = port != null ? port : cable();
@@ -17641,11 +18949,56 @@ public class MainActivity extends Activity {
         satInRadioBusy = true;
         bgLine("读写卫星", () -> {
             try {
-                satApplyInRadio(Satellite.inventoryProfiles(p));
-                say(satInRadioLine().replace("\n", "　"));
-            } catch (FlashError e) {
-                say("读电台里的卫星失败：" + e.getMessage());
-                if (asked) runOnUiThread(() -> toastLong("没读出来：" + e.getMessage()));
+                // 2.23.15：卫星表在两套地方。OpenDMR 系（含 RadioFoundry / 中文优化版 / Mayhem）在
+                // 数据 flash 的块链里，0x26 那条命令它们根本没有（真机日志：命令 0x26 没有回应）；
+                // 老 0.10 那套才用 0x26 报 14 字节一条的档位。所以先看是谁，再决定走哪条。
+                famKindLive(p);
+                if (asked) runOnUiThread(() -> satNote("正在读电台里的卫星… 先看头部"));
+                java.util.List<Satellite.InRadio> got = null;
+                String blockWhy = null;
+                if (famKind() != 2) {
+                    try {
+                        if (OpenDmr.probe(p) != null) {
+                            got = OpenDmr.satelliteList(p, OpenDmr.customBase(ofBase), (done, max) ->
+                                    runOnUiThread(() -> satNote("正在读电台里的卫星… 第 " + done + " / " + max + " 颗")));
+                        }
+                    } catch (Throwable t) {
+                        blockWhy = em(t);
+                        say("按块链读卫星没成：" + blockWhy);
+                    }
+                }
+                // 2.23.18：已经是 OpenDMR 系就只走块链。它没有 0x26，回落到 0x26 只会再失败一次、
+                // 再弹一个「没读出卫星」，把刚刚写成功的事盖成「失败」。
+                boolean od = famKind() == 1 || famKind() == 3;
+                if (got == null && od) {
+                    final String why2 = blockWhy == null ? "块链没读到卫星块" : blockWhy;
+                    say("按块链读卫星没成：" + why2);
+                    if (asked) runOnUiThread(() -> textSheet("没读出卫星",
+                            "这台是 OpenDMR 系，卫星表在块链里，这次没读到：\n" + why2
+                                    + "\n\n电台里的数据没动。插好线、回上一层再点一次这一行。"));
+                    return;
+                }
+                if (got == null) {
+                    try {
+                        got = Satellite.inventoryProfiles(p);
+                    } catch (FlashError e) {
+                        say("读电台里的卫星失败：" + e.getMessage() + (blockWhy == null ? "" : "（块链那条：" + blockWhy + "）"));
+                        final String msg = e.getMessage();
+                        final String why = blockWhy;
+                        if (asked) runOnUiThread(() -> textSheet("没读出卫星",
+                                "两条路都没成：\n· 块链：" + (why == null ? "这台不是 OpenDMR 系，没走" : why)
+                                        + "\n· 0x26 档位命令：" + msg + "\n\n"
+                                        + "0x26 只对 OpenDMR 0.10 之前那几版有效；现在这台如果已经是新版，"
+                                        + "点首页「重识别」认一下族再来。电台没动。"));
+                        return;
+                    }
+                }
+                satApplyInRadio(got);
+                if (got.isEmpty()) say("读到了，但电台里的卫星表是空的。");
+                else say(satInRadioLine().replace("\n", "　"));
+            } catch (Throwable t) {
+                say("读卫星出错：" + em(t));
+                if (asked) runOnUiThread(() -> toastLong("读卫星出错：" + em(t)));
             } finally {
                 satInRadioBusy = false;
             }
@@ -17653,28 +19006,61 @@ public class MainActivity extends Activity {
     }
 
     /** 收下刚读回来的清单，顺手把常用表里认得出的勾上（已经在勾里的不重复加）。 */
-    void satApplyInRadio(java.util.List<Satellite.InRadio> got) {
-        satInRadio.clear();
-        satInRadio.addAll(got);
-        satInRadioAt = (int) (System.currentTimeMillis() / 1000L);
-        java.util.List<String> nowIn = new java.util.ArrayList<>();
-        for (Satellite.InRadio r : got) {
-            String nm = satInRadioName(r);
-            if (nm.isEmpty()) continue;
-            nowIn.add(nm);
-            satPick.add(nm);
-        }
+    void satApplyInRadio(final java.util.List<Satellite.InRadio> got) {
+        // 2.23.28：整段都在主线程做——以前后台线程先改 satInRadio / satPick，
+        // 再 post 一次刷界面，跟主线程改同一批集合，理论上会打架。
         runOnUiThread(() -> {
+            satInRadio.clear();
+            satInRadio.addAll(got);
+            satInRadioAt = (int) (System.currentTimeMillis() / 1000L);
+            java.util.List<String> nowIn = new java.util.ArrayList<>();
+            for (Satellite.InRadio r : got) {
+                String nm = satInRadioName(r);
+                if (nm.isEmpty()) continue;
+                nowIn.add(nm);
+                satPick.add(nm);
+            }
             satCountsRefresh();
             refillSatList();
+            if (!nowIn.isEmpty()) say("电台里这几颗已勾上：" + nowIn);
         });
-        if (!nowIn.isEmpty()) say("电台里这几颗已勾上：" + nowIn);
+    }
+
+    /** 二级页：电台里的卫星全量明细（一级页只列 3 颗，这里放开到底）。 */
+    void satInRadioAll() {
+        body.removeAllViews();
+        if (body.getParent() instanceof ScrollView) ((ScrollView) body.getParent()).scrollTo(0, 0);
+        subBack = true;                 // 卫星页的下层：返回 / 左缘右滑先回卫星页
+        subHome = 3;
+        unlockScroll();                 // 一级页是锁死的，这一层要能滚
+        updateHead(tab);
+        TextView back = text("\u2039 卫星 · 回上一层", Theme.acc(), 14);
+        back.setPadding(dp(6), dp(2), 0, dp(8));
+        back.setOnClickListener(v -> showTab(3));
+        body.addView(back);
+
+        LinearLayout c = cardH("电台里 " + satInRadio.size() + " 颗",
+                "名字、NORAD、收 / 发、亚音、APRS 收发频率；右边那个点＝手上星历的新鲜度"
+                + "（绿 1 天内 / 橙更旧 / 灰没这颗）。");
+        satInRadioBox = new LinearLayout(this);
+        satInRadioBox.setOrientation(LinearLayout.VERTICAL);
+        satInRadioBox.setPadding(dp(10), 0, dp(10), dp(6));
+        c.addView(satInRadioBox);
+        body.addView(c);
+        satAllPage = true;
+        refillSatInRadio();
     }
 
     /** 二级页：卫星星历（常用表 + 本次拉到的全量），「‹ 卫星 · 回上一层」回来。 */
     void satAlmanac() {
         body.removeAllViews();
         if (body.getParent() instanceof ScrollView) ((ScrollView) body.getParent()).scrollTo(0, 0);
+        // 2.23.25：这一屏是卫星页的二级页。以前返回键 / 左缘右滑不认这层（subBack 没置），
+        // 一划就按「tab != 0」跳回首页。登记成 subHome = 3，返回先回卫星页。
+        subBack = true;
+        subHome = 3;
+        unlockScroll();                 // 一级页是锁死的，这一层要能滚
+        updateHead(tab);                // 页头跟着改成「‹ 卫星」
         TextView back = text("\u2039 卫星 · 回上一层", Theme.acc(), 14);
         back.setPadding(dp(6), dp(2), 0, dp(8));
         back.setOnClickListener(v -> showTab(tab == 3 ? 3 : 2));
@@ -17682,7 +19068,8 @@ public class MainActivity extends Activity {
 
         LinearLayout c1 = cardH("常用 " + SAT_FREQ.length + " 颗",
                 "一行一颗，点一行就勾 / 取消：右边 ✓ 选中、○ 没选。\n"
-                + "标「无星历」的要先回上一层拉一次星历才有 TLE 可写；频率用内置常用值。");
+                + "标「无星历」的要先回上一层拉一次星历才有 TLE 可写；频率用内置常用值。\n"
+                + satCapNote() + "。");
         satListBox = new LinearLayout(this);
         satListBox.setOrientation(LinearLayout.VERTICAL);
         c1.addView(satListBox);
@@ -17709,7 +19096,7 @@ public class MainActivity extends Activity {
         });
         refillSatExtra();
 
-        satWriteBtn = bigButton("写入选中的 " + satCount() + " 颗", C_RED, v -> satWritePicked());
+        satWriteBtn = bigButton(satWriteLabel(), C_RED, v -> satWritePicked());
         body.addView(satWriteBtn);
     }
 
@@ -17855,6 +19242,11 @@ public class MainActivity extends Activity {
     }
 
     void satWritePicked() {
+        if (satWillWrite() == 0 && satCount() > 0) {   // 勾着但没星历：别弹「选中的还没星历」，直接去拉
+            say("勾的这几颗手上还没星历，先去拉一次。");
+            satFetchTle();
+            return;
+        }
         java.util.List<Satellite.Record> recs = new java.util.ArrayList<>();
         java.util.List<Satellite.Profile> profs = new java.util.ArrayList<>();
         int skip = 0;
@@ -17877,7 +19269,7 @@ public class MainActivity extends Activity {
             for (Satellite.Record r : satAll) {
                 String nm = r.name == null ? "" : r.name;
                 if (!satPick2.contains(nm)) continue;
-                if (recs.size() >= 10) { skip++; continue; }
+                if (recs.size() >= satMax()) { skip++; continue; }
                 Satellite.Profile p = new Satellite.Profile();
                 p.catalogId = r.catalogId;
                 String[] df = satDefault(nm);
@@ -17897,12 +19289,33 @@ public class MainActivity extends Activity {
         // 整表替换：电台里现在这几位不在新名单里的话，写下去就没了，先问一句
         java.util.List<Satellite.InRadio> lost = new java.util.ArrayList<>();
         for (Satellite.InRadio r : satInRadio) {
-            boolean keep = false;
-            for (Satellite.Record x : recs) if (x.catalogId == r.catalogId) { keep = true; break; }
-            if (!keep) lost.add(r);
+            if (!satSameOne(r, recs, profs)) lost.add(r);
         }
         if (!lost.isEmpty()) { askSatLostThen(lost, recs, profs); return; }
         doSatWrite(recs, profs);
+    }
+
+    /**
+     * 2.23.18：电台里这一颗，这次要不要写下去的名单里有没有？
+     * 早先只比 catalogId；可 OpenDMR 那套卫星记录里根本不存 NORAD 号（读出来是 0），
+     * 于是每次写都判定「这 7 颗会没掉」，用户一看就点「先不写」——写入永远走不下去。
+     * 现在四条都认：NORAD 号相同 / 名字相同 / 收相同 / 收发频率成对相同。
+     */
+    boolean satSameOne(Satellite.InRadio r, java.util.List<Satellite.Record> recs,
+                       java.util.List<Satellite.Profile> profs) {
+        String rn = satInRadioName(r);
+        for (Satellite.Record x : recs) {
+            if (r.catalogId > 0 && x.catalogId == r.catalogId) return true;
+            String xn = x.name == null ? "" : x.name.trim().toUpperCase(java.util.Locale.US);
+            if (!rn.isEmpty() && xn.startsWith(rn.toUpperCase(java.util.Locale.US))) return true;
+            if (r.rxHz > 0 && x.line1 != null && x.line1.contains(String.valueOf(r.rxHz / 1000))) return true;
+        }
+        if (r.rxHz > 0) {
+            for (Satellite.Profile pf : profs) {
+                if (pf.rxHz == r.rxHz && (r.txHz <= 0 || pf.txHz == r.txHz)) return true;
+            }
+        }
+        return false;
     }
 
     /** 这次写的名单里没有电台现有的那几颗：把话说清、让人自己选，别静默清掉。 */
@@ -17951,11 +19364,26 @@ public class MainActivity extends Activity {
     }
 
     /** 问固件：卫星协议版本 + 最多存几颗。每个固件不一样，问到就把上限换掉。 */
+    /** 上限那一行的话，两处共用：OpenDMR 块链按块长算，0x26 系按固件自报。 */
+    void satCapNote(String text) {
+        if (satCapText == null) return;
+        satCapText.setText(text);
+        satCapText.setTextColor(Theme.ok());
+        if (satWriteBtn != null) satWriteBtn.setText(satWriteLabel());
+        satCountsRefresh();
+    }
+
     void satProbeCap(final boolean loud) {
         if (satCapProbing) return;
         if (famKind() == 2) {                     // WaveX：WXTL 176 字节一条，固定 10
             satCap = 10;
             satVer = 0;
+            return;
+        }
+        if (famKind() == 1 || famKind() == 3) {    // OpenDMR 系：没有 0x26，别去问，问了只会打「问不到」
+            satCap = 25;
+            satVer = 0;
+            runOnUiThread(() -> satCapNote("这块能放 25 颗（OpenDMR 卫星块 2520 字节 · 一条 100 字节）"));
             return;
         }
         satCapProbing = true;
@@ -17976,7 +19404,7 @@ public class MainActivity extends Activity {
                                 + satVer + "），勾选上限按它走。");
                         satCapText.setTextColor(Theme.ok());
                     }
-                    if (satWriteBtn != null) satWriteBtn.setText("写入选中的 " + satCount() + " 颗");
+                    if (satWriteBtn != null) satWriteBtn.setText(satWriteLabel());
                     satCountsRefresh();
                 });
             } catch (Throwable t) {

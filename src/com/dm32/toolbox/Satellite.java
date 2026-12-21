@@ -122,6 +122,10 @@ public final class Satellite {
     /** 电台里现在装着的一颗：NORAD 号 + 它的收发频率（频率读不到时是 0）。 */
     public static final class InRadio {
         public int catalogId, rxHz, txHz, toneTenths;
+        /** 2.23.15：OpenDMR 那套块链里存了名字（前 8 字节），读回来直接显示，不用靠频率反猜。 */
+        public String name;
+        /** OpenDMR 一条记录里还有第二组频率（APRS 用），0 表示没填。 */
+        public int aprsRxHz, aprsTxHz;
 
         public String freqText() {
             if (rxHz <= 0 && txHz <= 0) return "频率没读到";

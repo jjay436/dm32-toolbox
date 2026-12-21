@@ -115,8 +115,7 @@ public final class OpenDmr {
     }
 
     /** 读电台里的卫星列表（只读；TLE 是 4 bit 压缩存的，写回去需要 CPS 的压缩规则，暂不动）。 */
-    public static String satellites(Port p, int cd) throws FlashError {
-        DebugLink dl = new DebugLink(p, 3000);
+    public static String satellites(Port p, int cd) throws FlashError {        DebugLink dl = new DebugLink(p, 3000);
         byte[] head = dl.cpsRead(1, cd, 12, 2);
         if (head == null || head.length < 12) throw new FlashError("读不到码表头部");
         String magic = new String(head, 0, 8);
@@ -157,6 +156,61 @@ public final class OpenDmr {
         }
         if (lines.isEmpty()) return "卫星块是空的。";
         return "电台里有 " + lines.size() + " 颗卫星：\n" + String.join("\n", lines);
+    }
+
+    /**
+     * 2.23.15：把电台里的卫星表读成结构化数据，界面直接按行显示（名字 / 收 / 发 / 亚音 / APRS）。
+     * 一条 100 字节：名字 8、TLE1 压缩 12（+8）、TLE2 压缩 28（+20）、收 +48、发 +52、亚音 +56、
+     * 第二组频率 +60/+64。只读，一点不写。
+     */
+    /** 2.23.22：读的过程中报一声「第几颗」，界面上才有进度可看。 */
+    public interface SatProgress { void at(int done, int max); }
+
+    public static List<Satellite.InRadio> satelliteList(Port p, int cd) throws FlashError {
+        return satelliteList(p, cd, null);
+    }
+
+    public static List<Satellite.InRadio> satelliteList(Port p, int cd, SatProgress cb) throws FlashError {
+        List<Satellite.InRadio> out = new ArrayList<>();
+        DebugLink dl = new DebugLink(p, 3000);
+        byte[] head = dl.cpsRead(1, cd, 12, 2);
+        if (head == null || head.length < 12) throw new FlashError("读不到码表头部");
+        String magic = new String(head, 0, 8);
+        if (!magic.startsWith("OpenGD77")) {
+            throw new FlashError("码表头部不是 OpenGD77（读到 " + magic.trim() + "），这套布局对不上");
+        }
+        int off = CD_FIRST;
+        while (off + 8 <= CD_END) {
+            byte[] h = dl.cpsRead(1, cd + off, 8, 2);
+            if (h == null || h.length < 8) break;
+            int type = le32(h, 0), len = le32(h, 4);
+            if (len == 0 || type == -1 || len < 0 || len > 0x8000) break;
+            if (type == CD_TYPE_SATELLITE && len >= SAT_RECORD) {
+                for (int at = 0; at + SAT_RECORD <= len && out.size() < 25; at += SAT_RECORD) {
+                    byte[] r = dl.cpsRead(1, cd + off + 8 + at, SAT_RECORD, 2);
+                    if (r == null || r.length < SAT_RECORD) break;
+                    if (r[0] == 0 || (r[0] & 0xFF) == 0xFF) break;
+                    Satellite.InRadio in = new Satellite.InRadio();
+                    StringBuilder nm = new StringBuilder();
+                    for (int i = 0; i < 8; i++) {
+                        int b = r[i] & 0xFF;
+                        if (b == 0 || b == 0xFF) break;
+                        nm.append((char) b);
+                    }
+                    in.name = nm.toString().trim();
+                    in.rxHz = le32(r, 48);
+                    in.txHz = le32(r, 52);
+                    in.toneTenths = (r[56] & 0xFF) | ((r[57] & 0xFF) << 8);
+                    in.aprsRxHz = le32(r, 60);
+                    in.aprsTxHz = le32(r, 64);
+                    out.add(in);
+                    if (cb != null) cb.at(out.size(), 25);
+                }
+                return out;
+            }
+            off += 8 + len;
+        }
+        return out;
     }
 
     static int le32(byte[] b, int o) {

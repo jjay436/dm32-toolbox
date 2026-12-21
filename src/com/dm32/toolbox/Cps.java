@@ -193,6 +193,7 @@ public final class Cps {
         public int[] channels = new int[0];
         public byte[] raw;
         public boolean recode;
+        public boolean isNew;     // 2.23.10：新建的区，写的时候还要把位图这一位置 1
     }
 
     public static List<Zone> zones(Port p, int base) throws FlashError {
@@ -435,6 +436,47 @@ public final class Cps {
 
     public static void writeZone(Port p, Zone z) throws FlashError {
         writeRecord(p, z.addr, z.raw);
+    }
+
+    /** 2.23.10：新加一个区 —— 记录写进去，还要把位图上这一位置 1（不置位电台不认这个区）。 */
+    public static void addZone(Port p, int base, Zone z) throws FlashError {
+        writeRecord(p, z.addr, z.raw);
+        int baddr = base + ZONE_BITMAP + z.index / 8;
+        byte[] one = new DebugLink(p, 3000).cpsReadBig(1, baddr, 1, 2);
+        if (one == null || one.length < 1) throw new FlashError("读不到区域位图");
+        int b = (one[0] & 0xFF) | (1 << (z.index % 8));
+        writeRecord(p, baddr, new byte[]{(byte) b});
+    }
+
+    /** 第一个空区（位图上这一位是 0 就算空）。-1 = 满了。 */
+    public static int zoneFreeSlot(Port p, int base) throws FlashError {
+        byte[] map = new DebugLink(p, 3000).cpsReadBig(1, base + ZONE_BITMAP, 16, 2);
+        if (map == null || map.length < 9) throw new FlashError("读不到区域位图");
+        for (int i = 0; i < N_ZONES; i++) if (((map[i / 8] >> (i % 8)) & 1) == 0) return i;
+        return -1;
+    }
+
+    /** 第一条空 DTMF 格（首字节 0xFF 或 0x00 算空）。-1 = 满了。 */
+    public static int dtmfFreeSlot(Port p, int base) throws FlashError {
+        int total = N_DTMF * DTMF_SIZE;
+        byte[] all = new DebugLink(p, 3000).cpsReadBig(1, base + DTMF_BASE, total, 2);
+        if (all == null || all.length < total) throw new FlashError("读不到 DTMF 联系人区");
+        for (int i = 0; i < N_DTMF; i++) {
+            int b = all[i * DTMF_SIZE] & 0xFF;
+            if (b == 0xFF || b == 0x00) return i;
+        }
+        return -1;
+    }
+
+    /** 第一个空接收组（计数 0 或 0xFF 算空）。-1 = 满了。 */
+    public static int rxListFreeSlot(Port p, int base) throws FlashError {
+        byte[] counts = new DebugLink(p, 3000).cpsReadBig(1, base + LIST_COUNTS, N_LISTS, 2);
+        if (counts == null || counts.length < N_LISTS) throw new FlashError("读不到接收组计数表");
+        for (int i = 0; i < N_LISTS; i++) {
+            int v = counts[i] & 0xFF;
+            if (v == 0 || v == 0xFF) return i;
+        }
+        return -1;
     }
 
     // ---- 原厂：台站信息（settings 块 0x04 的开机两行、ids 块 0x67 的 DMR ID/呼号） ------------
