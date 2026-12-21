@@ -14098,6 +14098,7 @@ public class MainActivity extends Activity {
             tail.append(f[6]);
         }
         boolean hasFreq = f.length > 3 && f[2] != null && !f[2].equals("\u2014");
+        TextView fqV = null, exV = null;
         if (hasFreq || tail.length() > 0) {
             LinearLayout bot = new LinearLayout(this);
             bot.setOrientation(LinearLayout.HORIZONTAL);
@@ -14111,6 +14112,7 @@ public class MainActivity extends Activity {
                 fq.setTypeface(Typeface.MONOSPACE);
                 fq.setSingleLine(true);
                 bot.addView(fq);
+                fqV = fq;
             }
             if (tail.length() > 0) {
                 TextView ex = new TextView(this);
@@ -14121,15 +14123,18 @@ public class MainActivity extends Activity {
                 ex.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 bot.addView(ex, new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                exV = ex;
             }
             box.addView(bot);
         }
 
-        box.setOnClickListener(v -> rowClick(i, tap, canSel));
-        if (canSel) box.setOnLongClickListener(v -> {
-            rowBarFor(box, i);
-            return true;
-        });
+        if (canSel) {
+            // 2.23.5：整行长按自己做（不走系统 LongClick），行里的字也算同一行 ——
+            // 手不动松手 = 出条；手一上下移动 = 当场拖排序；系统也不会再弹「文本识别」。
+            holdRow(box, box, i, tap, canSel);
+        } else {
+            box.setOnClickListener(v -> rowClick(i, tap, canSel));
+        }
         return box;
     }
 
@@ -14176,6 +14181,8 @@ public class MainActivity extends Activity {
     View dragRow;
     float dragDownRaw;
     boolean dragArmed;
+    /** 2.23.1 兜底：行已经换了位、但还没等到松手（手势被列表抢走 / 页面被别的路径重画），下次重画时补落盘。 */
+    boolean pendingSort;
     /** 新建完要不要滚到列表末尾（用户：加好马上跳到末尾，别插在中间）。 */
     boolean jumpChEnd;
 
@@ -14202,25 +14209,7 @@ public class MainActivity extends Activity {
                         dragRow.setAlpha(0.9f);
                         dragRow.setBackground(round(Theme.inner(), 12));
                     }
-                    float y = e.getRawY();
-                    View up = rowSibling(dragRow, -1);
-                    View dn = rowSibling(dragRow, 1);
-                    if (up != null) {
-                        int[] l = new int[2];
-                        up.getLocationOnScreen(l);
-                        if (y < l[1] + up.getHeight() / 2f) {
-                            swapRows(dragRow, up);
-                            return true;
-                        }
-                    }
-                    if (dn != null) {
-                        int[] l = new int[2];
-                        dn.getLocationOnScreen(l);
-                        if (y > l[1] + dn.getHeight() / 2f) {
-                            swapRows(dragRow, dn);
-                            return true;
-                        }
-                    }
+                    dragMoveTo(e.getRawY());
                     return true;
                 }
                 case MotionEvent.ACTION_UP:
@@ -14233,12 +14222,204 @@ public class MainActivity extends Activity {
                     dragRow = null;
                     dragArmed = false;
                     v.getParent().requestDisallowInterceptTouchEvent(false);
-                    if (moved) dragCommitOrder();
+                    if (moved) dragCommitOrderOf(dragSnap());
                     return true;
                 }
             }
             return false;
         });
+    }
+
+    /** 松手瞬间把「屏幕上从上到下是哪些信道」抄一份，落盘只认这份，别再回头读视图。 */
+    java.util.List<OpenFw.Ch> dragSnap() {
+        java.util.List<OpenFw.Ch> snap = new java.util.ArrayList<>();
+        if (dragBox == null) return snap;
+        for (int ci = 0; ci < dragBox.getChildCount(); ci++) {
+            OpenFw.Ch c = dragRowCh.get(dragBox.getChildAt(ci));
+            if (c != null) snap.add(c);
+        }
+        return snap;
+    }
+
+    /** 拖动中：往上/下越过邻行一半就换位（≡ 柄和长按行体两条路都用它）。 */
+    void dragMoveTo(float y) {
+        if (dragRow == null || dragBox == null) return;
+        View up = rowSibling(dragRow, -1);
+        View dn = rowSibling(dragRow, 1);
+        if (up != null) {
+            int[] l = new int[2];
+            up.getLocationOnScreen(l);
+            if (y < l[1] + up.getHeight() / 2f) {
+                swapRows(dragRow, up);
+                return;
+            }
+        }
+        if (dn != null) {
+            int[] l = new int[2];
+            dn.getLocationOnScreen(l);
+            if (y > l[1] + dn.getHeight() / 2f) swapRows(dragRow, dn);
+        }
+    }
+
+    // ---- 2.23.1：长按一行「举起来」——松手才出条，手一动就直接拖排序 --------------------
+    View lpRow;          // 举起来的那一行
+    float lpDownRaw;     // 按下去的原始 y
+    boolean lpArmed;     // 已长按、还没判方向
+    boolean lpDrag;      // 真的在拖了
+
+    /** 长按命中：这一行要是能排（信道表那种有对应记录的行）就先举起来，顺带拦住列表滚动。 */
+    void liftArm(View row) {
+        if (selMode || row == null) return;
+        if (dragBox == null || !dragRowCh.containsKey(row)) return;
+        lpRow = row;
+        lpArmed = true;
+        lpDrag = false;
+        if (row.getParent() != null) row.getParent().requestDisallowInterceptTouchEvent(true);
+    }
+
+    /** 行里某个文字控件 → 往上找那一行（行才有数字 tag）。 */
+    View liftRowOf(View v) {
+        View r = v;
+        while (r != null && !(r.getTag() instanceof Integer)) {
+            android.view.ViewParent p = r.getParent();
+            r = p instanceof View ? (View) p : null;
+        }
+        return r;
+    }
+
+    /** 行里的文字也接管单击 / 长按：长按别交给系统「文本识别」，照样能举起来拖。 */
+    void rowHold(final TextView tv, final View row, final int i, final Runnable tap, final boolean canSel) {
+        if (tv == null) return;
+        tv.setLongClickable(true);
+        tv.setOnLongClickListener(v -> {
+            rowBarFor(row, i);
+            liftArm(row);
+            return true;
+        });
+        tv.setOnClickListener(v -> rowClick(i, tap, canSel));
+        tv.setOnTouchListener((v, e) -> liftTouch(v, e));
+    }
+
+    // ---- 2.23.5：自己数长按 ------------------------------------------------------------
+    Runnable hpTask;
+    View hpTarget;
+    boolean hpFired;      // 长按已经触发（条出来了）
+    boolean hpDead;       // 手先动了，这次当滚动，不再出条
+
+    void dropHold(View v) {
+        hpDead = true;
+        if (v != null && hpTask != null) v.removeCallbacks(hpTask);
+    }
+
+    /**
+     * 整行接管触摸：按下自己计时 380ms 算长按，超时前手一动就让给列表滚动。
+     * 绝不 setLongClickable / setOnLongClickListener —— MIUI 的「文本识别」胶囊就是被系统长按判出来的。
+     */
+    void holdRow(final View target, final View row, final int i, final Runnable tap, final boolean canSel) {
+        if (target == null) return;
+        target.setClickable(true);
+        target.setLongClickable(false);
+        target.setOnClickListener(null);
+        target.setOnTouchListener((v, e) -> {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN: {
+                    hpDead = false;
+                    hpFired = false;
+                    lpRow = null;
+                    lpArmed = false;
+                    lpDrag = false;
+                    lpDownRaw = e.getRawY();
+                    hpTarget = v;
+                    final View rv = row;
+                    final int idx = i;
+                    hpTask = new Runnable() {
+                        public void run() {
+                            if (hpDead) return;
+                            hpFired = true;
+                            rowBarFor(rv, idx);
+                            liftArm(rv);
+                        }
+                    };
+                    v.postDelayed(hpTask, 380);
+                    return true;                       // 自己吃掉 DOWN，系统就不会再判长按
+                }
+                case MotionEvent.ACTION_MOVE: {
+                    if (hpFired) return liftTouch(v, e);
+                    if (!hpDead && Math.abs(e.getRawY() - lpDownRaw) > dp(8)) dropHold(v);
+                    return hpFired;
+                }
+                case MotionEvent.ACTION_UP: {
+                    if (hpTask != null) v.removeCallbacks(hpTask);
+                    boolean fired = hpFired;
+                    hpFired = false;
+                    hpTarget = null;
+                    if (fired) {
+                        liftTouch(v, e);
+                    } else if (!hpDead) {
+                        rowClick(i, tap, canSel);
+                    }
+                    hpDead = false;
+                    return true;
+                }
+                case MotionEvent.ACTION_CANCEL: {
+                    if (hpTask != null) v.removeCallbacks(hpTask);
+                    boolean fired = hpFired;
+                    hpFired = false;
+                    hpTarget = null;
+                    hpDead = false;
+                    if (fired) liftTouch(v, e);
+                    return true;
+                }
+            }
+            return false;
+        });
+    }
+
+    /** 行（或行里的字）的触摸：平时一律放行（点一行、长按都照旧），举起来之后只要手一上下动就转成拖动。 */
+    boolean liftTouch(View v, MotionEvent e) {
+        View row = liftRowOf(v);
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                lpRow = null;
+                lpArmed = false;
+                lpDrag = false;
+                lpDownRaw = e.getRawY();
+                return false;
+            case MotionEvent.ACTION_MOVE: {
+                if (!lpArmed || row == null || lpRow != row) return false;
+                if (!lpDrag) {
+                    if (Math.abs(e.getRawY() - lpDownRaw) < dp(6)) return true;
+                    lpDrag = true;
+                    rowBarGone();                 // 条会把下面的行顶下去，先收掉再拖
+                    dragRow = row;
+                    dragArmed = true;
+                    row.setAlpha(0.9f);
+                    row.setBackground(round(Theme.inner(), 12));
+                }
+                dragMoveTo(e.getRawY());
+                return true;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL: {
+                boolean moved = lpDrag;
+                if (moved && row != null) {
+                    row.setAlpha(1f);
+                    row.setBackground(null);
+                    dragRow = null;
+                    dragArmed = false;
+                }
+                lpArmed = false;
+                lpDrag = false;
+                lpRow = null;
+                if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(false);
+                if (moved) {
+                    dragCommitOrderOf(dragSnap());
+                    return true;
+                }
+                return false;
+            }
+        }
+        return false;
     }
 
     /** 上/下相邻的那一行：中间隔着一条分隔线，跳过去找（行才有数字 tag）。 */
@@ -14262,6 +14443,7 @@ public class MainActivity extends Activity {
         dragBox.removeViewAt(lo);
         dragBox.addView(hiV, lo);
         dragBox.addView(loV, hi);
+        pendingSort = true;      // 换过位就算脏，松手 / 下次重画一定要落盘
     }
 
     /**
@@ -14269,20 +14451,40 @@ public class MainActivity extends Activity {
      * 每条重算地址并标待写 —— 点 ② 写入电台就把新顺序真写进电台。
      */
     void dragCommitOrder() {
-        if (dragBox == null || ofList == null) return;
-        java.util.List<OpenFw.Ch> order = new java.util.ArrayList<>();
-        for (int ci = 0; ci < dragBox.getChildCount(); ci++) {
-            OpenFw.Ch c = dragRowCh.get(dragBox.getChildAt(ci));
-            if (c == null || order.contains(c)) continue;   // 空槽 / 待删的行没有对应信道
-            order.add(c);
+        dragCommitOrderOf(null);
+    }
+
+    static boolean hasCh(java.util.List<OpenFw.Ch> l, OpenFw.Ch c) {
+        for (OpenFw.Ch x : l) if (x == c) return true;
+        return false;
+    }
+
+    /**
+     * 松手后：按屏幕上从上到下的顺序改「哪条排第几」，号段照旧（空槽还是空槽），
+     * 每条重算地址并标待写 —— 点 ② 写入电台就把新顺序真写进电台。
+     * 2.23.4：只在 ofList 已有的对象之间换位，绝不重复入表；页面重画挪到下一拍，
+     * 免得在触摸回调里拆页、旧行没清干净留下重影 / 重号。
+     */
+    void dragCommitOrderOf(java.util.List<OpenFw.Ch> snap) {
+        boolean wasPending = pendingSort;
+        pendingSort = false;
+        if (ofList == null || ofList.isEmpty()) return;
+        java.util.List<OpenFw.Ch> seq = new java.util.ArrayList<>();
+        if (snap != null) {
+            seq.addAll(snap);
+        } else if (dragBox != null) {
+            for (int ci = 0; ci < dragBox.getChildCount(); ci++) {
+                OpenFw.Ch c = dragRowCh.get(dragBox.getChildAt(ci));
+                if (c != null) seq.add(c);
+            }
         }
-        if (order.isEmpty()) return;
-        // 拖过的这些按屏幕顺序排，没参与拖的（空槽 / 读歪）接在后面
-        java.util.List<OpenFw.Ch> fin = new java.util.ArrayList<>(order);
-        for (OpenFw.Ch c : ofList) if (!order.contains(c)) fin.add(c);
-        boolean diff = false;
-        for (int i = 0; i < fin.size(); i++) if (fin.get(i) != ofList.get(i)) { diff = true; break; }
-        if (!diff) return;
+        java.util.List<OpenFw.Ch> fin = new java.util.ArrayList<>();
+        for (OpenFw.Ch c : seq) if (hasCh(ofList, c) && !hasCh(fin, c)) fin.add(c);
+        for (OpenFw.Ch c : ofList) if (!hasCh(fin, c)) fin.add(c);   // 空槽 / 读歪的行按原位接在后面
+        boolean diff = fin.size() != ofList.size();
+        if (!diff)
+            for (int k = 0; k < fin.size(); k++) if (fin.get(k) != ofList.get(k)) { diff = true; break; }
+        if (!diff && !wasPending) return;
         // 号段照旧：现有这些号码从小到大，按新顺序重新发一遍，地址跟着重算并标待写
         java.util.List<Integer> slots = new java.util.ArrayList<>();
         java.util.Set<Integer> seen = new java.util.HashSet<>();
@@ -14304,7 +14506,9 @@ public class MainActivity extends Activity {
                     + " 号按你拖的顺序重排了；点 ② 写入电台，电台里也照这个顺序。");
         toastLong("顺序已改 · 写入电台才生效");
         saveCacheSoon();
-        openChListPage();
+        final View box = dragBox;
+        if (box != null) box.post(new Runnable() { public void run() { openChListPage(); } });
+        else openChListPage();
     }
 
     /** 名字空着的记录还是要显示出来（电台里确实有没起名的信道）。 */
@@ -14720,7 +14924,10 @@ public class MainActivity extends Activity {
             act.run();
         });
         bar.addView(del, lp);
-        TextView hint = text("", Theme.sub2(), 11);
+        TextView hint = text("按住这行上下拖 · 也能换顺序", Theme.sub2(), 11);
+        hint.setSingleLine(true);
+        hint.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        hint.setPadding(dp(8), 0, dp(8), 0);
         bar.addView(hint, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView done = microBtn("完成", Theme.txt(), 0xFFFFFFFF);
         done.setOnClickListener(v -> rowBarGone());
@@ -15247,6 +15454,7 @@ public class MainActivity extends Activity {
     /** 标记删掉一条之后重开列表页：行按现在这份表重算，滚动位置沿用关页时记下的那个。 */
     void openChListPage() {
         if (ofList == null || ofList.isEmpty()) { renderChannels(); return; }
+        if (pendingSort) { dragCommitOrder(); return; }   // 2.23.1：拖完没等到松手也要落盘
         java.util.List<String[]> rows = new java.util.ArrayList<>();
         java.util.List<Runnable> taps = new java.util.ArrayList<>();
         java.util.List<Runnable> dels = new java.util.ArrayList<>();
