@@ -14065,14 +14065,15 @@ public class MainActivity extends Activity {
 
         final boolean canSel = rowDelTaps != null && i < rowDelTaps.size() && rowDelTaps.get(i) != null;
         if (canSel) {
-            // 2.22.1：列表页的行尾换成「≡」拖动柄，按住上下拖就能换顺序（单击行还是看详情）
-            TextView x = text("\u2261", Theme.sub3(), 15);
-            x.setGravity(Gravity.CENTER);
-            x.setPadding(dp(9), 0, 0, 0);
-            x.setVisibility(selMode ? android.view.View.GONE : android.view.View.VISIBLE);
-            top.addView(x);
-            dragAttach(x);
-            selX.put(i, x);
+            // 2.23.6：行尾「≡ 拖动」换成两个实体箭头 —— 点一下挪一位，不跟手、不误触
+            LinearLayout mv = new LinearLayout(this);
+            mv.setOrientation(LinearLayout.VERTICAL);
+            mv.setPadding(dp(4), 0, 0, 0);
+            mv.setVisibility(selMode ? android.view.View.GONE : android.view.View.VISIBLE);
+            mv.addView(mvArrow("\u25B2", i, -1), new LinearLayout.LayoutParams(dp(38), dp(30)));
+            mv.addView(mvArrow("\u25BC", i, 1), new LinearLayout.LayoutParams(dp(38), dp(30)));
+            top.addView(mv);
+            selX.put(i, mv);
 
             TextView dot = text(selSet.contains(i) ? "\u25CF" : "\u25CB",
                     selSet.contains(i) ? C_BLUE : Theme.sub3(), 14);
@@ -14136,6 +14137,37 @@ public class MainActivity extends Activity {
             box.setOnClickListener(v -> rowClick(i, tap, canSel));
         }
         return box;
+    }
+
+    /** 2.23.6：行尾的一个小箭头，点一下这一行上/下挪一位。 */
+    TextView mvArrow(String glyph, final int i, final int dir) {
+        TextView b = new TextView(this);
+        b.setText(glyph);
+        b.setTextSize(13);
+        b.setTextColor(Theme.acc());
+        b.setGravity(Gravity.CENTER);
+        b.setBackground(round(Theme.inner(), 6));
+        b.setPadding(0, 0, 0, 0);
+        b.setOnClickListener(v -> moveChOne(i, dir));
+        return b;
+    }
+
+    /**
+     * 2.23.6：箭头调顺序 —— 只挪一位，挪完立刻按新顺序重编号并标待写，
+     * 还是老规矩：点 ② 写入电台才真进电台。拖动手势整条下线。
+     */
+    void moveChOne(int row, int dir) {
+        if (ofList == null || chRowChs == null || row < 0 || row >= chRowChs.size()) return;
+        OpenFw.Ch c = chRowChs.get(row);
+        if (c == null) { say("空槽行不参与排序。"); return; }
+        int at = ofList.indexOf(c);
+        if (at < 0) { say("这份表和列表对不上，点右上「重读」再来。"); return; }
+        int to = at + dir;
+        while (to >= 0 && to < ofList.size() && !(namedCh(ofList.get(to)) && ofList.get(to).number > 0)) to += dir;
+        if (to < 0 || to >= ofList.size()) { say(dir < 0 ? "已经在最上面了。" : "已经在最下面了。"); return; }
+        ofList.set(at, ofList.get(to));
+        ofList.set(to, c);
+        applyChannelOrder(new java.util.ArrayList<>(ofList));
     }
 
     /** 模式小胶囊：数字模式浅蓝底蓝字、模拟灰底灰字，和六格那套同一副形。 */
@@ -14336,8 +14368,7 @@ public class MainActivity extends Activity {
                         public void run() {
                             if (hpDead) return;
                             hpFired = true;
-                            rowBarFor(rv, idx);
-                            liftArm(rv);
+                            rowBarFor(rv, idx);   // 2.23.6：只出条，不再「举起来拖」（换顺序改用行尾 ▲▼）
                         }
                     };
                     v.postDelayed(hpTask, 380);
@@ -14485,7 +14516,15 @@ public class MainActivity extends Activity {
         if (!diff)
             for (int k = 0; k < fin.size(); k++) if (fin.get(k) != ofList.get(k)) { diff = true; break; }
         if (!diff && !wasPending) return;
-        // 号段照旧：现有这些号码从小到大，按新顺序重新发一遍，地址跟着重算并标待写
+        applyChannelOrder(fin);
+    }
+
+    /**
+     * 2.23.6：把 fin 当成新的信道顺序 —— 重发号段、重算地址、标待写、重画。
+     * 拖动（旧）和行尾箭头（新）共用这一处，顺序只在这里落盘。
+     */
+    void applyChannelOrder(java.util.List<OpenFw.Ch> fin) {
+        if (ofList == null || fin == null || fin.isEmpty()) return;
         java.util.List<Integer> slots = new java.util.ArrayList<>();
         java.util.Set<Integer> seen = new java.util.HashSet<>();
         for (OpenFw.Ch c : ofList)
@@ -14503,12 +14542,12 @@ public class MainActivity extends Activity {
         ofList.addAll(fin);
         if (!slots.isEmpty())
             say("顺序改了：第 " + slots.get(0) + "–" + slots.get(slots.size() - 1)
-                    + " 号按你拖的顺序重排了；点 ② 写入电台，电台里也照这个顺序。");
+                    + " 号按新顺序重排了；点 ② 写入电台，电台里也照这个顺序。");
         toastLong("顺序已改 · 写入电台才生效");
         saveCacheSoon();
-        final View box = dragBox;
-        if (box != null) box.post(new Runnable() { public void run() { openChListPage(); } });
-        else openChListPage();
+        getWindow().getDecorView().postDelayed(new Runnable() {
+            public void run() { openChListPage(); }
+        }, 60);
     }
 
     /** 名字空着的记录还是要显示出来（电台里确实有没起名的信道）。 */
@@ -14879,7 +14918,7 @@ public class MainActivity extends Activity {
     final java.util.LinkedHashSet<Integer> selSet = new java.util.LinkedHashSet<>();
     final java.util.HashMap<Integer, TextView> selDot = new java.util.HashMap<>();
     final java.util.HashMap<Integer, android.view.View> selBox = new java.util.HashMap<>();
-    final java.util.HashMap<Integer, TextView> selX = new java.util.HashMap<>();
+    final java.util.HashMap<Integer, android.view.View> selX = new java.util.HashMap<>();
     /** 批量删之前把选中的**行号**抄一份，页面重开后 selSet 清零也不影响调用方取。 */
     final java.util.List<Integer> selPicked = new java.util.ArrayList<>();
     Runnable listFootRefresh;
@@ -14917,6 +14956,12 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = dp(8);
         bar.addView(sel, lp);
+        TextView up = microBtn("\u25B2 上移", Theme.acc(), 0xFFFFFFFF);
+        up.setOnClickListener(v -> { rowBarGone(); moveChOne(i, -1); });
+        bar.addView(up, lp);
+        TextView dn = microBtn("\u25BC 下移", Theme.acc(), 0xFFFFFFFF);
+        dn.setOnClickListener(v -> { rowBarGone(); moveChOne(i, 1); });
+        bar.addView(dn, lp);
         TextView del = microBtn("删除这条", 0xFFFFFFFF, C_RED);
         del.setOnClickListener(v -> {
             final Runnable act = listDels.get(i);
@@ -14924,7 +14969,7 @@ public class MainActivity extends Activity {
             act.run();
         });
         bar.addView(del, lp);
-        TextView hint = text("按住这行上下拖 · 也能换顺序", Theme.sub2(), 11);
+        TextView hint = text("一次挪一位 · 挪完点 ② 写入", Theme.sub2(), 11);
         hint.setSingleLine(true);
         hint.setEllipsize(android.text.TextUtils.TruncateAt.END);
         hint.setPadding(dp(8), 0, dp(8), 0);
@@ -14983,7 +15028,7 @@ public class MainActivity extends Activity {
             d.setText(on ? "\u25CF" : "\u25CB");
             d.setTextColor(on ? C_BLUE : Theme.sub3());
         }
-        for (java.util.Map.Entry<Integer, TextView> e : selX.entrySet())
+        for (java.util.Map.Entry<Integer, android.view.View> e : selX.entrySet())
             e.getValue().setVisibility(selMode ? android.view.View.GONE : android.view.View.VISIBLE);
         for (java.util.Map.Entry<Integer, android.view.View> e : selBox.entrySet())
             e.getValue().setBackgroundColor(selSet.contains(e.getKey()) ? C_BLUE_PALE : Theme.card());
@@ -15462,7 +15507,7 @@ public class MainActivity extends Activity {
         int empties = 0;
         for (String[] f : rows) if (f[1] != null && f[1].startsWith("（空槽")) empties++;
         // 2.22.1：副标题只留一行（原来「…点一行看详情 · 待删 1 条」会折成两行把页面顶下去）
-        String sub = chDelList.isEmpty() ? "按住右边 \u2261 可以拖动排序"
+        String sub = chDelList.isEmpty() ? "点行尾 \u25B2\u25BC 换顺序·挪完点 ② 写入"
                 : "待删 " + chDelList.size() + " 条\u00b7写入才真删";
         if (cacheAt > 0 && chDelList.isEmpty()) {
             sub = new java.text.SimpleDateFormat("MM-dd HH:mm", Locale.US)
@@ -16024,19 +16069,33 @@ public class MainActivity extends Activity {
 
     /** 接收组成员：一行一个，↑↓ 调先后，✕ 删掉。 */
     /** 挑信道之前必须有信道表：没读就先问一句，读完接着刚才那步（不让人对着没反应发呆）。 */
+    /** 2.23.6：已经在问「要不要先读信道表」了。没有这道闸，newContact 会在 ofBase<=0 时自己套自己，
+     *  ensureChTable → after → newContact → ensureChTable … 一路把栈撑爆（真机 StackOverflowError）。
+     *  另外必须 ofBase > 0 才算「认出来了」：光有缓存的行没有基站地址，照样挑不了。 */
+    boolean ensureChAsking;
+
     void ensureChTable(final Runnable after) {
-        if (ofList != null && !ofList.isEmpty()) { if (after != null) after.run(); return; }
-        themed().setTitle("先把信道表读上来")
-                .setMessage("还没读信道表，这里只能看到信道序号，挑不了名字。\n现在读一遍？大约 1 分钟，读完接着刚才那步。")
+        if (ofBase > 0 && ofList != null && !ofList.isEmpty()) { if (after != null) after.run(); return; }
+        if (ensureChAsking) return;
+        ensureChAsking = true;
+        final boolean known = ofBase > 0;
+        AlertDialog d = themed().setTitle(known ? "先把信道表读上来" : "还没认出固件")
+                .setMessage(known
+                        ? "还没读信道表，这里只能看到信道序号，挑不了名字。\n现在读一遍？大约 1 分钟，读完接着刚才那步。"
+                        : "目前只有上次存的表，没认出这台电台的基址，写不进去。\n\n插上写频线，点「现在就读」把电台认一遍，读完接着刚才那步。")
                 .setNegativeButton("先不读", null)
-                .setPositiveButton("现在就读", (d, w) -> bgLine("读信道", () -> {
+                .setPositiveButton("现在就读", (d2, w) -> bgLine("读信道", () -> {
                     Port p = port != null ? port : cable();
                     if (p == null) { noCable(); return; }
                     busyShow("正在读取信道表（" + famOf() + "）……");
                     doReadChannels();
                     releaseRadio();
-                    runOnUiThread(() -> { if (after != null) after.run(); });
-                })).show();
+                    runOnUiThread(() -> { if (after != null && ofBase > 0) after.run(); });
+                }))
+                .create();
+        d.setOnDismissListener(x -> ensureChAsking = false);
+        d.show();
+        sizeDialog(d);
     }
 
     /** 挑联系人之前必须有联系人表，同上（没认出固件就先读信道表认出基站）。 */
