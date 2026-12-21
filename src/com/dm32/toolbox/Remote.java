@@ -409,11 +409,11 @@ public final class Remote {
         List<Item> odLive = null, wxLive = null;
         if (odSeed != null) {
             try { odLive = fromOpendmr(odSeed); }
-            catch (Exception e) { if (cb != null) cb.at(0, -1, "OpenDMR 发布页没拉到（" + e.getMessage() + "），先用内置那份"); }
+            catch (Exception e) { if (cb != null) cb.at(0, -1, "OpenDMR：GitHub 连不上，这次用内置那份（换网络后点「重新联网取一次」拉最新）"); }
         }
         if (wxSeed != null) {
             try { wxLive = fromWavex(wxSeed); }
-            catch (Exception e) { if (cb != null) cb.at(0, -1, "WaveX 发布页没拉到（" + e.getMessage() + "），先用内置那份"); }
+            catch (Exception e) { if (cb != null) cb.at(0, -1, "WaveX：GitHub 连不上，这次用内置那份（换网络后点「重新联网取一次」拉最新）"); }
         }
         boolean odTaken = false, wxTaken = false;
         for (Item it : m.items) {
@@ -773,7 +773,32 @@ public final class Remote {
     }
 
     // ---------------------------------------------------------------- 网络
-    static final int TIMEOUT = 20000;
+    static final int TIMEOUT = 8000;   // 连不上就别死等：清单类请求 8 秒定生死，页面上本来就有内置那份兜底
+
+    // GitHub 在国内经常整段连不上。一次连不上就当这段时间它不通：后面同一轮里不再一家一家去试，
+    // 直接把话说清楚（用户要的是「别干等」，不是「一直重试」）。换网络后点「重新联网取一次」会重置。
+    static volatile long ghDownUntil = 0;
+
+    static boolean isGithub(String url) {
+        return url != null && url.toLowerCase().contains("github");
+    }
+
+    static boolean githubDown() {
+        return System.currentTimeMillis() < ghDownUntil;
+    }
+
+    static void markGithubDown() {
+        ghDownUntil = System.currentTimeMillis() + 10L * 60L * 1000L;
+    }
+
+    /** 用户主动要求重拉时调用：把「GitHub 不通」的记性清掉，再试一次。 */
+    public static void resetGithubBlock() {
+        ghDownUntil = 0;
+    }
+
+    static IOException ghSkipError() {
+        return new IOException("GitHub 连不上（刚才试过就不再试了）。换手机流量或开代理后再点一次「重新联网取一次」");
+    }
 
     /** 由 MainActivity 在启动时填成真实的 versionName，别在这儿写死（写死就会随版本漂）。 */
     public static String appUa = "DM32Toolbox (Android)";
@@ -795,12 +820,19 @@ public final class Remote {
     }
 
     public static String fetchText(String url) throws IOException {
-        return fetchText(url, TIMEOUT, 45000);
+        return fetchText(url, TIMEOUT, 15000);
     }
 
     /** 短超时版：给「点一下就想知道行不行」的联网用，别让界面干等。 */
     public static String fetchText(String url, int connectMs, int readMs) throws IOException {
-        HttpURLConnection c = open(url, connectMs, readMs);
+        if (isGithub(url) && githubDown()) throw ghSkipError();
+        HttpURLConnection c;
+        try {
+            c = open(url, connectMs, readMs);
+        } catch (IOException e) {
+            if (isGithub(url)) markGithubDown();
+            throw e;
+        }
         try {
             int code = c.getResponseCode();
             if (code / 100 != 2) throw new IOException("HTTP " + code + "：" + url);
@@ -811,31 +843,52 @@ public final class Remote {
             while ((n = in.read(b)) > 0) o.write(b, 0, n);
             in.close();
             return o.toString("UTF-8");
+        } catch (IOException e) {
+            if (isGithub(url)) markGithubDown();
+            throw e;
         } finally {
             c.disconnect();
         }
     }
 
     public static byte[] fetch(String url, Progress cb) throws IOException {
-        HttpURLConnection c = open(url);
-        try {
-            int code = c.getResponseCode();
-            if (code / 100 != 2) throw new IOException("HTTP " + code + "：" + url);
-            int total = c.getContentLength();
-            InputStream in = c.getInputStream();
-            ByteArrayOutputStream o = new ByteArrayOutputStream(Math.max(65536, total));
-            byte[] b = new byte[16384];
-            int n, got = 0;
-            while ((n = in.read(b)) > 0) {
-                o.write(b, 0, n);
-                got += n;
-                if (cb != null) cb.at(got, total, "下载");
+        if (isGithub(url) && githubDown()) throw ghSkipError();
+        // 大文件最容易在中途被掐断（手机上尤其常见）：卡住就重开连接再下一次，最多 3 遍。
+        IOException last = null;
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            if (attempt > 1 && cb != null) cb.at(0, 0, "下到一半断了，重试 " + (attempt - 1) + "/2");
+            HttpURLConnection c = null;
+            try {
+                c = open(url, TIMEOUT, 20000);   // 读超时别给 45 秒：卡住就早点断、早点重来
+                int code = c.getResponseCode();
+                if (code / 100 != 2) throw new IOException("HTTP " + code + "：" + url);
+                int total = c.getContentLength();
+                InputStream in = c.getInputStream();
+                ByteArrayOutputStream o = new ByteArrayOutputStream(Math.max(65536, total));
+                byte[] b = new byte[16384];
+                int n, got = 0;
+                while ((n = in.read(b)) > 0) {
+                    o.write(b, 0, n);
+                    got += n;
+                    if (cb != null) cb.at(got, Math.max(total, 0), "下载");
+                }
+                in.close();
+                if (total > 0 && got != total) throw new IOException("只下到 " + got + "/" + total + " 字节");
+                return o.toByteArray();
+            } catch (IOException e) {
+                last = e;
+                // 连都连不上就别再来两遍：GitHub 挂了重试三次也只是多等 24 秒
+                String msg = e.getMessage() == null ? "" : e.getMessage();
+                if (isGithub(url) && (msg.contains("failed to connect") || msg.contains("Connection timed out")
+                        || msg.contains("ETIMEDOUT"))) {
+                    markGithubDown();
+                    break;
+                }
+            } finally {
+                if (c != null) c.disconnect();
             }
-            in.close();
-            return o.toByteArray();
-        } finally {
-            c.disconnect();
         }
+        throw last == null ? new IOException("下载失败：" + url) : last;
     }
 
     /** SHA256SUMS.txt 里找某个文件名的校验值；找不到返回 null。 */

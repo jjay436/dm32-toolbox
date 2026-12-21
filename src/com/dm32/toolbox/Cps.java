@@ -30,6 +30,8 @@ public final class Cps {
         public int type;         // 0 组呼 / 1 个呼 / 2 全呼
         public int ts;           // 0 不指定 / 1 / 2
         public byte[] raw;
+        /** 名字原来是 GB 存的、读的时候已按这台固件改成 UTF-8：写回要一起写。 */
+        public boolean recode;
 
         public static final String[] TYPES = {"组呼", "个呼", "全呼"};
 
@@ -66,6 +68,7 @@ public final class Cps {
         c.index = index;
         c.addr = addr;
         c.name = Text.decode(r, 0, 16);
+        if (Text.recodeName(r, 0, 16, c.name)) c.recode = true;
         c.id = id;
         c.type = type;
         int tsb = r[0x17] & 0xFF;
@@ -77,9 +80,9 @@ public final class Cps {
     /** 只改名字/号码/类型/时隙，其余字节原样。返回错误提示，null = 成功。 */
     public static String applyContact(Contact c, String name, String idText, int type, int ts) {
         if (name == null || name.trim().isEmpty()) return "名字不能为空";
-        byte[] nm = Text.encode(name);
+        byte[] nm = Text.encodeName(name);
         if (nm.length == 0) return "名字不能为空";
-        if (nm.length > 16) return Text.tooLong(nm.length, 16);
+        if (nm.length > 16) return Text.tooLongName(nm.length, 16);
         int id;
         if (type == 2) id = 0xFFFFFF;
         else {
@@ -97,6 +100,7 @@ public final class Cps {
         c.id = id;
         c.type = type;
         c.ts = ts;
+        c.recode = false;
         return null;
     }
 
@@ -133,7 +137,7 @@ public final class Cps {
     public static byte[] contactRecord(String name, int id, int type, int ts) {
         byte[] rec = new byte[CONTACT_SIZE];
         java.util.Arrays.fill(rec, (byte) 0xFF);
-        byte[] nm = Text.encode(name == null ? "" : name.trim());
+        byte[] nm = Text.encodeName(name == null ? "" : name.trim());
         for (int i = 0; i < 16; i++) rec[i] = (byte) (i < nm.length ? nm[i] : 0xFF);
         putBcd8(rec, 0x10, id);
         rec[0x14] = (byte) type;
@@ -188,6 +192,7 @@ public final class Cps {
         public String name = "";
         public int[] channels = new int[0];
         public byte[] raw;
+        public boolean recode;
     }
 
     public static List<Zone> zones(Port p, int base) throws FlashError {
@@ -204,6 +209,7 @@ public final class Cps {
             z.index = i;
             z.addr = addr;
             z.name = Text.decode(r, 0, 16);
+            if (Text.recodeName(r, 0, 16, z.name)) z.recode = true;
             List<Integer> ch = new ArrayList<>();
             for (int k = 0; k < 80; k++) {
                 int n = (r[16 + 2 * k] & 0xFF) | ((r[17 + 2 * k] & 0xFF) << 8);
@@ -245,6 +251,7 @@ public final class Cps {
         public String name = "";
         public int[] contacts = new int[0];
         public byte[] raw = new byte[LIST_SIZE];
+        public boolean recode;
 
         public String line() {
             StringBuilder sb = new StringBuilder((index + 1) + ". " + (name.isEmpty() ? "（未命名）" : name)
@@ -276,6 +283,7 @@ public final class Cps {
             l.addr = addr;
             l.count = c;
             l.name = Text.decode(r, 0, 16);
+            if (Text.recodeName(r, 0, 16, l.name)) l.recode = true;
             List<Integer> mem = new ArrayList<>();
             for (int k = 0; k < Math.min(c - 1, LIST_MEMBERS); k++) {
                 int n = (r[16 + 2 * k] & 0xFF) | ((r[17 + 2 * k] & 0xFF) << 8);
@@ -293,8 +301,8 @@ public final class Cps {
     /** 只改名字与成员，其余字节原样。返回错误提示，null = 成功。 */
     public static String applyRxList(RxList l, String name, int[] contacts) {
         if (name == null || name.trim().isEmpty()) return "名字不能为空";
-        byte[] nm = Text.encode(name);
-        if (nm.length > 16) return Text.tooLong(nm.length, 16);
+        byte[] nm = Text.encodeName(name);
+        if (nm.length > 16) return Text.tooLongName(nm.length, 16);
         if (contacts.length > LIST_MEMBERS) return "成员最多 " + LIST_MEMBERS + " 个";
         for (int n : contacts) {
             if (n < 1 || n > N_CONTACTS) return "成员要填「联系人」的序号 1–" + N_CONTACTS;
@@ -311,6 +319,7 @@ public final class Cps {
         l.name = name.trim();
         l.contacts = contacts.clone();
         l.count = contacts.length + 1;
+        l.recode = false;
         return null;
     }
 
@@ -328,6 +337,7 @@ public final class Cps {
         public int index, addr;
         public String name = "", code = "";
         public byte[] raw = new byte[DTMF_SIZE];
+        public boolean recode;
 
         public String line() { return (index + 1) + ". " + (name.isEmpty() ? "（未命名）" : name) + "　" + code; }
     }
@@ -348,6 +358,7 @@ public final class Cps {
             d.index = i;
             d.addr = base + DTMF_BASE + i * DTMF_SIZE;
             d.name = Text.decode(r, 0, 16);
+            if (Text.recodeName(r, 0, 16, d.name)) d.recode = true;
             d.code = decodeDtmfCode(r);
             d.raw = r;
             out.add(d);
@@ -377,8 +388,8 @@ public final class Cps {
 
     public static String applyDtmf(Dtmf d, String name, String code) {
         if (name == null || name.trim().isEmpty()) return "名字不能为空";
-        byte[] nm = Text.encode(name);
-        if (nm.length > 16) return Text.tooLong(nm.length, 16);
+        byte[] nm = Text.encodeName(name);
+        if (nm.length > 16) return Text.tooLongName(nm.length, 16);
         String c = code == null ? "" : code.trim().toUpperCase(Locale.US);
         if (c.isEmpty()) return "数码不能为空";
         if (c.length() > 16) return "数码最多 16 位（现在 " + c.length() + " 位）";
@@ -391,6 +402,7 @@ public final class Cps {
         for (int i = 0; i < c.length(); i++) r[16 + i] = (byte) DTMF_KEYS.indexOf(c.charAt(i));
         d.name = name.trim();
         d.code = c;
+        d.recode = false;
         return null;
     }
 
@@ -402,8 +414,8 @@ public final class Cps {
     /** 只改名字与成员信道号，记录里 16+2×80 之后的字节原样保留。 */
     public static String applyZone(Zone z, String name, int[] channels) {
         if (name == null || name.trim().isEmpty()) return "名字不能为空";
-        byte[] nm = Text.encode(name);
-        if (nm.length > 16) return Text.tooLong(nm.length, 16);
+        byte[] nm = Text.encodeName(name);
+        if (nm.length > 16) return Text.tooLongName(nm.length, 16);
         if (channels.length > 80) return "一个区最多 80 条信道";
         for (int n : channels) if (n < 1 || n > 1024) return "成员要填信道序号 1–1024";
         byte[] r = z.raw;
@@ -417,6 +429,7 @@ public final class Cps {
         }
         z.name = name.trim();
         z.channels = channels.clone();
+        z.recode = false;
         return null;
     }
 

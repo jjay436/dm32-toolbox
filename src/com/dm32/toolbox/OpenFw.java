@@ -55,6 +55,11 @@ public final class OpenFw {
         public boolean bad;
         /** 界面上新加出来的一条：位图还没置位，写回时要先写记录再置位。 */
         public boolean added;
+        /**
+         * 这条的名字在电台里是 GB 编码存的（不是 UTF-8）：固件只认 3 字节 UTF-8，
+         * GB 会一个字节一个字地画成乱码。读的时候已经就地改成 UTF-8，写回时必须一起写。
+         */
+        public boolean recode;
         public String name = "";
         public int rxHz, txHz;
         public int mode;                    // modes(kind) 的下标
@@ -86,6 +91,7 @@ public final class OpenFw {
             c.lat = lat; c.lon = lon;
             c.raw = raw.clone();
             c.added = added;
+            c.recode = recode;
             return c;
         }
 
@@ -284,6 +290,8 @@ public final class OpenFw {
         c.number = number;
         c.addr = base + channelAddr(number);
         c.name = Text.decode(rec, F_NAME, 16);
+        // 名字存的编码和这台固件要的不一样（GB 存进按 UTF-8 画字的固件）就地改过来，写回时一起带过去。
+        if (Text.recodeName(rec, F_NAME, 16, c.name)) c.recode = true;
         c.rxHz = rx;
         c.txHz = tx;
         int digital = rec[F_MODE] & 0xFF, od = rec[F_ODMODE] & 0xFF;
@@ -361,9 +369,9 @@ public final class OpenFw {
         if (c.mode < 0 || c.mode >= names.length) return "模式越界";
         String nmS = c.name == null ? "" : c.name.trim();
         if (nmS.isEmpty()) return "名称不能为空";
-        byte[] nm = Text.encode(nmS);
+        byte[] nm = Text.encodeName(nmS);
         if (nm.length == 0) return "名称不能为空";
-        if (nm.length > 16) return Text.tooLong(nm.length, 16);
+        if (nm.length > 16) return Text.tooLongName(nm.length, 16);
         if (c.rxHz <= 0 || c.txHz <= 0) return "收发频率都要填";
         if (c.power < 0 || c.power > 255) return "功率是 0–255 的字节";
         if (c.squelch < 0 || c.squelch > 21) return "静噪 0–21";
@@ -434,9 +442,10 @@ public final class OpenFw {
         String[] names = modes(c.kind);
         if (mode < 0 || mode >= names.length) return "模式越界";
         byte[] b = c.raw;
-        byte[] nm = Text.encode(name);
+        String nmS = name == null ? "" : name.trim();
+        byte[] nm = Text.encodeName(nmS);
         if (nm.length == 0) return "名称不能为空";
-        if (nm.length > 16) return Text.tooLong(nm.length, 16);
+        if (nm.length > 16) return Text.tooLongName(nm.length, 16);
         int rx = Codeplug.mhzToHz(rxMhz), tx = Codeplug.mhzToHz(txMhz);
         if (rx < 0) return "接收频率写错了（要 MHz）";
         if (tx < 0) return "发射频率写错了（要 MHz）";
@@ -519,6 +528,11 @@ public final class OpenFw {
      * 分别贴、分别写。两边都和电台里一样就一个字节都不写（返回 false）。
      */
     static boolean putRecord(DebugLink dl, int addr, byte[] record) throws FlashError {
+        return putRecord(dl, addr, record, false);
+    }
+
+    /** force=true：一样也照写（擦一次写一次），用于「强制全写」。 */
+    static boolean putRecord(DebugLink dl, int addr, byte[] record, boolean force) throws FlashError {
         int sector = addr & ~0xFFF;
         int off = addr - sector;
         int n1 = Math.min(CH_SIZE, 4096 - off);
@@ -537,6 +551,7 @@ public final class OpenFw {
         boolean diffA = false, diffB = false;
         for (int i = 0; i < n1; i++) if (pageA[off + i] != record[i]) { diffA = true; break; }
         for (int i = 0; i < n2; i++) if (pageB[i] != record[n1 + i]) { diffB = true; break; }
+        if (force) { diffA = true; diffB = n2 > 0; }   // 强制全写：一样也写
         if (!diffA && !diffB) return false;
         if (diffA) {
             System.arraycopy(record, 0, pageA, off, n1);
@@ -582,10 +597,21 @@ public final class OpenFw {
      * 反过来先置位会留下「位图说在用、记录还是 FF」的空记录，电台会读出乱频率。
      */
     public static int[] add(Port p, Ch c) throws FlashError {
+        return add(p, c, false);
+    }
+
+    /**
+     * 2.20.77：force=true 就是「强制全写」——不看差异，这条的 56 字节原样擦一次写一次再回读。
+     * 平时用不着，只在怀疑电台里那几条记录本身坏了、或上次写到一半拔线想整表重置时用。
+     */
+    public static int[] add(Port p, Ch c, boolean force) throws FlashError {
         DebugLink dl = new DebugLink(p, 3000);
         byte[] rec = new byte[CH_SIZE];
         System.arraycopy(c.raw, 0, rec, 0, CH_SIZE);
-        if (!putRecord(dl, c.addr, rec)) throw new FlashError("电台拒绝了记录写入（第 " + c.number + " 条），位图没动");
+        // 2.20.74：putRecord 返回 false 只代表「56 字节和电台里一模一样，不需要写」，
+        // 以前这里当成「电台拒绝」直接抛错 —— 于是「整表重写」在数据本来就对的时候必然失败，
+        // 用户看到的就是「整表再写没有改动的话写不了」。一样就是好事：跳过记录写入，只补位图。
+        boolean recChanged = putRecord(dl, c.addr, rec, force);
         byte[] back = dl.cpsRead(1, c.addr, CH_SIZE, 3);
         if (back == null || back.length < CH_SIZE) throw new FlashError("新增后回读这条失败，位图没动");
         for (int i = 0; i < CH_SIZE; i++) {
@@ -613,7 +639,7 @@ public final class OpenFw {
                 throw new FlashError("位图回读不一致，这条还不算存在");
             }
         }
-        return new int[]{1, 1};
+        return new int[]{recChanged ? 1 : 0, 1};
     }
 
     /**
@@ -664,5 +690,122 @@ public final class OpenFw {
             }
         }
         return new int[]{bitCleared ? 1 : 0, recErased ? 1 : 0};
+    }
+
+    // ---------------------------------------------------------------- APRS 台站（2.20.96）
+
+    /**
+     * APRS 配置块在码表「EEPROM 区」0x1588 起，8 条 × 64 字节 —— 出处是 OpenDMR 源码
+     * services/codeplug.c 的 ADDR_APRS_CONFIGS = 0x1588 与 codeplug_get_aprs_config()。
+     *
+     * 一条 64 字节（照 codeplug_aprs_config_t 的排布）：
+     *   0..7   name[8]（名字，0xFF / 0 之后不看）
+     *   8      sender_ssid
+     *   9..11  latitude[3]、12..14 longitude[3]：24 位定点，bit23 符号、22:15 度、14:0 万分之一度
+     *   15..21 path1{name[6],ssid}、22..28 path2{name[6],ssid}
+     *   29     icon_table（0 = '/'，其它 = '\\'）、30 icon_index（符号 - '!'）
+     *   31..54 comment[24]
+     *   55..58 beacon_freq（10 Hz 小端，0 = 用信道的）
+     *   59..60 reserved、61 flags、62..63 magic（0x4152 / 0x4153）
+     * flags：bit0 300 波特、bit1 用固定位置、bit2 发 QSY、bit3 监听、7:4 位置模糊档。
+     *
+     * 跟固件一样的判空：名字首字节 0xFF，或版本号不是 0x4152/0x4153。
+     */
+    public static final int APRS_OFF = EE + 0x1588, APRS_MAX = 8, APRS_SIZE = 64;
+    static final int APRS_MAGIC = 0x4152, APRS_MAGIC3 = 0x4153;
+
+    static String apText(byte[] b, int at, int len) {
+        StringBuilder s = new StringBuilder();
+        for (int i = 0; i < len; i++) {
+            int c = b[at + i] & 0xFF;
+            if (c == 0xFF || c == 0x00) break;
+            s.append((char) c);
+        }
+        return s.toString().trim();
+    }
+
+    /**
+     * 24 位定点坐标。空槽那种 FF FF FF 会解出 -258.2767 这种鬼值，所以解完先按经纬度的
+     * 合法范围掐一遍：纬度 ±90、经度 ±180，出界就返回 NaN，调用方留空。
+     */
+    static double apCoord(byte[] b, int at) {
+        int f = (b[at] & 0xFF) | ((b[at + 1] & 0xFF) << 8) | ((b[at + 2] & 0xFF) << 16);
+        double v = ((f & 0x7FFFFF) >> 15) + ((f & 0x7FFF) / 10000.0);
+        if (f == 0xFFFFFF) return Double.NaN;
+        return (f & 0x800000) != 0 ? -v : v;
+    }
+
+    /**
+     * 0x37 那 32 位频率的单位，各家规范都没写死（RadioFoundry 的 7.3.8 只写「unaligned LE」，
+     * qdmr/OpenGD77 的历史记录里两种都出现过）。所以不硬猜，按值反推：
+     *   按 Hz 存  → 每 MHz 一百万，144.64 MHz 就是 144640000
+     *   按 10 Hz 存 → 每 MHz 十万，144.64 MHz 就是 14464000
+     * 两种各除一遍，谁落在 100~600 MHz 就用谁；都不落在这一段就留空，
+     * 不编一个看起来像真的兆数出来。
+     */
+    static String apMhz(int v) {
+        if (v <= 0) return "";
+        String hz = apTryMhz(v, 1e6);
+        if (hz != null) return hz;
+        return apTryMhz(v, 1e5);
+    }
+
+    static String apTryMhz(int v, double div) {
+        double mhz = v / div;
+        if (mhz < 100 || mhz > 600) return null;
+        String s = String.format(java.util.Locale.US, "%.5f", mhz);
+        while (s.endsWith("0") && s.length() - s.indexOf('.') > 4) s = s.substring(0, s.length() - 1);
+        return s;
+    }
+
+    static String apPath(byte[] b, int at) {
+        String n = apText(b, at, 6);
+        if (n.isEmpty()) return "";
+        return n + "-" + (b[at + 6] & 0xFF);
+    }
+
+    /** 8 条配置 → aprs.csv 那 16 列（列序 = CodeplugCsv.APRS_HEAD）；空槽、读歪的不出行。 */
+    public static java.util.List<String[]> parseAprs(byte[] b) {
+        java.util.List<String[]> out = new java.util.ArrayList<>();
+        if (b == null) return out;
+        for (int k = 0; k < APRS_MAX; k++) {
+            int at = k * APRS_SIZE;
+            if (at + APRS_SIZE > b.length) break;
+            if ((b[at] & 0xFF) == 0xFF) continue;
+            int magic = (b[at + 62] & 0xFF) | ((b[at + 63] & 0xFF) << 8);
+            if (magic != APRS_MAGIC && magic != APRS_MAGIC3) continue;
+            String name = apText(b, at, 8);
+            if (name.isEmpty()) continue;
+            String[] r = new String[16];
+            for (int i = 0; i < 16; i++) r[i] = "";
+            int fl = b[at + 61] & 0xFF;
+            r[0] = String.valueOf(k + 1);
+            r[1] = name;
+            r[2] = String.valueOf(b[at + 8] & 0xFF);
+            r[3] = apPath(b, at + 15);
+            r[4] = apPath(b, at + 22);
+            // 0x1D 直接就是符号表字符（'/' 主表、'\\' 备用表），不是 0/1 的下标；
+            // 0x1E 直接是符号的 ASCII 码（'!'..'~'），不是相对 '!' 的偏移 —— 照固件 codeplug_aprs() 的读法。
+            int tbl = b[at + 29] & 0xFF;
+            r[5] = tbl == '\\' ? "\\" : "/";
+            int sym = b[at + 30] & 0xFF;
+            r[6] = (sym >= '!' && sym <= '~') ? String.valueOf((char) sym) : "";
+            r[7] = apText(b, at + 31, 24);
+            r[8] = apMhz((b[at + 55] & 0xFF) | ((b[at + 56] & 0xFF) << 8)
+                    | ((b[at + 57] & 0xFF) << 16) | ((b[at + 58] & 0xFF) << 24));
+            r[9] = (fl & 0x01) != 0 ? "Yes" : "No";
+            r[10] = (fl & 0x02) != 0 ? "Yes" : "No";
+            double lat = apCoord(b, at + 9), lon = apCoord(b, at + 12);
+            r[11] = (Double.isNaN(lat) || Math.abs(lat) > 90) ? ""
+                    : String.format(java.util.Locale.US, "%.4f", lat);
+            r[12] = (Double.isNaN(lon) || Math.abs(lon) > 180) ? ""
+                    : String.format(java.util.Locale.US, "%.4f", lon);
+            r[13] = (fl & 0x04) != 0 ? "Yes" : "No";
+            r[14] = (fl & 0x08) != 0 ? "Yes" : "No";
+            // 位置模糊档的位次随版本变：0x4153 在 bit5-7，老版 0x4152 整体低一位（bit4-6）
+            r[15] = String.valueOf(magic == APRS_MAGIC3 ? ((fl >> 5) & 0x07) : ((fl >> 4) & 0x07));
+            out.add(r);
+        }
+        return out;
     }
 }

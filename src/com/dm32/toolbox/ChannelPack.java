@@ -49,6 +49,11 @@ public final class ChannelPack {
         public String contact = "", rxList = ""; // 联系人 / 接收组：按名字存，导入时按名字找
         public int dmrId;
 
+        /** 2.20.81：从电脑写频包（CSV）进来时，原样的 Mode 字样和整行原文。
+         *  这台不认的列（APRS / Tone Burst / DMO / Talker Alias / SFR …）靠 raw 原样带回去。 */
+        public String modeWord = "";
+        public String[] raw;
+
         /** 名字里有没有非 ASCII（中文、全角）：目标族字库多半不带，导入时要提醒。 */
         public boolean cnName() {
             for (int i = 0; i < name.length(); i++) if (name.charAt(i) > 0x7E) return true;
@@ -88,6 +93,10 @@ public final class ChannelPack {
         public final List<Zn> zn = new ArrayList<>();
         public final List<Rl> rl = new ArrayList<>();
         public final List<Dt> dt = new ArrayList<>();
+        /** 电脑写频包里的 aprs.csv 原文（原样带回去的兜底）。 */
+        public String rawAprs = "";
+        /** 2.20.94：aprs.csv 解出来的行（16 列，不含表头）。非空 = App 里能改，导出按这些行重写。 */
+        public List<String[]> aprsRows;
 
         public String famName() {
             if (kind == 1) return "OpenDMR";

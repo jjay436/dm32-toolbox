@@ -679,8 +679,14 @@ public final class DebugLink {
     }
 
     private boolean writeAt(int sector, int addr, byte[] data) throws FlashError {
-        // 电台确认过的高速只留 5 秒：上一次收发改完超过 3 秒，就先落回 115200 再写（宁慢不错位）
-        if (baud != BAUD_BASE && System.currentTimeMillis() - lastTalk > 3000) speedDown();
+        // 电台确认过的高速只留 5 秒。以前这里是「静默超 3 秒就直接落回 115200」，
+        // 结果偶发一次重试就把整趟写入拖成慢速。现在先在本速上敲一条 44 4B 续命：
+        // 通了就继续高速（宁快不错位，因为这条请求本身就证明链路和电台都在），不通过才降。
+        if (baud != BAUD_BASE && System.currentTimeMillis() - lastTalk > 3000) {
+            boolean alive;
+            try { sectorCrc(addr); alive = true; } catch (Throwable t) { alive = false; }
+            if (!alive) speedDown();
+        }
         byte[] prep = {0x58, 1, (byte) (sector >> 16), (byte) (sector >> 8), (byte) sector};
         if (fails > 0) drain();   // 上一次没吭声才清缓冲；干净时省下 150 ms/扇区
         Boolean ready = null;

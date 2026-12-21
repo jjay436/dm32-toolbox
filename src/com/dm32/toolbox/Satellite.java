@@ -88,6 +88,16 @@ public final class Satellite {
 
     static byte[] le32b(int v) { return new byte[]{(byte) v, (byte) (v >> 8), (byte) (v >> 16), (byte) (v >> 24)}; }
 
+    /** 只问版本和容量：返回 {ver, cap}。 */
+    public static int[] caps(Port p) throws FlashError {
+        DebugLink dl = new DebugLink(p, 2000);
+        byte[] r = dl.request(CMD, new byte[]{OP_INFO});
+        if (r.length != 5) throw new FlashError("电台回了个不认识的卫星信息（" + r.length + " 字节）");
+        int ver = r[0] & 0xFF, cap = le16(r, 1);
+        if (ver < 5) throw new FlashError("固件卫星协议版本 " + ver + "，需要 ≥5");
+        return new int[]{ver, cap};
+    }
+
     /** 固件支不支持：返回 "版本 x，可存 n 颗"，不支持就抛。 */
     public static String info(Port p, Log log) throws FlashError {
         DebugLink dl = new DebugLink(p, 2000);
@@ -107,6 +117,50 @@ public final class Satellite {
         List<Integer> ids = new ArrayList<>();
         for (int i = 0; i < n; i++) ids.add(le32(r, 1 + i * 8));
         return ids;
+    }
+
+    /** 电台里现在装着的一颗：NORAD 号 + 它的收发频率（频率读不到时是 0）。 */
+    public static final class InRadio {
+        public int catalogId, rxHz, txHz, toneTenths;
+
+        public String freqText() {
+            if (rxHz <= 0 && txHz <= 0) return "频率没读到";
+            return String.format(java.util.Locale.US, "收 %.5f / 发 %.5f", rxHz / 1e6, txHz / 1e6);
+        }
+    }
+
+    /**
+     * 读电台里现在用着的那几颗，连频率一起读：
+     * OP_LIST 给 NORAD 号，OP_PROFILE_VALUES_GET 给每颗的收/发/亚音。
+     * 频率读不到不影响清单（老固件没这条命令），这时 InRadio 里的频率是 0。
+     */
+    public static List<InRadio> inventoryProfiles(Port p) throws FlashError {
+        DebugLink dl = new DebugLink(p, 2000);
+        byte[] list = dl.request(CMD, new byte[]{OP_LIST, 0, 0});
+        if (list.length < 1) throw new FlashError("读卫星清单失败");
+        int n = list[0] & 0xFF;
+        if (list.length != 1 + n * 8) throw new FlashError("卫星清单长度不对");
+        List<InRadio> out = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            InRadio r = new InRadio();
+            r.catalogId = le32(list, 1 + i * 8);
+            out.add(r);
+        }
+        if (out.isEmpty()) return out;
+        try {
+            byte[] vals = dl.request(CMD, new byte[]{OP_PROFILE_VALUES_GET});
+            int m = vals.length < 1 ? 0 : (vals[0] & 0xFF);
+            for (int i = 0; i < m && i < out.size(); i++) {
+                int o = 1 + i * 14;
+                if (o + 13 >= vals.length) break;
+                out.get(i).rxHz = le32(vals, o + 4);
+                out.get(i).txHz = le32(vals, o + 8);
+                out.get(i).toneTenths = le16(vals, o + 12);
+            }
+        } catch (FlashError ignored) {
+            // 老固件没这条：清单照用，频率留空
+        }
+        return out;
     }
 
     public static void push(Port p, List<Record> records, List<Profile> profiles, Log log) throws FlashError {

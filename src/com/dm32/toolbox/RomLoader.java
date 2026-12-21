@@ -27,7 +27,9 @@ public final class RomLoader {
     static final byte[] ROM_NAK = {0x02, 0x0A, 0x00, 0x03};     // 电台 → 主机：这块不对
 
     static final int ROM_BLOCK = 256;
-    static final int ROM_REPEAT_MS = 30;        // 慢线模式：每 30 ms 回一次
+    static final int ROM_REPEAT_MS = 30;        // 旧方案（连发）：每 30 ms 回一次，已停用
+    static final int ROM_REPEAT = 30;           // 官方 stub.js：同一个问候最多应答 30 次
+    static final int ROM_REPEAT_AFTER = 150;    // 官方 stub.js：150 ms 没等到 ACK 才补发下一次
     static final int LOAD_ADDR = 0x10000;       // stub 装到 SRAM 哪里（0x10000，离运行地址 0x30000 不重叠）
     static final int SRAM_LO = 0x10000, SRAM_HI = 0x58000;
 
@@ -40,6 +42,7 @@ public final class RomLoader {
     static final int DATAMEM = 0x140A0000;      // 数据 flash（片选 18）
     static final int DATA_CS = 18;
     static final int SECTOR = 4096;
+    static final int MAP_LO = 0xB00000, MAP_HI = 0xF00000;   // boards/dm32：地图区 4 MiB
 
     static final int TIMER2_VALUE = 0x14000018;
     static final int QUAD_ENABLE = 0x1100005C, LCSFC_BAUDR = 0x11000030, SYS_SOFT_RSTN = 0x11000000;
@@ -56,6 +59,9 @@ public final class RomLoader {
         void progress(int done, int total);
 
         boolean cancelled();
+
+        /** 到目前为止线上收到多少字节：0 就说明电台一声没吭（界面上要显示这个数） */
+        default void rx(int bytes) { }
     }
 
     private final Port port;
@@ -81,92 +87,118 @@ public final class RomLoader {
 
     /**
      * 一直听到 boot ROM 打招呼为止。
-     * slow=true 用慢线模式：从一开始就不停地回 02 14 00 03（ROM 会扔掉打招呼之前收到的），
-     * 这样 48 ms 的窗口再慢也总有应答在路上。要求开始这一刻电台是关着的。
+     * 2.20.38 起改成「听到问候再应答」（和官方 stub.js 一样）：静听阶段不发字节，
+     * 收到 02 24 00 03 立刻回一帧 02 14 00 03，150 ms 没等到 02 05 00 03 再补，最多 30 次。
+     * 连发（老的 slow 模式）实测会让 ROM 在 33 ms 内直接 00 10 00 03 放弃，所以停用。
      */
     public void listen(int seconds, boolean slow) throws FlashError {
-        port.resetInput();
-        rx.reset();
-        ByteArrayOutputStream acc = new ByteArrayOutputStream();
         long end = System.currentTimeMillis() + seconds * 1000L;
-        boolean seen = false;
-        int logged = 0;
-        byte[] tail = new byte[0];
+        int round = 0;
+        long lastRxSay = System.currentTimeMillis();
         while (System.currentTimeMillis() < end && !cb.cancelled()) {
-            if (slow) {
-                try { port.write(ROM_REPLY); } catch (FlashError ignored) { }
-            }
-            byte[] chunk = port.readExact(64, slow ? 26 : 40);
-            if (chunk.length > 0) {
-                acc.write(chunk, 0, chunk.length);
-                if (!slow && logged < 8) {          // 静听阶段：听到什么就记什么
-                    logged++;
-                    cb.log("听到 " + chunk.length + " 字节：" + hexHead(chunk, 16));
+            round++;
+            port.resetInput();
+            rx.reset();
+            ByteArrayOutputStream acc = new ByteArrayOutputStream();
+            int rxTotal = 0;
+            int logged = 0;
+            boolean preSent = false;
+            boolean seen = false;
+            while (System.currentTimeMillis() < end && !cb.cancelled()) {
+                byte[] chunk = port.readExact(8, 1);
+                if (chunk.length > 0) {
+                    acc.write(chunk, 0, chunk.length);
+                    rxTotal += chunk.length;
+                    cb.rx(chunk.length);
+                    if (logged < 6) {
+                        logged++;
+                        cb.log("听到 " + chunk.length + " 字节：" + hexHead(chunk, 16));
+                    }
+                }
+                long nowMs = System.currentTimeMillis();
+                if (nowMs - lastRxSay >= 10000) {
+                    lastRxSay = nowMs;
+                    cb.log("这 10 秒线上收到 " + rxTotal + " 字节" + (rxTotal == 0 ? "（电台一点都没回）" : ""));
+                    rxTotal = 0;
+                }
+                byte[] b = acc.toByteArray();
+                if (!preSent && b.length >= 2 && b[b.length - 2] == 0x02 && (b[b.length - 1] & 0xFF) == 0x24) {
+                    preSent = true;
+                    port.write(ROM_REPLY);
+                    cb.log("看到问候的帧头 02 24，先抢一帧 02 14 00 03（第 " + round + " 轮）");
+                }
+                if (indexOf(b, ROM_HELLO) >= 0) { seen = true; break; }
+                if (signOff(b)) {
+                    cb.log("第 " + round + " 轮没赶上：ROM 已经放行固件（收到 " + hexHead(b, 16)
+                            + "）——再关一次电、只按电源键开机，我接着听");
+                    break;
+                }
+                if (b.length > 96) {
+                    byte[] keep = new byte[64];
+                    System.arraycopy(b, b.length - 64, keep, 0, 64);
+                    acc.reset();
+                    acc.write(keep, 0, 64);
                 }
             }
-            byte[] b = acc.toByteArray();
-            int at = indexOf(b, ROM_HELLO);
-            if (at >= 0) {
-                seen = true;
-                break;
+            if (!seen) {
+                if (cb.cancelled()) throw new FlashError("已停止等待");
+                Loader.sleep(150);
+                continue;
             }
-            // ROM 放弃等待时会发一个 00 xx 00 03 的启动地址帧：说明问候没赶上，主机回应答太晚
-            if (signOff(b)) {
-                tail = b;
-                Loader.sleep(120);
-                byte[] more = port.readExact(64, 60);
-                if (more.length > 0) acc.write(more, 0, more.length);
-                throw new FlashError("boot ROM 打过招呼，但没等到应答就自己启动固件了（收到 " + hex(tail)
-                        + "）。这一版是「晚了一拍」：多半是线太慢或过了 USB 集线器。"
-                        + "再试一次，或者换 FTDI / CP210x / PL2303 的线（CH340 常常赶不上这 48 毫秒）。");
-            }
-            if (b.length > 96) {          // 只留尾巴，别越攒越大
-                byte[] keep = new byte[64];
-                System.arraycopy(b, b.length - 64, keep, 0, 64);
-                acc.reset();
-                acc.write(keep, 0, 64);
-            }
-        }
-        if (!seen) {
-            byte[] heard = acc.toByteArray();
-            if (heard.length > 0) {
-                cb.log("这 " + seconds + " 秒里线上来了 " + heard.length + " 字节：" + hexHead(heard, 24)
-                        + (heard.length > 24 ? " …" : "") + "（不是 boot ROM 的 02 24 00 03）");
-            }
-            throw new FlashError("等了 " + seconds + " 秒，boot ROM 没打招呼。"
-                    + "顺序要对：电台先关掉 → 关机状态下把线插到底 → 再开机，开机时一个键都别按。"
-                    + "（按了 PTT+SK1 进的是厂商更新模式，那条路不打招呼。）");
-        }
-        cb.log("boot ROM 打招呼了");
-        if (slow) {
-            // 慢线模式：打招呼之前发的应答 ROM 全扔掉，所以看见问候之后还要再补发一阵（官方是 150 ms）
-            long until = System.currentTimeMillis() + 220;
-            while (System.currentTimeMillis() < until) {
+            cb.log("boot ROM 打招呼了（第 " + round + " 轮）");
+            boolean acked = false, giveUp = false;
+            ByteArrayOutputStream heard = new ByteArrayOutputStream();
+            int tries = 0;
+            for (int n = 1; n <= ROM_REPEAT && !cb.cancelled(); n++) {
+                tries = n;
                 port.write(ROM_REPLY);
-                port.readExact(64, 25);
+                cb.log("第 " + n + " 次应答：TX 02 14 00 03，等 " + ROM_REPEAT_AFTER + " ms");
+                long until = System.currentTimeMillis() + ROM_REPEAT_AFTER;
+                while (System.currentTimeMillis() < until && !cb.cancelled()) {
+                    byte[] r = port.readExact(64, 20);
+                    if (r.length == 0) continue;
+                    heard.write(r, 0, r.length);
+                    byte[] a = heard.toByteArray();
+                    if (indexOf(a, ROM_ACK) >= 0) {
+                        acked = true;
+                        cb.log("ROM 收下了应答（回了 02 05 00 03），第 " + n + " 次对上");
+                        break;
+                    }
+                    if (signOff(a)) { giveUp = true; break; }
+                    if (indexOf(a, ROM_REPLY) >= 0) echo = true;
+                }
+                if (acked || giveUp) break;
             }
-        } else {
-            port.write(ROM_REPLY);
+            if (giveUp) {
+                cb.log("第 " + round + " 轮应答晚了一拍，ROM 自己启动固件了（收到 " + hex(heard.toByteArray())
+                        + "）——再关一次电、只按电源键开机，我接着听");
+                Loader.sleep(150);
+                continue;
+            }
+            if (!acked) {
+                byte[] h = heard.toByteArray();
+                cb.log("应答了 " + tries + " 次，ROM 没回 02 05 00 03，也没说放弃："
+                        + (h.length == 0 ? "（线上一个字节都没有）" : hex(h)) + "（接着往下装 stub 试试）");
+            }
+            ByteArrayOutputStream reply = new ByteArrayOutputStream();
+            for (int quiet = 0; quiet < 12; quiet++) {
+                byte[] r = port.readExact(64, 20);
+                if (r.length == 0) { if (quiet > 3) break; continue; }
+                reply.write(r, 0, r.length);
+                quiet = 0;
+            }
+            byte[] rp = reply.toByteArray();
+            if (indexOf(rp, ROM_REPLY) >= 0) {
+                echo = true;
+                cb.log("这根线会回显（发出去的字节又回来了），已经忽略");
+            }
+            if (rp.length > 0) cb.log("应答之后线上还有：" + hex(rp));
+            return;
         }
-        Loader.sleep(50);
-        // 收掉应答之后 ROM 可能回的话：回显（线在打环）或者 NAK（慢线模式下多发的应答被它拒了）
-        ByteArrayOutputStream reply = new ByteArrayOutputStream();
-        for (int quiet = 0; quiet < 30; quiet++) {
-            byte[] r = port.readExact(64, 20);
-            if (r.length == 0) { if (quiet > 3) break; continue; }
-            reply.write(r, 0, r.length);
-            quiet = 0;
-        }
-        byte[] rp = reply.toByteArray();
-        if (indexOf(rp, ROM_REPLY) >= 0) {
-            echo = true;
-            cb.log("这根线会回显（发出去的字节又回来了），已经忽略");
-        }
-        if (signOff(rp)) {
-            throw new FlashError("应答比 ROM 的耐心晚到了：它已经启动固件（收到 " + hex(rp) + "）。"
-                    + "换一根 FTDI / CP210x / PL2303 的线，或者别过集线器。");
-        }
-        if (rp.length > 0) cb.log("应答之后线上还有：" + hex(rp));
+        if (cb.cancelled()) throw new FlashError("已停止等待");
+        throw new FlashError("等了 " + seconds + " 秒，boot ROM 没打招呼。顺序：电台关到底 → 点「开始」让 App 先听 → "
+                + "只按电源键开机（别按 PTT / SK1：那两个键进的是厂商更新模式，那条路不打招呼）。"
+                + "\n\n要是反复开机都没回，多半是这根线赶不上 boot ROM 那几十毫秒——换 FTDI / CP210x 的线最稳。");
     }
 
     /** 把 stub 按 256 字节一块装进 SRAM，然后从 load 地址启动，等它回 "C7STUB"。 */
@@ -287,6 +319,20 @@ public final class RomLoader {
         cb.log("板级参数已确认（板 " + BOARD_ID + "，时钟 " + (round / 1000000) + " MHz）");
     }
 
+    /** 数据 flash 的 JEDEC ID（cs 18）：地图区在这片，不答话就别写。 */
+    public String checkDataId() throws FlashError {
+        byte[] id = spi(DATAMEM, DATA_CS, new byte[]{(byte) 0x9F}, 3);
+        StringBuilder s = new StringBuilder();
+        boolean blank = true, zero = true;
+        for (byte b : id) {
+            s.append(String.format("%02X", b & 0xFF));
+            if ((b & 0xFF) != 0xFF) blank = false;
+            if ((b & 0xFF) != 0) zero = false;
+        }
+        if (blank || zero) throw new FlashError("数据 flash 不答话（ID " + s + "）：片选或线不对，地图没写");
+        return s.toString();
+    }
+
     /** 程序 flash 的 JEDEC ID：芯片不答话（ff/00）说明片选或线不对。 */
     public String checkId() throws FlashError {
         byte[] id = spi(PROGMEM, -1, new byte[]{(byte) 0x9F}, 3);
@@ -305,9 +351,18 @@ public final class RomLoader {
 
     /** 让电台自己算 CRC：返回每个扇区的 {crc, blank}，数据不过线。 */
     public int[][] sums(int addr, int count) throws FlashError {
+        return sumsEx(PROGMEM, 1, addr, count);
+    }
+
+    /** 数据 flash（片选 18）的扇区 CRC：地图区 0xB00000..0xF00000 用它。 */
+    public int[][] sumsData(int addr, int count) throws FlashError {
+        return sumsEx(DATAMEM, DATA_CS, addr, count);
+    }
+
+    private int[][] sumsEx(int base, int cs, int addr, int count) throws FlashError {
         byte[] p = new byte[12];
-        putBe32(p, 0, PROGMEM);
-        p[4] = 1; p[5] = 0;
+        putBe32(p, 0, base);
+        memArgs(p, base, cs);
         putBe32(p, 6, addr);
         putBe16(p, 10, count);
         byte[] r = request(OP_SUMS, p, 1000 + count * 150, 3);
@@ -322,6 +377,42 @@ public final class RomLoader {
 
     /** 读一段程序区（压缩关掉，逐扇区校验 CRC，不对就整段重来）。 */
     public byte[] readProgram(int start, int len) throws FlashError {
+        return readEx(PROGMEM, 1, start, len);
+    }
+
+    /** 读一段数据 flash（地图区）：cs 18。 */
+    public byte[] readData(int start, int len) throws FlashError {
+        return readEx(DATAMEM, DATA_CS, start, len);
+    }
+
+    /**
+     * 摸一遍 stub 认哪些操作码（2.20.51 加）：真机 stub v7 对 0x09 回 BADOP，
+     * 说明这版 stub 的命令表和我们照 stub.js 写的不一样。这里空负载把 0x01..0x1F 全问一遍，
+     * 只有回 BADOP 的才是「不认识」，别的状态（OK / BADSUM / 其他）说明它认这个码。
+     */
+    public String probeOps() {
+        StringBuilder sb = new StringBuilder();
+        for (int op = 0x01; op <= 0x1F; op++) {
+            if (cb.cancelled()) break;
+            String st;
+            try {
+                port.resetInput();
+                rx.reset();
+                port.write(stubFrame(op, new byte[0], 0, 0));
+                int[] h = readFrame(400);
+                if (h[0] == BADOP) st = "不认";
+                else st = String.format("认（状态 0x%02X，体 %d 字节）", h[0], h[1]);
+            } catch (Throwable t) {
+                st = "没回声";
+            }
+            cb.log(String.format("操作码 0x%02X → %s", op, st));
+            if (!st.startsWith("不认") && !st.equals("没回声")) sb.append(String.format("0x%02X ", op));
+        }
+        cb.log("这版 stub 认的操作码：" + (sb.length() == 0 ? "（一个都没认，可能它要求带负载才算）" : sb.toString().trim()));
+        return sb.toString().trim();
+    }
+
+    private byte[] readEx(int base, int cs, int start, int len) throws FlashError {
         if (start % SECTOR != 0 || len % SECTOR != 0) throw new FlashError("读的起止要按 4 KB 对齐");
         byte[] out = new byte[len];
         int done = 0;
@@ -329,11 +420,11 @@ public final class RomLoader {
             int count = Math.min(8, (len - done) / SECTOR);
             int addr = start + done;
             byte[] p = new byte[12];
-            putBe32(p, 0, PROGMEM);
-            p[4] = 1; p[5] = 0;
-            putBe32(p, 6, addr);
-            p[8] = (byte) count;
-            p[9] = 0;                        // 不压缩
+            putBe32(p, 0, base);
+            memArgs(p, base, cs);
+            putBe32(p, 6, addr);             // 地址 4 字节在 6..9
+            p[10] = (byte) count;            // 块数
+            p[11] = 0;                       // 不压缩
             port.resetInput();
             rx.reset();
             port.write(stubFrame(OP_READ, p, 0, p.length));
@@ -427,7 +518,73 @@ public final class RomLoader {
         return written;
     }
 
+    /**
+     * 写数据 flash 的地图区（0xB00000..0xF00000，4 MiB）：按 CRC 只写不一样的扇区，每个扇区回读校验，
+     * 最后整段再核一遍。和程序区一样，写完要做的人是复位电台。
+     */
+    public int writeData(byte[] data, int start) throws FlashError {
+        if (data == null || data.length == 0 || data.length % SECTOR != 0) {
+            throw new FlashError("写入的数据要按 4 KB 对齐");
+        }
+        if (start < MAP_LO || start + data.length > MAP_HI) {
+            throw new FlashError("拒绝写地图区（0x" + Integer.toHexString(MAP_LO).toUpperCase()
+                    + "..0x" + Integer.toHexString(MAP_HI).toUpperCase() + "）以外的地方");
+        }
+        if (v6 && !configured) throw new FlashError("板级参数没确认，拒绝写 flash");
+
+        int sectors = data.length / SECTOR;
+        boolean[] todo = new boolean[sectors];
+        int n = 0;
+        for (int base = 0; base < sectors; base += 16) {
+            int count = Math.min(16, sectors - base);
+            int[][] s = sumsData(start + base * SECTOR, count);
+            for (int i = 0; i < count; i++) {
+                byte[] sec = new byte[SECTOR];
+                System.arraycopy(data, (base + i) * SECTOR, sec, 0, SECTOR);
+                if (s[i][0] != crc32(sec)) { todo[base + i] = true; n++; }
+            }
+        }
+        cb.log(sectors + " 个扇区里 " + n + " 个和电台上的不一样");
+        if (n == 0) {
+            cb.log("电台上的地图已经和这份一致，一个扇区都没写");
+            return 0;
+        }
+        int written = 0, done = 0;
+        for (int i = 0; i < sectors; i++) {
+            if (!todo[i]) continue;
+            if (cb.cancelled()) throw new FlashError("已取消（已经写了 " + written + " 个扇区，再写会接着补）");
+            writeOneEx(DATAMEM, DATA_CS, start + i * SECTOR, data, i);
+            written++;
+            done++;
+            cb.progress(done, n);
+        }
+        int bad = 0;
+        for (int base = 0; base < sectors; base += 16) {
+            int count = Math.min(16, sectors - base);
+            int[][] s = sumsData(start + base * SECTOR, count);
+            for (int i = 0; i < count; i++) {
+                byte[] sec = new byte[SECTOR];
+                System.arraycopy(data, (base + i) * SECTOR, sec, 0, SECTOR);
+                if (s[i][0] != crc32(sec)) bad++;
+            }
+        }
+        if (bad > 0) throw new FlashError("写完复查还有 " + bad + " 个扇区不一样：再写一次会补上");
+        cb.log("地图区全部扇区与文件一致");
+        return written;
+    }
+
+    /** stub.js 的 memArgs：flags 的第 0 位是「走 SPI 内存」，第 1 位是「带片选」；后一个字节是片选号。 */
+    private static void memArgs(byte[] p, int base, int cs) {
+        boolean hasCs = base == DATAMEM && cs > 1;
+        p[4] = (byte) (hasCs ? 3 : 1);
+        p[5] = (byte) (hasCs ? cs : 0);
+    }
+
     private void writeOne(int addr, byte[] data, int index) throws FlashError {
+        writeOneEx(PROGMEM, 1, addr, data, index);
+    }
+
+    private void writeOneEx(int base, int cs, int addr, byte[] data, int index) throws FlashError {
         byte[] sec = new byte[SECTOR];
         System.arraycopy(data, index * SECTOR, sec, 0, SECTOR);
         boolean blank = true;
@@ -436,8 +593,8 @@ public final class RomLoader {
             throw new FlashError("这版 stub（v" + version + "）没有整扇区写入命令，需要 v" + writeVersion + " 以上");
         }
         byte[] p = new byte[10 + (blank ? 0 : SECTOR)];
-        putBe32(p, 0, PROGMEM);
-        p[4] = 1; p[5] = 0;
+        putBe32(p, 0, base);
+        memArgs(p, base, cs);
         putBe32(p, 6, addr);
         if (!blank) System.arraycopy(sec, 0, p, 10, SECTOR);
         int want = crc32(sec);
