@@ -5374,27 +5374,55 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         });
     }
 
-    // ---------------------------------------------------------------- 开机画面（0x29 在线换图）
+    // ---------------------------------------------------------------- 开机画面（七家一张表）
 
     boolean artBusy;
-    int[] artPixels;                 // 120×160、已就位的 ARGB
+    int[] artPixels;                 // 120×160，0x29 那套用
+    int[] artBig;                    // 240×320，OpenDMR 那套用
     String artSrc = "";
     ImageView artView;
     TextView artOut;
 
+    /** 这台的开机画面走哪条路：1 = 0x29 在线换图；2 = OpenDMR 码表里的自定义块；0 = 这一族没有通路 */
+    volatile int artRoute = -1;
+    volatile String artWhy = "";
+
+    String artRouteText() {
+        if (artRoute == 1) {
+            return "这条路：0x29 在线换图 · 第 0 号槽 · 120×160、8 色（7216 字节）";
+        }
+        if (artRoute == 2) {
+            return "这条路：OpenDMR 码表自定义数据区的 type 1 块 · 240×320、16 色（38432 字节）";
+        }
+        if (artRoute == 0) {
+            return "这一族没有在线换图的通路（原厂 / WaveX）";
+        }
+        return "还没问电台：点「② 读电台现在那张」会自动认出这条路";
+    }
+
     void tabArt() {
-        LinearLayout c = cardH("开机画面 · 在线换图",
-                "RadioFoundry 系（包括中文优化版、HK6B、NXDN-P25、DM32Mayhem）的固件认 0x29 这条调试命令，"
-                + "可以不开机改图。屏幕是 240×320，图按 120×160 存、固件放大一倍画，所以一像素对四像素。\n"
-                + "· 存成 8 色调色板（3 bp），换色会有色块，照片类不太吃香，图标 / 字 / Logo 很干净；\n"
-                + "· 写完当场回读整幅比对，对不上会告诉你哪个字节错了；\n"
-                + "· 「恢复固件自带」只是把这一槽清掉，不动固件。\n\n"
-                + "原厂、OpenDMR、WaveX 没有这条命令：那几家只能刷自带画面的镜像。");
-        c.addView(sectionTitle("① 选一张图"));
-        artOut = text(artPixels == null ? "还没选图。点下面从相册挑一张，会缩成 120×160、居中裁。"
-                : "已选：" + artSrc + "（缩成 120×160、8 色）", artPixels == null ? Theme.sub() : Theme.txt(), 13);
+        LinearLayout c = cardH("开机画面 · 七家一张表",
+                "七家固件把开机画面存在三个完全不同的地方，这一页按电台自己认出来的族走对应的那条：\n"
+                + "· RadioFoundry 系（含 中文优化版 / HK6B / NXDN-P25 / DM32Mayhem）：调试命令 0x29 的第 0 号槽，"
+                + "120×160、8 色 7216 字节；\n"
+                + "· OpenDMR：码表自定义数据区里 type 1 那块，240×320、16 色 38432 字节（固件 boot_screen.c 就认这一段）；\n"
+                + "· 原厂 / WaveX：两份镜像里都没有可改的画（开机是固件自己画的字），只能刷自带画面的镜像。\n\n"
+                + "三个地方都是「只改这一块，别的一个字节不动」，写完当场回读逐字节比对，改动前先存一份旧内容到 下载/DM32。");
+        TextView rt = text(artRouteText(), artRoute == 0 ? Theme.warn() : (artRoute < 0 ? Theme.sub() : Theme.ok()), 13);
+        rt.setPadding(0, dp(6), 0, 0);
+        c.addView(rt);
+        if (artRoute < 0) {
+            greyRow(c, "② 读电台现在那张", "认路 + 读回来", this::artReadNow);
+        }
+        body.addView(c);
+
+        LinearLayout c1 = cardH("① 选一张图", "屏幕是 240×320。OpenDMR 那条按 240×320 存；0x29 那条按 120×160 存、固件放大一倍画。");
+        artOut = text(artPixels == null && artBig == null
+                        ? "还没选图。点下面从相册挑一张，会按比例缩、居中裁。"
+                        : "已选：" + artSrc + (artFromRadio > 0 ? "（从电台读回来的那张）" : ""),
+                artPixels == null && artBig == null ? Theme.sub() : Theme.txt(), 13);
         artOut.setPadding(0, dp(8), 0, 0);
-        c.addView(artOut);
+        c1.addView(artOut);
         artView = new ImageView(this);
         artView.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         LinearLayout.LayoutParams ivp = new LinearLayout.LayoutParams(
@@ -5402,16 +5430,111 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         ivp.topMargin = dp(10);
         artView.setLayoutParams(ivp);
         artView.setBackground(round(Theme.inner(), 12));
-        if (artPixels != null) artView.setImageBitmap(previewBmp(artPixels));
-        c.addView(artView);
-        c.addView(button("从相册选一张图", v -> pickArtImage()));
-        body.addView(c);
+        if (artBig != null) artView.setImageBitmap(previewBmp(artBig, Artwork.BW, Artwork.BH));
+        else if (artPixels != null) artView.setImageBitmap(previewBmp(artPixels, Artwork.W, Artwork.H));
+        c1.addView(artView);
+        c1.addView(button("从相册选一张图", v -> pickArtImage()));
+        body.addView(c1);
 
-        LinearLayout c2 = cardH("② 写到电台", null);
+        LinearLayout c2 = cardH("② 读写电台", "「读」只是把电台现在那张拿回来看，不改任何东西。");
+        c2.addView(button("读电台现在那张（只读）", v -> artReadNow()));
         c2.addView(button("换图到电台（开机画面）", v -> artWrite()));
         c2.addView(button("恢复固件自带的开机画面", v -> artClear()));
-        c2.addView(button("只看电台现在存的是哪一档（只读）", v -> artProbe()));
         body.addView(c2);
+    }
+
+    volatile int artFromRadio = 0;    // 预览里这张是从电台读回来的
+
+    /** 问电台走哪条路，读回来那张，铺到预览上。 */
+    void artReadNow() {
+        if (artBusy) {
+            say("正在读，等这一下完了再来");
+            return;
+        }
+        artBusy = true;
+        bgLine("读写电台", () -> {
+            Port p = port != null ? port : cable();
+            if (p == null) {
+                artBusy = false;
+                noCable();
+                return;
+            }
+            try {
+                int route = 0;
+                String why = "";
+                int[] big = null, small = null;
+                byte[] raw = null;
+                try {                                    // 先问 0x29（RadioFoundry 系这一条最省事）
+                    DebugLink dl = new DebugLink(p, 4000);
+                    Artwork.Info in = Artwork.info(dl, Artwork.SLOT_BOOT);
+                    route = 1;
+                    say("0x29 认这条命令，开机画面槽现在：" + in.text());
+                    if (in.format != 0) {
+                        byte[] art = Artwork.read(dl, Artwork.SLOT_BOOT);
+                        raw = art;
+                        small = Artwork.decodeBoot(art);
+                        say("读回来了 " + art.length + " 字节");
+                    }
+                } catch (Throwable e1) {
+                    why = em(e1);
+                    say("0x29 没认：" + why);
+                    try {
+                        int fk = famKind() >= 0 ? famKind() : (OpenDmr.probe(p) != null ? 1 : -1);
+                        if (fk == 1) {
+                            byte[] img = OpenDmr.bootImage(p, OpenDmr.customBase(ofBase));
+                            route = 2;
+                            raw = img;
+                            big = Artwork.unpackBmp4(img);
+                            say(img == null ? "码表里还没存过开机画面块（开机是固件自己画的字）"
+                                    : "读回来了 38432 字节（240×320、16 色）");
+                        }
+                    } catch (Throwable e2) {
+                        why = why + " / " + em(e2);
+                    }
+                }
+                final int r = route;
+                final String bad = why;
+                final byte[] got = raw;
+                final int[] bigPx = big, smallPx = small;
+                artRoute = r;
+                artWhy = bad;
+                if (r == 0) {
+                    say("这一族没有在线换图通路：" + bad);
+                    runOnUiThread(() -> {
+                        artBusy = false;
+                        lockEnd("开机画面", "这一族改不了",
+                                "这台是 " + famOf() + "，它的开机画面是固件自己画的字，没有可以替换的图。\n\n"
+                                        + "原因：" + bad + "\n\n"
+                                        + "想换画面只能刷一份自带画面的镜像（原厂 1.01.048 / WaveX 都是这样）。"
+                                        + "OpenDMR、RadioFoundry 系、中文优化版、HK6B、NXDN-P25、DM32Mayhem 这一页都能直接改。", false, null);
+                    });
+                    return;
+                }
+                if (got != null && got.length > 0) {
+                    final String path = save("开机画面_从电台读的_" + stamp() + ".bin", got);
+                    say("原样存了一份：" + path);
+                }
+                runOnUiThread(() -> {
+                    artBusy = false;
+                    artFromRadio = got != null && got.length > 0 ? 1 : 0;
+                    if (bigPx != null) { artBig = bigPx; artPixels = Artwork.fit(bigPx, Artwork.BW, Artwork.BH); }
+                    else if (smallPx != null) { artPixels = smallPx; artBig = null; }
+                    artSrc = got == null ? "" : "电台里那张（" + got.length + " 字节）";
+                    tabArt();
+                    if (got == null) {
+                        textSheet("电台里还没存过开机画面",
+                                "这条路认出来了（" + artRouteText() + "），但电台里那一格现在是空的："
+                                        + "开机时固件自己画字。\n\n"
+                                        + "直接选一张图点「换图到电台」就行，App 会在该在的地方替它建一块。");
+                    }
+                });
+            } catch (Throwable t) {
+                final String msg = em(t);
+                artBusy = false;
+                say("读开机画面失败：" + msg);
+                runOnUiThread(() -> lockEnd("开机画面", "没读出来", "原因：\n" + msg, false, null));
+            }
+        });
     }
 
     void pickArtImage() {
@@ -5438,11 +5561,14 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 int[] px = new int[sw * sh];
                 b.getPixels(px, 0, sw, 0, 0, sw, sh);
                 b.recycle();
-                final int[] fitted = Artwork.fit(px, sw, sh);
-                artPixels = fitted;
+                final int[] big = Artwork.fitBig(px, sw, sh);
+                final int[] small = Artwork.fit(big, Artwork.BW, Artwork.BH);
+                artBig = big;
+                artPixels = small;
                 artSrc = sw + "×" + sh;
-                say("图就位：" + sw + "×" + sh + " → 120×160（居中裁、8 色）");
-                runOnUiThread(() -> tabArt());
+                artFromRadio = 0;
+                say("图就位：" + sw + "×" + sh + "（240×320 一份给 OpenDMR，120×160 一份给 0x29）");
+                runOnUiThread(this::tabArt);
             } catch (Throwable t) {
                 final String msg = em(t);
                 say("这张图没读成：" + msg);
@@ -5451,24 +5577,26 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         });
     }
 
-    android.graphics.Bitmap previewBmp(int[] px) {
-        android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(Artwork.W, Artwork.H,
+    android.graphics.Bitmap previewBmp(int[] px, int w, int h) {
+        android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(w, h,
                 android.graphics.Bitmap.Config.ARGB_8888);
-        b.setPixels(px, 0, Artwork.W, 0, 0, Artwork.W, Artwork.H);
+        b.setPixels(px, 0, w, 0, 0, w, h);
         return b;
     }
 
+    /** 换图：按认出来的那条路编、写、回读核对。 */
     void artWrite() {
         if (artBusy) {
             say("还在写，等这一次完了再来");
             return;
         }
-        final int[] px = artPixels;
-        if (px == null) {
+        if (artPixels == null && artBig == null) {
             say("先选一张图");
-            textSheet("先选图", "点「① 选一张图 → 从相册选一张图」，图会缩成 120×160 放在上面给你看，再点「换图到电台」。");
+            textSheet("先选图", "点「① 选一张图 → 从相册选一张图」，图会铺在上面给你看，再点「换图到电台」。");
             return;
         }
+        final int[] small = artPixels != null ? artPixels : Artwork.fit(artBig, Artwork.BW, Artwork.BH);
+        final int[] big = artBig != null ? artBig : Artwork.fitBig(small, Artwork.W, Artwork.H);
         artBusy = true;
         bgLine("读写电台", () -> {
             Port p = port != null ? port : cable();
@@ -5479,38 +5607,68 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             }
             try {
                 DebugLink dl = new DebugLink(p, 4000);
-                say("问一下这台支持不支持在线换图…");
-                Artwork.Info in = Artwork.info(dl, Artwork.SLOT_BOOT);
-                say("开机画面槽现在：" + in.text() + (in.format == 0 ? "" : " · " + in.crc));
-                byte[] art = Artwork.packBoot(px);
-                say("图编好了：7216 字节（8 色 / 3 bp / 120×160），开始写…");
-                try {
-                    Artwork.write(dl, Artwork.SLOT_BOOT, art);
-                    say("写完了，整幅回读一致。关机再开就是这张图。");
-                    runOnUiThread(() -> lockEnd("开机画面", "换好了",
-                            "开机画面已经写进电台，整幅回读比对一致。\n\n关机再开机就能看到新图。"
-                                    + "想换回固件自带的那张，回这一页点「恢复固件自带的开机画面」。", true, null));
-                } catch (FlashError e) {
-                    // 老一点的固件只认灰度那一种，退一步写 4 级灰度
-                    say("按 8 色写没成（" + em(e) + "），退一步试 4 级灰度…");
-                    byte[] grey = Artwork.packGrey(px);
-                    Artwork.write(dl, Artwork.SLOT_BOOT, grey);
-                    say("灰度版写完了，整幅回读一致。");
-                    runOnUiThread(() -> lockEnd("开机画面", "换好了（灰度）",
-                            "这台固件只收 4 级灰度，已经按灰度写进去了，回读一致。\n\n"
-                                    + "想要彩色，把固件升到带 8 色开机画的那一版（中文优化版 0.1.5 / RadioFoundry 新版都行）再来一次。", true, null));
+                int route = artRoute;
+                String why29 = "";
+                if (route < 0 || route == 1) {
+                    try {
+                        Artwork.info(dl, Artwork.SLOT_BOOT);
+                        route = 1;
+                    } catch (Throwable e) {
+                        why29 = em(e);
+                        route = 2;
+                    }
                 }
+                artRoute = route;
+                if (route == 1) {
+                    byte[] art = Artwork.packBoot(small);
+                    say("图编好了：7216 字节（8 色 / 3 bp / 120×160），开始写…");
+                    try {
+                        Artwork.write(dl, Artwork.SLOT_BOOT, art);
+                    } catch (FlashError e) {
+                        say("按 8 色写没成（" + em(e) + "），退一步试 4 级灰度…");
+                        Artwork.write(dl, Artwork.SLOT_BOOT, Artwork.packGrey(small));
+                    }
+                    say("写完了，整幅回读一致。");
+                    runOnUiThread(() -> {
+                        artBusy = false;
+                        lockEnd("开机画面", "换好了",
+                                "0x29 那条槽已经写进去，整幅回读比对一致。\n\n关机再开机就能看到新图。"
+                                        + "想换回固件自带的那张，点「恢复固件自带的开机画面」。", true, null);
+                    });
+                    return;
+                }
+                if (route == 2) {
+                    if (famKind() >= 0 && famKind() != 1) {
+                        throw new FlashError("这台是 " + famOf() + "，它的码表里没有 OpenDMR 那套自定义数据区"
+                                + (why29.isEmpty() ? "" : "（0x29 也没认：" + why29 + "）") + "，写不了");
+                    }
+                    byte[] img = Artwork.packBmp4(big);
+                    say("图编好了：38432 字节（16 色 / 4 bp / 240×320），开始写码表里的开机画面块…");
+                    String res = OpenDmr.writeBoot(p, OpenDmr.customBase(ofBase), img,
+                            (old, at) -> say("写前存了一份旧内容：" + save("OpenDMR开机画面旧内容_" + stamp() + ".bin", old)));
+                    say(res);
+                    runOnUiThread(() -> {
+                        artBusy = false;
+                        lockEnd("开机画面", "换好了",
+                                res + "\n\n关机再开机就能看到新图（OpenDMR 要在设置里开着「开机画面」这一项才显示）。", true, null);
+                    });
+                    return;
+                }
+                artBusy = false;
+                runOnUiThread(() -> lockEnd("开机画面", "这一族改不了",
+                        "这台是 " + famOf() + "：既没有 0x29 在线换图，也没有 OpenDMR 的自定义数据区。\n\n"
+                                + "想换画面只能刷一份自带画面的镜像。", false, null));
             } catch (Throwable t) {
                 final String msg = em(t);
+                artBusy = false;
                 say("换图失败：" + msg);
                 runOnUiThread(() -> lockEnd("开机画面", "没换成",
                         "原因：\n" + msg + "\n\n"
-                                + "· 报「命令 0x29 状态 …」通常是这一版固件没有在线换图（原厂 / OpenDMR / WaveX 没有）；\n"
-                                + "· 报「写入令牌是 0」是固件认这条命令但不给写；\n"
+                                + "· 「命令 0x29 状态 …」是这一版固件不认在线换图；\n"
+                                + "· 「写入令牌是 0」是固件认这条命令但不给写；\n"
+                                + "· 「块链」「扇区」那类话是码表那边在拒写，多半是码表正被电台自己占着；\n"
                                 + "· 报「没吭声」多半是写频线松了或电台正在收发。\n\n"
                                 + "电台原来那张图没动。", false, null));
-            } finally {
-                artBusy = false;
             }
         });
     }
@@ -5522,7 +5680,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         }
         themed()
                 .setTitle("恢复固件自带的开机画面？")
-                .setMessage("只清掉 0 号槽里存的图，不动固件、不动码表。清完电台开机就是固件自己那张。")
+                .setMessage("只清掉存图的那一格，不动固件、不动码表其它内容。清完电台开机就是固件自己那张。")
                 .setNegativeButton("算了", null)
                 .setPositiveButton("清掉", (d, w) -> {
                     artBusy = true;
@@ -5534,51 +5692,43 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                             return;
                         }
                         try {
-                            Artwork.clear(new DebugLink(p, 4000), Artwork.SLOT_BOOT);
-                            say("清掉了，开机画面回到固件自带那张。");
-                            runOnUiThread(() -> lockEnd("开机画面", "已恢复默认", "0 号槽已经清空，关机再开就是固件自带的画面。", true, null));
+                            DebugLink dl = new DebugLink(p, 4000);
+                            int route = artRoute;
+                            if (route < 0 || route == 1) {
+                                try { Artwork.info(dl, Artwork.SLOT_BOOT); route = 1; }
+                                catch (Throwable e) { route = 2; }
+                            }
+                            artRoute = route;
+                            String how;
+                            if (route == 1) {
+                                Artwork.clear(dl, Artwork.SLOT_BOOT);
+                                how = "0 号槽已经清空";
+                            } else if (route == 2) {
+                                how = OpenDmr.clearBoot(p, OpenDmr.customBase(ofBase),
+                                        (old, at) -> say("写前存了一份旧内容：" + save("OpenDMR开机画面旧内容_" + stamp() + ".bin", old)));
+                            } else {
+                                throw new FlashError("这台（" + famOf() + "）没有可清的那一格");
+                            }
+                            say("清掉了：" + how);
+                            runOnUiThread(() -> {
+                                artBusy = false;
+                                artBig = null;
+                                artPixels = null;
+                                artFromRadio = 0;
+                                artSrc = "";
+                                tabArt();
+                                lockEnd("开机画面", "已恢复默认", how + "，关机再开就是固件自带的画面。", true, null);
+                            });
                         } catch (Throwable t) {
                             final String msg = em(t);
+                            artBusy = false;
                             say("清不掉：" + msg);
                             runOnUiThread(() -> lockEnd("开机画面", "没清掉", msg, false, null));
-                        } finally {
-                            artBusy = false;
                         }
                     });
                 })
                 .show();
     }
-
-    void artProbe() {
-        if (artBusy) {
-            say("正在写，等这一次完了再看");
-            return;
-        }
-        bgLine("读写电台", () -> {
-            Port p = port != null ? port : cable();
-            if (p == null) {
-                noCable();
-                return;
-            }
-            try {
-                DebugLink dl = new DebugLink(p, 3000);
-                Artwork.Info boot = Artwork.info(dl, Artwork.SLOT_BOOT);
-                Artwork.Info wall = Artwork.info(dl, Artwork.SLOT_WALL);
-                String m = "开机画面槽（0）：" + boot.text() + (boot.format == 0 ? "" : " · crc " + Integer.toHexString(boot.crc))
-                        + "\n壁纸槽（1）：" + wall.text() + (wall.format == 0 ? "" : " · crc " + Integer.toHexString(wall.crc));
-                say(m);
-                runOnUiThread(() -> textSheet("电台里现在存的图", m));
-            } catch (Throwable t) {
-                final String msg = em(t);
-                say("问不到：" + msg);
-                runOnUiThread(() -> lockEnd("在线换图", "这一版固件没有这条命令",
-                        "0x29 没答应：\n" + msg + "\n\n"
-                                + "在线换图是 RadioFoundry 系（含中文优化版）才有的。原厂、OpenDMR、WaveX 都没有，"
-                                + "那几家只能刷自带画面的镜像。", false, null));
-            }
-        });
-    }
-
     // ---------------------------------------------------------------- OpenDMR 字库与界面语言
 
     boolean fontBusy;
@@ -12568,7 +12718,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         lpR.topMargin = 0;
         lpR.bottomMargin = 0;
         rw.addView(rdAll, lpR);
-        chWriteBtn = bigButton("写入电台", C_BLUE_PALE, v -> confirmWriteChannels());
+        // 2.26.0：读 / 写 并排，两款按钮同一个款式（实心强调色、白字、同一圆角同一高度），
+        // 只用「能不能点」区分：没读过时整颗变灰按不动。
+        chWriteBtn = bigButton("写入电台", C_BLUE, v -> confirmWriteChannels());
         LinearLayout.LayoutParams lpW = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lpW.leftMargin = dp(8);
@@ -14479,8 +14631,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             return;
         }
         chWriteBtn.setEnabled(true);
-        chWriteBtn.setBackground(round(C_BLUE_PALE, 12));
-        chWriteBtn.setTextColor(C_BLUE);
+        chWriteBtn.setBackground(round(C_BLUE, 12));
+        chWriteBtn.setTextColor(Theme.onColor(C_BLUE));
         int n = 0;
         if ((chKind == 1 || chKind == 3) && ofList != null) {
             for (OpenFw.Ch c : ofList) if (c.dirty) n++;
@@ -18876,7 +19028,21 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         // 2.23.29：上面 segNote（satelliteLine）已经把「勾了几颗 / 电台里几颗 / 有没有星历」说全了，
         // 这里再画一行 satStatusLine 是同一件事说两遍，而且白占一屏高度，删掉。
 
-        // 主按钮：全页唯一，放第一屏。写入是正常操作，用蓝不用红
+        // 2.26.0：读 / 写并排、左右同宽同款（同一强调色、同一圆角同一高度），跟信道页那一对一致；
+        // 只有「能不能点」区分：没认出族时两颗都灰。
+        LinearLayout satRW = new LinearLayout(this);
+        satRW.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        Button satReadBtn = bigButton("读取电台", can ? C_BLUE : C_GREY, v -> {
+            if (!can) {
+                say("这一族（" + famOf() + "）没有卫星通道，读不出来。");
+                toastLong("这一族没有卫星通道");
+                return;
+            }
+            satSyncInRadio(true);
+        });
+        satRW.addView(satReadBtn, sLp);
         satWriteBtn = bigButton(can ? satWriteLabel() : "这一族没有卫星通道，写不了",
                 can ? C_BLUE : C_GREY,
                 v -> {
@@ -18887,7 +19053,11 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     }
                     satWritePicked();
                 });
-        body.addView(satWriteBtn);
+        LinearLayout.LayoutParams sLp2 = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        sLp2.leftMargin = dp(8);
+        satRW.addView(satWriteBtn, sLp2);
+        body.addView(satRW);
 
         // 卡一：电台里这几颗，逐行名字 / 收发 / 亚音 / 星历新鲜度
         LinearLayout cA = listCardT("电台里这几颗", can ? null
@@ -19721,7 +19891,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         });
         refillSatExtra();
 
-        satWriteBtn = bigButton(satWriteLabel(), C_RED, v -> satWritePicked());
+        satWriteBtn = bigButton(satWriteLabel(), C_BLUE, v -> satWritePicked());
         body.addView(satWriteBtn);
     }
 

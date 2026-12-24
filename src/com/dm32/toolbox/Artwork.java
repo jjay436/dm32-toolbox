@@ -165,6 +165,99 @@ public final class Artwork {
         return out;
     }
 
+    /** 0x29 读回来的原始字节 → 120×160 ARGB（认 format 3 的 8 色和 format 1 的 4 级灰度）。 */
+    public static int[] decodeBoot(byte[] art) {
+        if (art == null) return null;
+        int[] out = new int[W * H];
+        if (art.length >= BOOT_BYTES) {
+            int[][] pal = new int[8][];
+            for (int i = 0; i < 8; i++) {
+                int v = (art[PIX3 + i * 2] & 0xFF) | ((art[PIX3 + i * 2 + 1] & 0xFF) << 8);
+                pal[i] = unpack565(v);
+            }
+            for (int p = 0; p < W * H; p++) {
+                int bit = p * 3, by = bit >> 3, used = bit & 7;
+                int v = (art[by] & 0xFF) << 8;
+                if (by + 1 < PIX3) v |= art[by + 1] & 0xFF;
+                int idx = (v >> (16 - used - 3)) & 7;
+                int[] c = pal[idx];
+                out[p] = 0xFF000000 | (c[0] << 16) | (c[1] << 8) | c[2];
+            }
+            return out;
+        }
+        if (art.length >= CORE) {
+            for (int p = 0; p < W * H; p++) {
+                int level = (art[p >> 2] >> (6 - (p & 3) * 2)) & 3;
+                int g = level * 85;
+                out[p] = 0xFF000000 | (g << 16) | (g << 8) | g;
+            }
+            return out;
+        }
+        return null;
+    }
+
+    // ---------------------------------------------------------------- 240×320、16 色（OpenDMR 的开机画面块）
+
+    public static final int BW = 240, BH = 320;
+    /** 32 字节调色板（16 × RGB565 小端）+ 38400 字节 4 bp（高半字节在前），和固件 boot_screen.c 一致 */
+    public static final int BMP4_BYTES = 32 + BW * BH / 2;   // 38432
+
+    /** 把任意大小的 ARGB 图铺成 240×320：按比例缩到刚好盖住，居中裁。 */
+    public static int[] fitBig(int[] src, int sw, int sh) {
+        int[] out = new int[BW * BH];
+        double scale = Math.max((double) BW / sw, (double) BH / sh);
+        double ox = (sw * scale - BW) / 2.0, oy = (sh * scale - BH) / 2.0;
+        for (int y = 0; y < BH; y++) {
+            int sy = (int) ((y + oy) / scale);
+            if (sy < 0) sy = 0; else if (sy >= sh) sy = sh - 1;
+            for (int x = 0; x < BW; x++) {
+                int sx = (int) ((x + ox) / scale);
+                if (sx < 0) sx = 0; else if (sx >= sw) sx = sw - 1;
+                out[y * BW + x] = src[sy * sw + sx];
+            }
+        }
+        return out;
+    }
+
+    /** 240×320 ARGB → 38432 字节：16 色调色板（RGB565）+ 4 bp 像素（高半字节在前）。 */
+    public static byte[] packBmp4(int[] argb) {
+        int[][] pal = palette(argb, 16);
+        byte[] out = new byte[BMP4_BYTES];
+        for (int i = 0; i < 16; i++) {
+            int c = rgb565(pal[i]);
+            out[i * 2] = (byte) c;
+            out[i * 2 + 1] = (byte) (c >> 8);
+        }
+        for (int i = 0; i < 16; i++) pal[i] = unpack565(rgb565(pal[i]));
+        for (int p = 0; p < BW * BH; p += 2) {
+            int a = nearest(pal, argb[p]);
+            int b = nearest(pal, argb[p + 1]);
+            out[32 + (p >> 1)] = (byte) ((a << 4) | b);
+        }
+        return out;
+    }
+
+    /** 38432 字节 → 240×320 ARGB；调色板全 0xFF（没设过）返回 null。 */
+    public static int[] unpackBmp4(byte[] img) {
+        if (img == null || img.length < BMP4_BYTES) return null;
+        int[][] pal = new int[16][];
+        boolean blank = true;
+        for (int i = 0; i < 16; i++) {
+            int v = (img[i * 2] & 0xFF) | ((img[i * 2 + 1] & 0xFF) << 8);
+            if (v != 0xFFFF) blank = false;
+            pal[i] = unpack565(v);
+        }
+        if (blank) return null;
+        int[] out = new int[BW * BH];
+        for (int p = 0; p < BW * BH; p += 2) {
+            int byteAt = img[32 + (p >> 1)] & 0xFF;
+            int[] c0 = pal[byteAt >> 4], c1 = pal[byteAt & 0xF];
+            out[p] = 0xFF000000 | (c0[0] << 16) | (c0[1] << 8) | c0[2];
+            out[p + 1] = 0xFF000000 | (c1[0] << 16) | (c1[1] << 8) | c1[2];
+        }
+        return out;
+    }
+
     private static int rgb565(int[] c) {
         return ((c[0] >> 3) << 11) | ((c[1] >> 2) << 5) | (c[2] >> 3);
     }

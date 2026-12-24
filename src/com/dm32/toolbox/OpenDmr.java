@@ -317,6 +317,128 @@ public final class OpenDmr {
                 + "，动了 " + sectors + " 个 4 KB 扇区，回读逐字节一致。";
     }
 
+    // ---- 开机画面：custom data 块 type 1（32 字节调色板 + 240×320×4bp = 38432 字节）----------
+    static final int CD_TYPE_BOOT = 1;
+    static final int BOOT_IMG_BYTES = 38432;
+
+    /** 块链里找一块：返回 {块头相对 cd 的偏移, 块体长度}；没有就是 {-1, 0}。 */
+    static int[] findCdBlock(DebugLink dl, int cd, int type) throws FlashError {
+        int off = CD_FIRST;
+        while (off + 8 <= CD_END) {
+            byte[] h = dl.cpsRead(1, cd + off, 8, 2);
+            if (h == null || h.length < 8) break;
+            int t = le32(h, 0), len = le32(h, 4);
+            if (len == 0 || t == -1 || len < 0 || len > 0x10000) break;
+            if (t == type) return new int[]{off, len};
+            off += 8 + len;
+        }
+        return new int[]{-1, 0};
+    }
+
+    static void checkMagic(DebugLink dl, int cd) throws FlashError {
+        byte[] head = dl.cpsRead(1, cd, 12, 2);
+        if (head == null || head.length < 12) throw new FlashError("读不到码表自定义数据区头部");
+        String magic = new String(head, 0, 8);
+        if (!magic.startsWith("OpenGD77"))
+            throw new FlashError("自定义数据区（0x" + Integer.toHexString(cd) + "）不是 OpenGD77 头（读到 "
+                    + magic.trim() + "），这套布局对不上");
+    }
+
+    /** 读开机画面块；这台没存过（或长度不对）返回 null。 */
+    public static byte[] bootImage(Port p, int cd) throws FlashError {
+        DebugLink dl = new DebugLink(p, 3000);
+        checkMagic(dl, cd);
+        int[] at = findCdBlock(dl, cd, CD_TYPE_BOOT);
+        if (at[0] < 0 || at[1] != BOOT_IMG_BYTES) return null;
+        byte[] img = dl.cpsReadBig(1, cd + at[0] + 8, BOOT_IMG_BYTES, 3);
+        if (img == null || img.length < BOOT_IMG_BYTES) throw new FlashError("开机画面块读不全");
+        return img;
+    }
+
+    /**
+     * 写开机画面：块在就原地换，块不在就在链尾空位建一块（顺带写链尾标记）。
+     * 只写内容真的变了的 4 KB 扇区，写完回读逐字节核对。
+     */
+    public static String writeBoot(Port p, int cd, byte[] img, Peek cb) throws FlashError {
+        if (img == null || img.length != BOOT_IMG_BYTES) {
+            throw new FlashError("开机画面要 38432 字节（这里是 " + (img == null ? 0 : img.length) + "）");
+        }
+        DebugLink dl = new DebugLink(p, 3000);
+        checkMagic(dl, cd);
+        int[] at = findCdBlock(dl, cd, CD_TYPE_BOOT);
+        int pos;
+        boolean fresh = at[0] < 0;
+        if (fresh) {
+            int off = CD_FIRST;
+            while (off + 8 <= CD_END) {
+                byte[] h = dl.cpsRead(1, cd + off, 8, 2);
+                if (h == null || h.length < 8) throw new FlashError("块链读到一半断了，不敢写");
+                int t = le32(h, 0), len = le32(h, 4);
+                if (len == 0 || t == -1) break;                      // 链尾空位
+                if (len < 0 || len > 0x10000) throw new FlashError("块链长度不对，不敢写");
+                off += 8 + len;
+            }
+            pos = off;
+            if (pos + 8 + BOOT_IMG_BYTES > CD_END) {
+                throw new FlashError("自定义数据区放不下这张图（只剩 " + (CD_END - pos - 8) + " 字节，要 38432）");
+            }
+        } else {
+            if (at[1] != BOOT_IMG_BYTES) {
+                throw new FlashError("电台里的开机画面块是 " + at[1] + " 字节，不是 38432，格式对不上，不写");
+            }
+            pos = at[0];
+        }
+
+        int blockEnd = pos + 8 + BOOT_IMG_BYTES;
+        int secA = (pos / 4096) * 4096;
+        int secB = Math.min(CD_END, ((blockEnd + 4095) / 4096) * 4096);
+        byte[] region = dl.cpsReadBig(1, cd + secA, secB - secA, 3);
+        if (region == null || region.length < (secB - secA)) throw new FlashError("读不到要改的那几 KB（怕写坏别的块）");
+
+        if (cb != null) {
+            try { cb.beforeWrite(region.clone(), pos - secA); }
+            catch (Exception e) { throw new FlashError("旧内容没存下来，没往下写：" + e.getMessage()); }
+        }
+
+        byte[] next = region.clone();
+        put32(next, pos - secA, CD_TYPE_BOOT);
+        put32(next, pos - secA + 4, BOOT_IMG_BYTES);
+        System.arraycopy(img, 0, next, pos - secA + 8, BOOT_IMG_BYTES);
+        if (blockEnd + 8 <= secB) {                 // 链尾标记：免得下一条被当成块头
+            java.util.Arrays.fill(next, blockEnd - secA, blockEnd - secA + 8, (byte) 0xFF);
+        }
+
+        int sectors = 0;
+        for (int i = 0; i + 4096 <= next.length; i += 4096) {
+            boolean diff = false;
+            for (int j = 0; j < 4096 && !diff; j++) if (next[i + j] != region[i + j]) diff = true;
+            if (!diff) continue;
+            byte[] page = new byte[4096];
+            System.arraycopy(next, i, page, 0, 4096);
+            if (!dl.writeSector(cd + secA + i, page)) {
+                throw new FlashError("电台拒绝了扇区 0x" + Integer.toHexString(cd + secA + i) + " 的写入（" + dl.lastStep + "）");
+            }
+            sectors++;
+        }
+
+        byte[] back = dl.cpsReadBig(1, cd + pos, 8 + BOOT_IMG_BYTES, 3);
+        if (back == null || back.length < 8 + BOOT_IMG_BYTES) throw new FlashError("写完回读失败");
+        for (int i = 0; i < 8 + BOOT_IMG_BYTES; i++) {
+            if (back[i] != next[pos - secA + i]) {
+                throw new FlashError("回读不一致（块内偏移 " + i + "）：别拔线，重新点「读电台现在那张」看一眼");
+            }
+        }
+        return (fresh ? "建了开机画面块" : "换了开机画面") + "，块在 0x" + Integer.toHexString(cd + pos)
+                + "，动了 " + sectors + " 个 4 KB 扇区，回读逐字节一致。关机再开就能看到。";
+    }
+
+    /** 恢复固件自带那张：把块内容全填 0xFF（固件认成「没设过」），块头保留，不动别的东西。 */
+    public static String clearBoot(Port p, int cd, Peek cb) throws FlashError {
+        byte[] blank = new byte[BOOT_IMG_BYTES];
+        java.util.Arrays.fill(blank, (byte) 0xFF);
+        return writeBoot(p, cd, blank, cb);
+    }
+
     /** 一条 100 字节记录：名字 8 + TLE1 压缩 12 + TLE2 压缩 28 + 频率/亚音 28 + APRS 24。 */
     static byte[] record(SatIn s) {
         byte[] r = new byte[SAT_RECORD];
