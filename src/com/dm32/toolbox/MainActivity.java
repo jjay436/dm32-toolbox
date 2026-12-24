@@ -4907,6 +4907,11 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         bg(() -> doBackupProgram(1024));
     }
 
+    /** 2.25.0：用户刚回答过「这台能不能正常开机」。开不了机的一律按更新模式刷，不再试在线升级。 */
+    volatile boolean flashDead = false;
+    /** 这次刷写已经问过「能不能正常开机」了（问过就不再问第二遍） */
+    volatile boolean bootAnswered = false;
+
     /** 一键刷入：一句话说清走向，两个按钮；确认完直接进进度，不再叠第三层弹窗。 */
     void confirmOneClick() {
         final Firmware.Entry e = picked != null ? null : Firmware.byId(selFw);
@@ -4941,13 +4946,23 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                             .show();
                     return;
                 }
-                boolean um = radioMode != null && radioMode.contains("更新模式");
+                askCanBoot(() -> {
+                boolean um = radioMode != null && radioMode.contains("更新模式") || flashDead;
                 // 在线升级靠的是「电台现在跑的那份固件」里的写入器：实测只有 OpenDMR 系带。
+                // 用户说这台开不了机（或不确定）时一律不走在线：那会儿电台根本没在跑固件。
                 boolean srcOnline = radioMode != null && radioMode.contains("OpenDMR");
                 final boolean online = !um && srcOnline;
                 String msg;
                 if (um) {
-                    msg = "走更新模式：整片写入应用区，约 1 分钟。\n\n写的时候别拔线、别断电，也别关机。";
+                    msg = flashDead
+                            ? "这台开不了机，就走更新模式（片内 boot ROM）——这条路跟 flash 里存着什么无关，是唯一的救砖通道。\n\n"
+                              + "开始之前：把电台关到底（旋钮没反应就拔电池再装回去），确认它是断电状态。\n\n"
+                              + "点「开始」以后 App 才开始听，然后你：\n"
+                              + "① 按住 PTT + SK1　② 开机　③ 绿 LED 亮、屏幕全黑就松手\n"
+                              + "接上就自动开写，约 1 分钟。\n\n"
+                              + "招呼只在上电那一下发一次，所以顺序必须是「App 先听、电台上电」。\n"
+                              + "写的时候别拔线、别断电。"
+                            : "走更新模式：整片写入应用区，约 1 分钟。\n\n写的时候别拔线、别断电，也别关机。";
                 } else if (online) {
                     msg = "走在线升级：电台开着就行，不用关机、不用按键。\n\n"
                             + "· 只写和现在不一样的扇区，约 1 分钟\n"
@@ -4974,8 +4989,30 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                             else doFlash();      // 在更新模式就直接写，不在就自动等
                         })
                         .show();
+                });
             });
         });
+    }
+
+    /** 刷之前先问一句：这台现在能不能正常开机。开不了的一律按更新模式刷。 */
+    void askCanBoot(Runnable next) {
+        String[] opts = {
+                "能：开机就进到信道界面",
+                "不能：黑屏、卡在更新模式、或开机一直重启",
+                "不确定，就按不能算"
+        };
+        themed()
+                .setTitle("刷之前先确认：这台现在能正常开机吗")
+                .setItems(opts, (d, i) -> {
+                    flashDead = i != 0;
+                    bootAnswered = true;
+                    say(flashDead
+                            ? "你说这台开不了机：一律按更新模式（片内 boot ROM）刷，不再试在线升级"
+                            : "你说这台能正常开机：按正常开机那条路刷");
+                    next.run();
+                })
+                .setNegativeButton("先不刷", null)
+                .show();
     }
 
     // ---------------------------------------------------------------- 远程清单 / 本地库
@@ -8261,6 +8298,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
      */
     void doFlash() {
         if (flashBusy) { say("正在刷，等这一轮结束"); return; }
+        // 2.25.0：不管从哪个入口点进来，先问一句这台能不能正常开机——开不了的一律走更新模式
+        if (!bootAnswered) { askCanBoot(this::doFlash); return; }
+        bootAnswered = false;
         if (picked == null && Firmware.byId(selFw) == null) {
             say("还没选刷机包：先在「① 固件选择」里挑一份");
             showTab(1);

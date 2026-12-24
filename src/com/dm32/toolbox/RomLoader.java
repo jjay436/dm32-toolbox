@@ -149,6 +149,13 @@ public final class RomLoader {
             boolean acked = false, giveUp = false;
             ByteArrayOutputStream heard = new ByteArrayOutputStream();
             int tries = 0;
+            // 2.25.0：ROM 只给几十毫秒，第一帧一定连发三次（2 ms 一次）——
+            // 日志里多次是「招呼收到了、应答它一条没接」，多半是这一帧卡在线材的发送延迟里
+            for (int b = 0; b < 3 && !cb.cancelled(); b++) {
+                if (b > 0) Loader.sleep(2);
+                port.write(ROM_REPLY);
+            }
+            cb.log("招呼收到了，先连发 3 帧 02 14 00 03 抢窗口");
             for (int n = 1; n <= ROM_REPEAT && !cb.cancelled(); n++) {
                 tries = n;
                 port.write(ROM_REPLY);
