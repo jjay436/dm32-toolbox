@@ -15,6 +15,7 @@ Windows 上直接双击 `启动DM32.bat`（默认用 `javaw`，不留黑窗）�
 没装 JDK 的话装一个 JRE 17 就行：<https://adoptium.net/>。
 
 **不想装 Java** 就用 exe 版：`DM32-Toolbox.exe` 自带运行时，解压双击即用（整包约 69 MB，压缩后约 25 MB）。
+下载：<https://github.com/jjay436/dm32-toolbox/releases/tag/v0.21-pc>（`DM32-Toolbox-0.21-win64.zip`）。
 自己打：`make-exe.ps1`（需要 JDK 17，因为 jpackage / jlink 只在 JDK 里）。
 
 ```powershell
