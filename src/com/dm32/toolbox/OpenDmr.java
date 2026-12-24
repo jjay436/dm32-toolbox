@@ -29,6 +29,11 @@ public final class OpenDmr {
         DebugLink dl = new DebugLink(p, 2000);
         byte[] r = dl.cpsRead(AREA_INFO, 0, 64, 2);
         if (r == null || r.length < 32) throw new FlashError("区域 9 没有应答");
+        return infoFrom(r);
+    }
+
+    /** 已经拿到区域 9 那 46 字节，就照着拼，不再回头读第二次。 */
+    static String infoFrom(byte[] r) {
         int version = (r[0] & 0xFF) | ((r[1] & 0xFF) << 8) | ((r[2] & 0xFF) << 16) | ((r[3] & 0xFF) << 24);
         int type = (r[4] & 0xFF) | ((r[5] & 0xFF) << 8) | ((r[6] & 0xFF) << 16) | ((r[7] & 0xFF) << 24);
         String git = new String(r, 8, 16).trim();
@@ -43,7 +48,7 @@ public final class OpenDmr {
     public static String probe(Port p) {
         try {
             DebugLink dl = new DebugLink(p, 1500);
-            byte[] r = dl.cpsRead(AREA_INFO, 0, 64, 1);
+            byte[] r = dl.cpsRead(AREA_INFO, 0, 64, 2);
             if (r == null || r.length < 32) return null;
             int version = (r[0] & 0xFF) | ((r[1] & 0xFF) << 8) | ((r[2] & 0xFF) << 16) | ((r[3] & 0xFF) << 24);
             if (version != 3) return null;
@@ -51,7 +56,10 @@ public final class OpenDmr {
                 int b = r[i] & 0xFF;
                 if (b != 0 && (b < 0x20 || b > 0x7E)) return null;
             }
-            return info(p);
+            // 2.24.2：以前这里再调一次 info(p)，等于把区域 9 又读一遍；冷线上（刚把电台从
+            // 「PC 连接」放回信道页、端口重开）第二次读常被回 '-'，于是 probe 判成「不是 OpenDMR 系」，
+            // 卫星页就报「块链没读到卫星块」。手上这份数据已经够了，直接拼。
+            return infoFrom(r);
         } catch (Throwable t) {
             return null;
         }

@@ -699,7 +699,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     android.graphics.drawable.GradientDrawable round(int fill, int r) {
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
         g.setColor(fill);
-        g.setCornerRadius(dp(r));
+        int rr = (int) Math.round(dp(r) * Theme.radiusFactor());   // 每套皮肤自带圆角，按 16 为基准整体缩放
+        g.setCornerRadius(Math.max(dp(2), rr));
         return g;
     }
 
@@ -2681,8 +2682,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         body.addView(st);
 
         // ---- 唯一主操作：读固件
+        // 主按钮用这套皮肤的主强调色（跟 PC 一样实心一坨，不再是灰底）
         Button read = bigButton(known ? "重读一次固件" : "读固件 · 约 1~3 秒",
-                known ? Theme.grey() : C_BLUE, v -> bgLine("识别电台", () -> {
+                Theme.acc(), v -> bgLine("识别电台", () -> {
             Port p = cable();
             TextView out = fwNowView;
             if (p == null) {
@@ -2692,7 +2694,6 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             if (out != null) out.post(() -> out.setText("正在读……"));
             identify(out);
         }));
-        if (known) read.setTextColor(Theme.acc());
         body.addView(read);
 
         // ---- 四个入口：2×2 方块，按剩余高度拉伸，把底部空白吃掉
@@ -3116,13 +3117,19 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     /** 外观：上半是皮肤（整套换），下半是白天/夜晚（只对「跟外观」那套生效）。 */
     void appearanceSheet() {
         java.util.List<MenuItem> items = new java.util.ArrayList<>();
-        items.add(new MenuItem("跟外观 · 白天 / 夜晚", "不换皮肤，照下面那三种走：跟随系统 / 白天 / 夜晚。",
+        items.add(new MenuItem("跟外观 · 白天 / 夜晚", "不锁定某套：系统亮着走「海洋」，系统暗着走「暗夜」。",
                 Theme.skin == 0 ? C_BLUE : C_GREY, () -> setSkin(0)));
-        items.add(new MenuItem("深色磨砂", "深灰蓝卡 + 悬浮胶囊，最像 APRSLocus 2.0 那套。", C_GREY, () -> setSkin(1)));
-        items.add(new MenuItem("纯黑 OLED", "纯黑底 + 荧光绿，省电、对比强，像电台背光屏。", C_GREY, () -> setSkin(2)));
-        items.add(new MenuItem("浅色精修", "现在这套浅色的加强版：留白、细边、状态全用胶囊。", C_GREY, () -> setSkin(3)));
-        items.add(new MenuItem("渐变玻璃", "蓝紫渐变底 + 半透卡。手写 View 只能近似，真机不如效果图。", C_GREY, () -> setSkin(4)));
-        items.add(new MenuItem("工业仪表", "金属灰 + 琥珀，圆角收小，写频设备前面板那个味。", C_GREY, () -> setSkin(5)));
+        // 1~10 = PC 版那 10 套预设，色值与圆角逐项一致
+        items.add(new MenuItem("默认", "蓝灰底 + 宝蓝强调，PC 的第一套。", C_GREY, () -> setSkin(1)));
+        items.add(new MenuItem("海洋", "浅蓝灰底 + 青蓝强调，PC 的默认那套。", C_GREY, () -> setSkin(2)));
+        items.add(new MenuItem("森林", "淡绿底 + 深绿强调，白天看最舒服。", C_GREY, () -> setSkin(3)));
+        items.add(new MenuItem("暗夜", "近黑蓝底 + 淡紫蓝强调，夜里首选。", C_GREY, () -> setSkin(4)));
+        items.add(new MenuItem("日落", "暖米底 + 橙强调。", C_GREY, () -> setSkin(5)));
+        items.add(new MenuItem("高对比", "纯白底 + 纯黑字，太阳底下看得清。", C_GREY, () -> setSkin(6)));
+        items.add(new MenuItem("石墨", "深灰底 + 青色强调，像工业面板。", C_GREY, () -> setSkin(7)));
+        items.add(new MenuItem("樱花", "粉调底 + 玫红强调。", C_GREY, () -> setSkin(8)));
+        items.add(new MenuItem("终端", "黑底 + 荧光绿，圆角收到最小。", C_GREY, () -> setSkin(9)));
+        items.add(new MenuItem("琥珀", "米黄底 + 棕橙强调。", C_GREY, () -> setSkin(10)));
         items.add(new MenuItem("白天", "只对「跟外观」生效：白底黑字，太阳底下看得清。", C_GREY, () -> setTheme(Theme.LIGHT)));
         items.add(new MenuItem("夜晚", "只对「跟外观」生效：黑底白字，晚上不刺眼。", C_GREY, () -> setTheme(Theme.DARK)));
         menuSheet("外观与皮肤",
@@ -19514,14 +19521,25 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 java.util.List<Satellite.InRadio> got = null;
                 String blockWhy = null;
                 if (famKind() != 2) {
-                    try {
-                        if (OpenDmr.probe(p) != null) {
-                            got = OpenDmr.satelliteList(p, OpenDmr.customBase(ofBase), (done, max) ->
-                                    runOnUiThread(() -> satNote("正在读电台里的卫星… 第 " + done + " / " + max + " 颗")));
+                    // 2.24.2：把电台放回信道页之后，串口是冷线 —— 第一条 52 命令偶尔被吃掉（回 '-'），
+                    // 于是 probe 判成不是 OpenDMR 系。这里给两次机会：中间停 0.9 秒再叫一次。
+                    for (int attempt = 1; attempt <= 2 && got == null; attempt++) {
+                        try {
+                            if (attempt > 1) {
+                                say("块链读卫星第 1 次没应答，停 0.9 秒再读一次（冷线第一条命令常被吃掉）");
+                                Loader.sleep(900);
+                                p.resetInput();
+                            }
+                            if (OpenDmr.probe(p) != null) {
+                                got = OpenDmr.satelliteList(p, OpenDmr.customBase(ofBase), (done, max) ->
+                                        runOnUiThread(() -> satNote("正在读电台里的卫星… 第 " + done + " / " + max + " 颗")));
+                            } else if (attempt == 2) {
+                                blockWhy = "两次都没认出 OpenDMR 系（区域 9 没答上来）";
+                            }
+                        } catch (Throwable t) {
+                            blockWhy = em(t);
+                            say("按块链读卫星没成：" + blockWhy);
                         }
-                    } catch (Throwable t) {
-                        blockWhy = em(t);
-                        say("按块链读卫星没成：" + blockWhy);
                     }
                 }
                 // 2.23.18：已经是 OpenDMR 系就只走块链。它没有 0x26，回落到 0x26 只会再失败一次、
