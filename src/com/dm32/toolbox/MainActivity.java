@@ -19043,7 +19043,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             satSyncInRadio(true);
         });
         satRW.addView(satReadBtn, sLp);
-        satWriteBtn = bigButton(can ? satWriteLabel() : "这一族没有卫星通道，写不了",
+        // 并排按钮上只放「动作」，不放前置条件：条件已经写在上面那行灰字里了，
+        // 长句塞进半宽按钮会折成两行，两颗按钮高度就不一样了。
+        satWriteBtn = bigButton(satPairWriteLabel(),
                 can ? C_BLUE : C_GREY,
                 v -> {
                     if (!can) {
@@ -19309,6 +19311,14 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     }
 
     /** 写入按钮上的话：一颗星历都没有时，点它该干的是去拉星历，不是写。 */
+    /** 并排按钮上只放「动作」，不放前置条件：条件已经写在页面那行灰字里，长句会把半宽按钮撑成两行。 */
+    String satPairWriteLabel() {
+        int fk = famKind();
+        if (!(fk == 1 || fk == 2 || fk == 3)) return "这一族不能写";
+        int n = Math.max(satWillWrite(), satPick.size());
+        return n > 0 ? "写入 " + n + " 颗到电台" : "写入电台";
+    }
+
     String satWriteLabel() {
         int n = satWillWrite();
         if (n > 0) return "写入选中的 " + n + " 颗";
@@ -19474,7 +19484,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     void satCountsRefresh() {
         if (satEntry != null) satEntry.setText(satEntryText());
-        if (satWriteBtn != null) satWriteBtn.setText(satWriteLabel());
+        if (satWriteBtn != null) satWriteBtn.setText(satAllPage ? satWriteLabel() : satPairWriteLabel());
         satNote(satelliteLine());
         refillSatInRadio();
         if (segNote != null && radioSeg == 1) segNote.setText(satelliteLine());
@@ -20314,7 +20324,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         if (satCapText == null) return;
         satCapText.setText(text);
         satCapText.setTextColor(Theme.ok());
-        if (satWriteBtn != null) satWriteBtn.setText(satWriteLabel());
+        if (satWriteBtn != null) satWriteBtn.setText(satAllPage ? satWriteLabel() : satPairWriteLabel());
         satCountsRefresh();
     }
 
@@ -20349,7 +20359,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                                 + satVer + "），勾选上限按它走。");
                         satCapText.setTextColor(Theme.ok());
                     }
-                    if (satWriteBtn != null) satWriteBtn.setText(satWriteLabel());
+                    if (satWriteBtn != null) satWriteBtn.setText(satAllPage ? satWriteLabel() : satPairWriteLabel());
                     satCountsRefresh();
                 });
             } catch (Throwable t) {
