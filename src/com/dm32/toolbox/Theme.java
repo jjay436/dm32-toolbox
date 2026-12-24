@@ -57,7 +57,7 @@ public class Theme {
     public static void load(Context c) {
         android.content.SharedPreferences sp = c.getSharedPreferences("dm32", Context.MODE_PRIVATE);
         String m = sp.getString("theme", AUTO);
-        skin = sp.getInt("skin10", 0);   // 换了口径（10 套），旧键 skin 不再读，免得把 3 读成「森林」
+        skin = sp.getInt("skin10", 5);   // 默认「日落」（用户 2.24.5 定的）；旧键 skin 不再读，免得把 3 读成「森林」
         apply(c, m);
     }
 

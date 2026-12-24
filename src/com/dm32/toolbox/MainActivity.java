@@ -19187,7 +19187,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         if (satInRadioBox == null) return;
         satInRadioBox.removeAllViews();
         if (satInRadio.isEmpty()) return;
-        int show = Math.min(satInRadio.size(), satAllPage ? 12 : 2);
+        // 2.24.5：「看全部」这一层是它自己的一屏，全量铺开（以前卡在 12 颗，剩下一半只能看「…还有 N 颗」）
+        int show = satAllPage ? satInRadio.size() : Math.min(satInRadio.size(), 3);
         for (int i = 0; i < show; i++) {
             final Satellite.InRadio r = satInRadio.get(i);
             String label = satInRadioLabel(r);
