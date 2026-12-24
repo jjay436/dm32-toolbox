@@ -39,7 +39,7 @@ public final class Satellite {
         return ~crc;
     }
 
-    // ---- TLE 解析：三行一组（名称 / 1 行 / 2 行），最多 10 颗 --------------------------
+    // ---- TLE 解析：三行一组（名称 / 1 行 / 2 行）---------------------------------------
     public static List<Record> parseTle(String text) {
         List<Record> out = new ArrayList<>();
         String[] lines = text.split("\\r?\\n");
@@ -168,7 +168,8 @@ public final class Satellite {
     }
 
     public static void push(Port p, List<Record> records, List<Profile> profiles, Log log) throws FlashError {
-        if (records.isEmpty() || records.size() > 10) throw new FlashError("卫星数量要在 1..10 之间");
+        // 2.23.33：上限不写死 10 了——真上限由固件 OP_INFO 报（下面那行 le16(info,1)）。
+        if (records.isEmpty()) throw new FlashError("一颗都没勾，没东西可写");
         if (profiles.size() != records.size()) throw new FlashError("频率条目数和卫星数不一致");
         DebugLink dl = new DebugLink(p, 4000);
 

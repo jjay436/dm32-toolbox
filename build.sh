@@ -18,7 +18,7 @@ $BT/aapt2 link -o $OUT/base.apk \
 
 $JDK/javac -encoding UTF-8 -source 8 -target 8 -nowarn \
   -classpath "$ANDROID_JAR:$USB" \
-  -d $OUT/classes src/com/dm32/toolbox/*.java
+  -d $OUT/classes $(find src -name '*.java')
 
 # 注意：usbserial 的 jar 必须当「程序输入」打进 dex；写成 --classpath 只会参与编译、不会进包，
 # 装到手机上就会 NoClassDefFoundError: UsbSerialProber

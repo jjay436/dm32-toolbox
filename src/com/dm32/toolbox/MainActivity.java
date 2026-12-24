@@ -62,7 +62,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
-public class MainActivity extends Activity {
+public class MainActivity extends Activity implements com.dm32.toolbox.page.Host {
 
     static final String ACTION_USB = "com.dm32.toolbox.USB_PERMISSION";
 
@@ -223,6 +223,7 @@ public class MainActivity extends Activity {
         bkFlashSize = sp0.getLong("bkFlashSize", 0);
         applyTheme();                // 白天 / 夜晚先定下来，后面画界面才有颜色
         installCrashLog();           // 再闪退也要在 logs/ 里留一份堆栈，别靠猜
+        Evt.tidy(logDir(), 50, 50L * 1024 * 1024);   // 2.24.0：事件日志最多留 50 份 / 50 MB
         loadPrevLog();               // 上一次的日志尾巴接在前面：退出再进来还能看见上次跑到哪
         scanLocal();
         // 开关调试模式会重建界面：把当时停在哪一页记一下，重建后还回那一页，别把人甩回首页
@@ -840,6 +841,26 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 2.23.37：换皮肤（0 跟外观 / 1 深色磨砂 / 2 纯黑 OLED / 3 浅色精修 / 4 渐变玻璃 / 5 工业仪表）。 */
+    void setSkin(int k) {
+        Theme.saveSkin(this, k);
+        applyTheme();
+        buildUi();
+        showTab(tab);
+        say("皮肤换成：" + (k == 0 ? "跟外观 · " + Theme.label() : Theme.skinLabel()));
+    }
+
+    /** 根布局底色：渐变玻璃那套铺真渐变，其余就是纯色。 */
+    void applyRootBg(LinearLayout root) {
+        int[] g = Theme.gradient();
+        if (g != null && g.length == 2) {
+            root.setBackground(new android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, g));
+        } else {
+            root.setBackgroundColor(Theme.bg());
+        }
+    }
+
     /** 白天 / 夜晚 / 跟随系统：存一下，整页重画，马上能看到。 */
     void setTheme(String m) {
         Theme.save(this, m);
@@ -873,7 +894,7 @@ public class MainActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Theme.bg());
+        applyRootBg(root);
         // 手势条那条白线会直接压在内容上（横屏最明显，卡片底边被切）：把系统底栏高度补成根布局的底部内边距
         final int padBase = dp(l ? 4 : 6);
         root.setPadding(0, 0, 0, padBase);
@@ -1206,7 +1227,7 @@ public class MainActivity extends Activity {
         segNote.setText(line);
     }
 
-    void showTab(int i) { showTabFrom(i, 0); }
+    void showTab(int i) { satPickPage = false; showTabFrom(i, 0); }   // 2.23.35：离开挑星页就别再记着它
 
     /** 换页并记住「从哪一页来的」：页头的「\u2039 Xxx」和返回键都按这个回去。 */
     void showTabFrom(int i, int from) {
@@ -1285,6 +1306,11 @@ public class MainActivity extends Activity {
      * 返回 true 表示已经处理掉（不要再退 App）。
      */
     boolean goBack() {
+        if (satPickPage) {              // 2.23.35：挑星页 → 回勾选清单
+            satPickPage = false;
+            satAlmanac();
+            return true;
+        }
         final int from = backTo;        // 2.20.68：回上一级时不能把「从哪页来的」丢掉
         // 2.20.69：任务早就结束了、提示条还亮着（读信道那类 busyShow 不走 bgLine 的收尾），
         // 这时返回键会像「点不动」——先收掉这条，再按层级退。
@@ -1365,6 +1391,16 @@ public class MainActivity extends Activity {
 
     // 小工具
     int dp(int v) { return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()); }
+
+    /** 2.23.37：行尾状态胶囊（精修那一条：状态用颜色说，不靠读灰字）。 */
+    TextView pillTag(String s, int fg, int bgFill) {
+        TextView t = text(s, fg, 11);
+        t.setGravity(Gravity.CENTER);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setBackground(round(bgFill, 999));
+        t.setPadding(dp(9), dp(3), dp(9), dp(3));
+        return t;
+    }
 
     TextView text(String s, int color, int size) {
         TextView t = new TextView(this);
@@ -1743,11 +1779,21 @@ public class MainActivity extends Activity {
         s2.setPadding(0, dp(2), 0, 0);
         col.addView(s2);
         row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView cnt = text(count + " \u203A", Theme.acc(), 13);
-        cnt.setPadding(dp(10), dp(8), dp(2), dp(8));
+        boolean none = count.startsWith("还没有") || count.startsWith("暂时没有");
+        TextView cnt = pillTag(count + "  \u203A", none ? Theme.sub2() : Theme.acc(),
+                none ? Theme.grey() : Theme.rowOn());
+        cnt.setTextSize(12);
+        cnt.setPadding(dp(10), dp(5), dp(8), dp(5));
         cnt.setOnClickListener(v -> list.run());
         row.addView(cnt);
         row.setOnClickListener(v -> backup.run());
+        // 2.23.36：长按这一行＝进「看已有的」那一层（删除都在那层：长按某一份 / 顶上多选）。
+        // 以前这一行没绑长按，长按松手会被系统当成一次点击，直接开始备份——用户以为「长按能删」，其实是误触。
+        row.setOnLongClickListener(v -> {
+            say("删除在这一层：长按某一份就能删，顶上还能多选。");
+            list.run();
+            return true;
+        });
         if (card.getChildCount() > 0) card.addView(hairline());
         card.addView(row);
         return row;
@@ -1852,17 +1898,14 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(dp(10), dp(4), dp(10), dp(4));
-        TextView a = logToolBtn("导出到 Download");
+        // 2.24.0：「只看失败」放第一颗 —— 出问题时用户只想看那几条，不想在两万行里翻
+        TextView f = logToolBtn("只看失败");
+        f.setOnClickListener(v -> showFailures());
+        TextView a = logToolBtn("导出");
         a.setOnClickListener(v -> exportLogs());
-        TextView b = logToolBtn("分享这段");
+        TextView b = logToolBtn("分享");
         b.setOnClickListener(v -> shareLogText());
-        TextView c = logToolBtn("清空屏幕");
-        c.setOnClickListener(v -> {
-            logBuf.setLength(0);
-            logView.setText("");
-            say("（屏幕上的日志已清空，文件里那份还在）");
-        });
-        TextView d = logToolBtn("复制全部");
+        TextView d = logToolBtn("复制");
         d.setOnClickListener(v -> {
             String all = logBuf.toString();
             if (all.trim().isEmpty()) { toastLong("还没有日志"); return; }
@@ -1871,6 +1914,12 @@ public class MainActivity extends Activity {
             cm.setPrimaryClip(android.content.ClipData.newPlainText("DM32 日志", all));
             toastLong("整段日志已复制，可以去粘给别人");
         });
+        TextView c = logToolBtn("清空");
+        c.setOnClickListener(v -> {
+            logBuf.setLength(0);
+            logView.setText("");
+            say("（屏幕上的日志已清空，文件里那份还在）");
+        });
         TextView e = logToolBtn("收起 \u25BE");
         e.setOnClickListener(v -> {
             if (logOverlay != null) logOverlay.setVisibility(View.GONE);
@@ -1878,6 +1927,7 @@ public class MainActivity extends Activity {
             if (row != null) row.setVisibility(View.GONE);
             if (logHead != null) logHead.setText("看日志  \u25B8");
         });
+        row.addView(f, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(a, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(d, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1885,6 +1935,135 @@ public class MainActivity extends Activity {
         row.addView(e, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         return row;
     }
+
+    // ---- 2.24.0：结构化事件（logs/events-*.jsonl）+「只看失败」 -----------------------------
+
+    /** 一行 JSON 里取某个键的字符串值（键名带引号，值允许空）。取不到给 ""。 */
+    static String evtGet(String line, String key) {
+        String k = "\"" + key + "\":";
+        int i = line.indexOf(k);
+        if (i < 0) return "";
+        i += k.length();
+        if (i >= line.length()) return "";
+        if (line.charAt(i) == '"') {
+            int j = line.indexOf('"', i + 1);
+            return j < 0 ? "" : line.substring(i + 1, j);
+        }
+        int j = i;
+        while (j < line.length() && ",}".indexOf(line.charAt(j)) < 0) j++;
+        return line.substring(i, j).trim();
+    }
+
+    /** 一行 JSON 去掉 t/kind 之后剩下的 kv，压成「sector=517 rc=-1」这样一行。 */
+    static String evtRest(String line) {
+        StringBuilder b = new StringBuilder();
+        int i = 0;
+        while (true) {
+            int q = line.indexOf("\":", i);
+            if (q < 0) break;
+            int s = line.lastIndexOf('"', q - 1);
+            if (s < 0) break;
+            String key = line.substring(s + 1, q);
+            if (!"t".equals(key) && !"kind".equals(key)) {
+                String v = evtGet(line, key);
+                if (v.isEmpty() || "null".equals(v)) continue;
+                // 键名去掉域前缀（why / ms / err 本来就短，不动），拼成一行
+                if (b.length() > 0) b.append("  ");
+                b.append(key).append('=').append(v);
+            }
+            i = q + 2;
+        }
+        return b.toString();
+    }
+
+    /** 事件时间只留 HH:mm:ss.SSS，一行别太宽（ISO 用 T 分隔，老日志用空格，两种都认）。 */
+    static String evtClock(String line) {
+        String t = evtGet(line, "t");
+        int i = t.lastIndexOf('T');
+        int j = t.lastIndexOf(' ');
+        int k = Math.max(i, j);
+        return k >= 0 && k + 1 < t.length() ? t.substring(k + 1) : t;
+    }
+
+    /** kind + why 说成人话：「读信道 超时」，认不出来的域原样给。 */
+    static String evtLabel(String raw) {
+        String kind = evtGet(raw, "kind");
+        String why = evtGet(raw, "why");
+        int k = kind.lastIndexOf('.');
+        String dom = k > 0 ? kind.substring(0, k) : kind;
+        String res = k > 0 ? kind.substring(k + 1) : "";
+        String r;
+        switch (res) {
+            case "fail": r = "失败"; break;
+            case "error": r = "出错"; break;
+            case "timeout": r = "超时"; break;
+            case "reject": r = "被拒"; break;
+            case "start": r = "开始"; break;
+            case "done": r = "完成"; break;
+            default: r = res;
+        }
+        if ("line".equals(dom) || "task".equals(dom)) dom = why.isEmpty() ? "后台任务" : why;
+        return dom + " " + r;
+    }
+
+    /**
+     * 「只看失败」：把 logs/events-*.jsonl 里失败类事件挑出来，新的在前，最多 200 条。
+     * 点一条看原始 JSON —— 贴到 issue 里作者能直接复现。
+     */
+    void showFailures() {
+        bg(() -> {
+            java.util.List<String[]> rows = new java.util.ArrayList<>();
+            java.util.List<Runnable> taps = new java.util.ArrayList<>();
+            int total = 0;
+            File[] fs = Evt.files(logDir());
+            for (File f : fs) {
+                java.util.List<String> hit = new java.util.ArrayList<>();
+                try (java.io.BufferedReader r = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(new java.io.FileInputStream(f), "UTF-8"))) {
+                    String one;
+                    while ((one = r.readLine()) != null) {
+                        String kind = evtGet(one, "kind");
+                        if (!Evt.isFailure(kind)) continue;
+                        total++;
+                        hit.add(one);
+                    }
+                } catch (Throwable ignored) { }
+                for (int i = hit.size() - 1; i >= 0 && rows.size() < 200; i--) {
+                    final String raw = hit.get(i);
+                    String rest = evtRest(raw);
+                    rows.add(new String[]{evtClock(raw) + "  " + evtLabel(raw)
+                            + (rest.isEmpty() ? "" : "  ·  " + rest)});
+                    taps.add(() -> evtSheet(raw));
+                }
+                if (rows.size() >= 200) break;
+            }
+            final int n = total;
+            final String sub = n == 0 ? "还没有失败事件 —— 这其实是好事"
+                    : "共 " + n + " 条失败" + (n > rows.size() ? "，只列最近 " + rows.size() + " 条" : "");
+            final java.util.List<String[]> rr = rows;
+            final java.util.List<Runnable> tt = taps;
+            ui(() -> {
+                if (rr.isEmpty()) { toastLong(sub + "（读/写一次，事件就记在 logs/events-*.jsonl）"); return; }
+                openListPage("失败事件", sub, rr, tt, null);
+            });
+        });
+    }
+
+    /** 点一条失败事件：原始 JSON + 一键复制（贴群里 / 贴 issue 都能直接复现）。 */
+    void evtSheet(String raw) {
+        themed()
+                .setTitle("这条失败事件")
+                .setMessage(raw)
+                .setPositiveButton("复制", (dd, ww) -> {
+                    android.content.ClipboardManager cm =
+                            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("DM32 事件", raw));
+                    toastLong("已复制");
+                })
+                .setNegativeButton("知道了", null)
+                .show();
+    }
+
 
     TextView logToolBtn(String label) {
         TextView t = new TextView(this);
@@ -1899,6 +2078,8 @@ public class MainActivity extends Activity {
     /** 把 logs/ 里所有日志复制一份到 Download/DM32：文件管理器、电脑 adb 都能直接拿走。 */
     void exportLogs() {
         bg(() -> {
+            // 事件日志也在这个目录里，跟着一起导出；先按 50 份 / 50 MB 清一遍，别把 Download 塞满
+            Evt.tidy(logDir(), 50, 50L * 1024 * 1024);
             int n = 0;
             String last = "";
             File[] fs = logDir().listFiles();
@@ -2022,7 +2203,7 @@ public class MainActivity extends Activity {
         });
     }
 
-    void say(String raw) {
+    @Override public void say(String raw) {
         String line = ts() + "  " + raw;
         lastSay = raw;
         boolean needPost = false;
@@ -2153,6 +2334,7 @@ public class MainActivity extends Activity {
             try {
                 r.run();
             } catch (Throwable t) {
+                Evt.log(logDir(), "task.fail", "err", String.valueOf(t));
                 say("出错：" + t);
             }
         }).start();
@@ -2165,11 +2347,11 @@ public class MainActivity extends Activity {
     final Object lineGate = new Object();
     volatile String lineOwner;
 
-    /** 拿闸（不排队）：拿不到就说明有人正在用这根线，直接告诉用户，不开第二条线程。 */
+    /** 拿闸（不排队）：线在忙就只说一句，不开第二条线程。 */
     boolean lineTake(String why) {
         synchronized (lineGate) {
             if (lineOwner != null) {
-                say("正在" + lineOwner + "，等它做完再点。两条任务一起用这根线，帧一定串。");
+                say("正在" + lineOwner + "，这条没排上 —— 等它做完再点一次。两条任务一起用这根线，帧一定串。");
                 return false;
             }
             lineOwner = why;
@@ -2177,24 +2359,58 @@ public class MainActivity extends Activity {
         }
     }
 
-    void lineGive() { synchronized (lineGate) { lineOwner = null; } }
+    void lineGive() { synchronized (lineGate) { lineOwner = null; } busyHide(); }
 
+    /** 一条独占写频线的活：跑、记事件、交闸。事件记在 logs/events-*.jsonl（日志页「只看失败」用）。 */
+    void runLineJob(String why, Runnable r) {
+        final long t0 = System.currentTimeMillis();
+        Evt.log(logDir(), "line.start", "why", why);
+        try {
+            r.run();
+            Evt.log(logDir(), "line.done", "why", why, "ms", System.currentTimeMillis() - t0);
+        } catch (Throwable t) {
+            Evt.log(logDir(), "line.fail", "why", why,
+                    "ms", System.currentTimeMillis() - t0, "err", String.valueOf(t));
+            say("出错：" + t);
+        } finally {
+            lineGive();
+        }
+    }
 
-
-    /** 碰电台的活一律从这里起：拿不到闸就只提示一句，不会第二条线程一起发帧。 */
-    void bgLine(String why, Runnable r) {
-        if (!lineTake(why)) return;
+    /**
+     * 碰电台的活一律从这里起：拿不到闸就提示一句、不建线程。
+     *
+     * 2.24.0 试过「自动排队」，真机上撞了墙：所有按钮都是「点的时候就把 port 抓成局部变量」再交进来，
+     * 前一条做完会把串口关掉，排队那条拿着已经关掉的 Port 开工，一律「写串口失败：Connection closed」。
+     * 要真排队，得先把 Port 的获取挪进任务内部（属于 RadioState / 接线那一步），这里先保持「说一句」，
+     * 但把话说明白：这条没排上。
+     */
+    @Override public void bgLine(String why, Runnable r) {
+        if (!lineTake(why)) {
+            toastLong("线上正忙，这条没排上；等它做完再点一次");
+            return;
+        }
         busyShow(busyLabel(why));
-        new Thread(() -> {
-            try {
-                r.run();
-            } catch (Throwable t) {
-                say("出错：" + t);
-            } finally {
-                lineGive();
-                busyHide();
-            }
-        }).start();
+        new Thread(() -> runLineJob(why, r), "line-" + why).start();
+    }
+
+    // ------------------------------------------------------------ Host（页面只用得到的这几件）
+    // 拆页第一阶段：页面以后只认这一层，不认 MainActivity。现有同名同签的（say / bgLine /
+    // busyShow / busyProg / busyHide）直接就是实现，这里只补缺的几个。
+
+    /** 不占线的后台活，带一句 why 落日志（现有 bg(Runnable) 加个名字）。 */
+    @Override public void bg(String why, Runnable r) {
+        say("· " + why);
+        bg(r);
+    }
+
+    @Override public Activity act() { return this; }
+
+    @Override public void gotoPage(int i) { showTabFrom(i, tab); }
+
+    @Override public void openListPage(String title, String sub, List<String[]> rows,
+                                      List<Runnable> taps, Runnable onBack) {
+        openListPage(title, sub, rows, taps, null, false, null, onBack);
     }
 
     /** 一句人话：这次后台在干什么（顶栏那条提示用的）。 */
@@ -2217,7 +2433,7 @@ public class MainActivity extends Activity {
     }
 
     /** 顶栏提示：干活时亮起来，配上「读到第几条」这种细进度。 */
-    void busyShow(String s) {
+    @Override public void busyShow(String s) {
         if (busyBar == null) return;
         runOnUiThread(() -> {
             if (busyBar == null) return;
@@ -2239,7 +2455,7 @@ public class MainActivity extends Activity {
     }
 
     /** 2.23.24：带百分比的进度 —— 转圈变进度圈，右侧多一个「37%」。 */
-    void busyProg(String s, int done, int max) {
+    @Override public void busyProg(String s, int done, int max) {
         if (max <= 0) { busyStep(s); return; }
         if (done < 0) done = 0;
         if (done > max) done = max;
@@ -2263,7 +2479,7 @@ public class MainActivity extends Activity {
         });
     }
 
-    void busyHide() {
+    @Override public void busyHide() {
         if (busyBar == null) return;
         runOnUiThread(() -> { if (busyBar != null) busyBar.setVisibility(View.GONE); });
     }
@@ -2895,13 +3111,22 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 外观三选一：菜单里点，点完立刻整套换掉。 */
+    /** 外观：上半是皮肤（整套换），下半是白天/夜晚（只对「跟外观」那套生效）。 */
     void appearanceSheet() {
         java.util.List<MenuItem> items = new java.util.ArrayList<>();
-        items.add(new MenuItem("跟随系统", "手机开深色就夜晚、关掉就白天。推荐，不用管。", C_GREY, () -> setTheme(Theme.AUTO)));
-        items.add(new MenuItem("白天", "白底黑字，太阳底下看得清。", C_GREY, () -> setTheme(Theme.LIGHT)));
-        items.add(new MenuItem("夜晚", "黑底白字，晚上不刺眼。", C_GREY, () -> setTheme(Theme.DARK)));
-        menuSheet("外观", "现在：" + Theme.label() + "。选过的会记住，下次打开还是这套。", items);
+        items.add(new MenuItem("跟外观 · 白天 / 夜晚", "不换皮肤，照下面那三种走：跟随系统 / 白天 / 夜晚。",
+                Theme.skin == 0 ? C_BLUE : C_GREY, () -> setSkin(0)));
+        items.add(new MenuItem("深色磨砂", "深灰蓝卡 + 悬浮胶囊，最像 APRSLocus 2.0 那套。", C_GREY, () -> setSkin(1)));
+        items.add(new MenuItem("纯黑 OLED", "纯黑底 + 荧光绿，省电、对比强，像电台背光屏。", C_GREY, () -> setSkin(2)));
+        items.add(new MenuItem("浅色精修", "现在这套浅色的加强版：留白、细边、状态全用胶囊。", C_GREY, () -> setSkin(3)));
+        items.add(new MenuItem("渐变玻璃", "蓝紫渐变底 + 半透卡。手写 View 只能近似，真机不如效果图。", C_GREY, () -> setSkin(4)));
+        items.add(new MenuItem("工业仪表", "金属灰 + 琥珀，圆角收小，写频设备前面板那个味。", C_GREY, () -> setSkin(5)));
+        items.add(new MenuItem("白天", "只对「跟外观」生效：白底黑字，太阳底下看得清。", C_GREY, () -> setTheme(Theme.LIGHT)));
+        items.add(new MenuItem("夜晚", "只对「跟外观」生效：黑底白字，晚上不刺眼。", C_GREY, () -> setTheme(Theme.DARK)));
+        menuSheet("外观与皮肤",
+                "现在：皮肤「" + Theme.skinLabel() + "」· 外观「" + Theme.label() + "」。\n"
+                        + "皮肤和白天/夜晚是两回事：皮肤一选就整套盖掉外面的白天/夜晚，选「跟外观」才按下面那两种走。\n"
+                        + "选过的会记住，下次打开还是这套。", items);
     }
 
     void tabIdentify() {
@@ -8657,6 +8882,18 @@ public class MainActivity extends Activity {
 
     // ---------------------------------------------------------------- 备份
 
+    /**
+     * 2.23.36：备份删掉以后，把备份页重画一遍——红框那几行右边「N 份」立刻变成实际剩余，
+     * 不用退出去再进来。只在这一页（且不在「从备份写回」那层）才重画，别把人从别的页拽回来。
+     */
+    void reBackupPage() {
+        if (tab != 4 || bkRestorePage) return;
+        runOnUiThread(() -> {
+            if (tab != 4 || bkRestorePage) return;
+            showTabFrom(4, backTo);
+        });
+    }
+
     void tabBackup() {
         if (bkRestorePage) { tabRestore(); return; }
         final int n = myBackupFiles().size();
@@ -9093,7 +9330,7 @@ public class MainActivity extends Activity {
         holder[0].show();
     }
 
-    /** 我的备份：二级菜单列出来，点开看信息卡，长按改名。 */
+    /** 我的备份：二级菜单列出来，点开看信息卡，长按＝删掉那一份。 */
     void pickMyBackup() {
         final java.util.List<File> all = myBackupFiles();
         if (all.isEmpty()) {
@@ -9114,10 +9351,10 @@ public class MainActivity extends Activity {
         items.addAll(backupItems(all.subList(0, 20)));
         final int rest = all.size() - 20;
         items.add(new MenuItem("还有 " + rest + " 份更早的 · 点开看全部",
-                "这里只先列最近 20 份，免得一长条滑不到底。更早的一份都没删，点开就在下一层。\n长按单条仍然可以改名。",
+                "这里只先列最近 20 份，免得一长条滑不到底。更早的一份都没删，点开就在下一层。\n长按单条＝删掉那一份，改名在信息卡里。",
                 C_GREY,
                 () -> menuBackups(all.subList(20, all.size()), "更早的备份（" + rest + " 份）",
-                        "排在最近 20 份之后的老备份。一样能点开看信息卡，长按改名。"),
+                        "排在最近 20 份之后的老备份。一样能点开看信息卡，长按＝删掉那一份。"),
                 null));
         menuSheet("我的备份（" + all.size() + " 份）", MYBK_HELP, items);
     }
@@ -9125,7 +9362,7 @@ public class MainActivity extends Activity {
     final String MYBK_HELP = "都是 App 自己存过的码表备份。写回前_ / 设置区_ / 扇区_ 这类自动保底快照不列在这儿"
             + "（它们只在写回、改设置、改卫星时自动生成，在「自动快照」那一行里清）。";
 
-    /** 长按一条码表备份：改名 / 删除。两件都只动手机上的文件，电台一点不碰。 */
+    /** 长按一条码表备份＝直接删（只多一层确认）；改名在信息卡里。只动手机上的文件，电台一点不碰。 */
     // ---------------------------------------------------------------- 多选删除 / 自动快照清理
 
     /** 自动快照的文件名：写回 / 改设置 / 改卫星前 App 自己留的保底，一律不进正常备份列表。 */
@@ -9201,6 +9438,7 @@ public class MainActivity extends Activity {
         say("删了 " + ok + "/" + fs.size() + " 个 · " + Firmware.pretty((int) bytes)
                 + (pub > 0 ? " · 下载区带走 " + pub + " 个" : ""));
         say("（只动了手机上的文件，电台一点没碰）");
+        if (ok > 0) reBackupPage();   // 2.23.36：红框里的「N 份」当场跟着变
         if (after != null) ui(after);
     }
 
@@ -9392,16 +9630,6 @@ public class MainActivity extends Activity {
                         + "刷的都是程序区（1 MB），和刷英文镜像一个流程：先备份底稿，再点「一键刷入」。", items);
     }
 
-    void backupActions(final File f) {
-        java.util.List<MenuItem> items = new java.util.ArrayList<>();
-        items.add(new MenuItem("改名", "只改文件名，内容和「哪台、几信道」这些信息都不动。", C_GREY,
-                () -> renameBackup(f)));
-        items.add(new MenuItem("删除这份", "删掉 " + f.getName() + "（" + Firmware.pretty((int) f.length()) + "）。\n"
-                + "删了就找不回来（没有回收站）；电台里的信道和设置不受影响。", C_RED,
-                () -> delBackup(f)));
-        menuSheet("这一条怎么办", "「" + f.getName() + "」", items);
-    }
-
     void delBackup(final File f) {
         themed()
                 .setTitle("删除这份备份？")
@@ -9415,6 +9643,7 @@ public class MainActivity extends Activity {
                         lockEnd("删不掉", "文件删不动", "可能被系统占着，过一会儿或重启 App 再试。", false, null);
                         return;
                     }
+                    reBackupPage();
                     pickMyBackup();
                 })
                 .show();
@@ -9462,7 +9691,7 @@ public class MainActivity extends Activity {
                             + "要用它把固件写回电台，走「从备份写回码表」那一页。",
                     C_GREY,
                     () -> showProgCard(f),
-                    () -> progActions(f)));
+                    () -> delProg(f)));
         }
         menuSheet("程序区 · 固件本体（" + all.size() + " 份）",
                 "就是「备份电台 → 程序区 · 固件本体」存下来的那份 .bin；一台一份，通常只有几份。"
@@ -9487,25 +9716,24 @@ public class MainActivity extends Activity {
         textSheet("程序区 · 固件本体", sb.toString());
     }
 
-    void progActions(final File f) {
-        java.util.List<MenuItem> items = new java.util.ArrayList<>();
-        items.add(new MenuItem("删除这份", "删掉 " + f.getName() + "（" + Firmware.pretty((int) f.length()) + "）。\n"
-                + "删了就找不回来（没有回收站）；电台里的固件不受影响。", C_RED,
-                () -> themed()
-                        .setTitle("删除这份程序区备份？")
-                        .setMessage("文件：" + f.getName() + "\n\n删了就找不回来；电台里的固件一点不受影响。")
-                        .setNegativeButton("算了", null)
-                        .setPositiveButton("删除", (d, w) -> {
-                            boolean ok = f.delete();
-                            say((ok ? "删了程序区备份：" : "删不掉：") + f.getName());
-                            if (!ok) {
-                                lockEnd("删不掉", "文件删不动", "可能被系统占着，过一会儿或重启 App 再试。", false, null);
-                                return;
-                            }
-                            pickProgBackups();
-                        })
-                        .show()));
-        menuSheet("这一条怎么办", "「" + f.getName() + "」", items);
+    /** 2.23.36：长按列表里那一份 = 直接删（只多一层确认），不再先弹一张「这一条怎么办」。 */
+    void delProg(final File f) {
+        themed()
+                .setTitle("删除这份程序区备份？")
+                .setMessage("文件：" + f.getName() + "（" + Firmware.pretty((int) f.length()) + "）"
+                        + "\n\n删了就找不回来；电台里的固件一点不受影响。")
+                .setNegativeButton("算了", null)
+                .setPositiveButton("删除", (d, w) -> {
+                    boolean ok = f.delete();
+                    say((ok ? "删了程序区备份：" : "删不掉：") + f.getName());
+                    if (!ok) {
+                        lockEnd("删不掉", "文件删不动", "可能被系统占着，过一会儿或重启 App 再试。", false, null);
+                        return;
+                    }
+                    reBackupPage();
+                    pickProgBackups();
+                })
+                .show();
     }
 
     /** App 自己目录里的整机包（.zip）：整机备份 / 部分备份压出来的那些。 */
@@ -9529,7 +9757,7 @@ public class MainActivity extends Activity {
         for (final File f : all) {
             items.add(new MenuItem(f.getName() + " · " + Firmware.pretty((int) f.length()),
                     "存于 " + new SimpleDateFormat("MM-dd HH:mm", Locale.US).format(new Date(f.lastModified()))
-                            + "\n点开看包里有什么、在哪个目录；长按直接删（一份 5～6 MB，旧的删掉腾地方）。",
+                            + "\n点开看包里有什么、在哪个目录；长按这一行＝删掉它（一份 5～6 MB，旧的删掉腾地方）。",
                     C_GREY,
                     () -> bg(() -> showWholeCard(f)),
                     () -> delWhole(f)));
@@ -9537,6 +9765,7 @@ public class MainActivity extends Activity {
         items.add(0, multiEntry("多选删除整机包", all, true, this::pickWholeBackups));
         menuSheet("整机备份（" + all.size() + " 份）",
                 "「整机备份 / 部分备份」压出来的 .zip，每份 5～6 MB。最早那份留作基线，中间的可按需删。\n"
+                        + "想删哪份：长按那一行（只多一次确认）；一把清就走顶上「多选删除」。\n"
                         + "顶上那条「多选删除」能一次勾一串，勾完一起删（「下载/DM32」里的副本也一起走）。", items);
     }
 
@@ -9578,6 +9807,7 @@ public class MainActivity extends Activity {
                         lockEnd("删不掉", "文件删不动", "可能被系统占着，过一会儿或重启 App 再试。", false, null);
                         return;
                     }
+                    reBackupPage();
                     pickWholeBackups();
                 })
                 .show();
@@ -9597,7 +9827,7 @@ public class MainActivity extends Activity {
         return false;
     }
 
-    /** 把一批备份文件变成菜单条目（点开看信息卡、长按改名）。 */
+    /** 把一批备份文件变成菜单条目（点开看信息卡、长按删）。 */
     java.util.List<MenuItem> backupItems(java.util.List<File> list) {
         java.util.List<MenuItem> items = new java.util.ArrayList<>();
         for (final File f : list) {
@@ -9606,10 +9836,10 @@ public class MainActivity extends Activity {
                     ? new SimpleDateFormat("MM-dd HH:mm", Locale.US).format(new Date(f.lastModified()))
                     : base;
             items.add(new MenuItem(label + " · " + Firmware.pretty((int) f.length()),
-                    "点开看信息卡：哪台存的、什么固件、几条信道、SHA-256。\n长按这一条：改名或删除。",
+                    "点开看信息卡：哪台存的、什么固件、几条信道、SHA-256（卡里能改名）。\n长按这一条：删除。",
                     C_GREY,
                     () -> bg(() -> showCpCard(f)),
-                    () -> backupActions(f)));
+                    () -> delBackup(f)));
         }
         return items;
     }
@@ -9774,6 +10004,7 @@ public class MainActivity extends Activity {
             sv.addView(box);
             AlertDialog d = themed()
                     .setView(sv)
+                    .setNeutralButton("改名", (x, y) -> renameBackup(f))
                     .setPositiveButton("知道了", null)
                     .create();
             d.setOnShowListener(x -> {
@@ -18442,6 +18673,48 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    /**
+     * 2.23.32：电台里写的名字 ↔ CelesTrak 现在的名字。
+     * 同一颗星改过名 / 换过编号（AO-91 现在叫 RADFXSAT（FOX-1B），PO-101 现在叫 DIWATA-2），
+     * 只按名字死对会对不上，这里给一层别名，能认回来的就认回来。
+     */
+    static final String[][] SAT_ALIAS = {
+            {"AO-91", "FOX-1B"}, {"AO-91", "RADFXSAT"},
+            {"AO-92", "FOX-1D"},
+            {"PO-101", "DIWATA-2"},
+            {"AO-85", "FOX-1A"},
+            {"AO-95", "FOX-1CLIFF"},
+            {"ISS", "ZARYA"},
+            {"SO-50", "SAUDISAT 1C"},
+            {"FO-29", "JAS-2"},
+            {"RS-44", "RADIOSCAF-B"},
+    };
+
+    static boolean satAliasHit(String name, String key) {
+        if (satNameHit(name, key)) return true;
+        if (name == null || key == null) return false;
+        String nm = name.toUpperCase().trim();
+        String k = key.toUpperCase().trim();
+        // OpenDMR 的名字字段只有 8 个字节，长名会被截断（FOX-1CLIFF → FOX-1CLI、
+        // GREENCUBE → GREENCUB）：键够长、又是名字开头，就认。
+        if (k.length() >= 6 && nm.startsWith(k)) return true;
+        for (String[] a : SAT_ALIAS) {
+            if (satNameHit(key, a[0]) && satNameHit(name, a[1])) return true;
+            if (satNameHit(name, a[0]) && satNameHit(key, a[1])) return true;
+        }
+        return false;
+    }
+
+    /** 这个名字在星历库里对得上几颗（不同 NORAD 才算不同；GEOSCAN 这种重名会 >1）。 */
+    int satTleHits(String key) {
+        if (key == null || key.isEmpty()) return 0;
+        java.util.List<Satellite.Record> all;
+        synchronized (satAll) { all = new java.util.ArrayList<>(satAll); }
+        java.util.Set<Integer> ids = new java.util.HashSet<>();
+        for (Satellite.Record r : all) if (satAliasHit(r.name, key)) ids.add(r.catalogId);
+        return ids.size();
+    }
+
     /** 名字 → 已经拉到手的 TLE（在线拉取 / 选文件都填到这里）。 */
     final java.util.Map<String, Satellite.Record> satTle = new java.util.HashMap<>();
     int satCap;                    // 这台固件最多存几颗（问出来才准，0 = 还没问）
@@ -18474,6 +18747,13 @@ public class MainActivity extends Activity {
     }
 
     LinearLayout satListBox;
+    TextView satListHead;          // 2.23.32：勾选清单的抬头（电台几颗 / 能写几颗）
+    // 2.23.35：电台里名字对不上的那几条，允许手动指定是哪一颗（第 i 条 → NORAD 号）
+    final java.util.HashMap<Integer, Integer> satManual = new java.util.HashMap<>();
+    final java.util.ArrayList<Satellite.Record> satRowTle = new java.util.ArrayList<>();  // 与 satInRadio 对齐
+    int satPickTemp = 0;           // 挑星页里暂选的那颗
+    LinearLayout satPickBox;
+    boolean satPickPage;
     LinearLayout satExtraBox;      // 二级：本次拉到的全部卫星（默认收起）
     TextView satExtraHead;
     boolean satFoldOpen;           // 二级列表展开没
@@ -18578,16 +18858,135 @@ public class MainActivity extends Activity {
     }
 
 
-    /** 星历行右边的短值：勾了几颗 / 有没有拉到。 */
+    /** 星历行右边的短值：先报电台里有几颗、能写几颗；还没读电台才退回「已拉 N 颗」。 */
     String satEntryTextValue() {
+        if (!satInRadio.isEmpty()) {
+            int ready = satTleReadyCount();
+            return "电台 " + satInRadio.size() + " 颗 · "
+                    + (ready > 0 ? "能写 " + ready + " 颗" : "还没拉星历");
+        }
         if (!satTle.isEmpty()) return "已拉 " + satTle.size() + " 颗";
         return "勾选 " + satPick.size() + " 颗";
     }
 
-    /** 重画列表：一行一颗，左边名字 + 频率，右边 TLE 状态 + 勾。 */
+    /**
+     * 2.23.32：重画勾选清单。
+     * 电台里有几颗就列那几颗（以电台为准），名字 / 收发 / 亚音都用它自己那份；
+     * 还没读电台时才退回内置常用表那 17 颗。右边：✓ 勾上、○ 没勾。
+     */
     void refillSatList() {
         if (satListBox == null) return;
         satListBox.removeAllViews();
+        if (!satInRadio.isEmpty()) {
+            satResolveRows();
+            for (int i = 0; i < satInRadio.size(); i++) {
+                final Satellite.InRadio r = satInRadio.get(i);
+                final String key = satKeyOf(r);
+                final int rowIdx = i;
+                Satellite.Record tle = satRowTleAt(i, r);
+                boolean picked = !key.isEmpty() && satPick.contains(key);
+
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(6), dp(8), dp(6), dp(8));
+                row.setBackground(round(picked ? Theme.rowOn() : Theme.inner(), 10));
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.topMargin = dp(4);
+                row.setLayoutParams(rlp);
+
+                LinearLayout col = new LinearLayout(this);
+                col.setOrientation(LinearLayout.VERTICAL);
+                String nmTxt = (i + 1) + "　" + (key.isEmpty() ? "未命名" : key)
+                        + (tle == null ? "" : "　NORAD " + tle.catalogId);
+                TextView nm = text(nmTxt, Theme.txt(), 14);
+                nm.setTypeface(picked ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                col.addView(nm);
+                StringBuilder sub = new StringBuilder();
+                if (r.rxHz > 0 || r.txHz > 0) {
+                    sub.append(String.format(java.util.Locale.US, "收 %.5f / 发 %.5f",
+                            r.rxHz / 1e6, r.txHz / 1e6));
+                } else {
+                    sub.append("频率没读到");
+                }
+                if (r.toneTenths > 0) {
+                    sub.append(String.format(java.util.Locale.US, " · 亚音 %.1f", r.toneTenths / 10.0));
+                }
+                if (tle == null) {
+                    int hits = satTleHits(key);
+                    if (hits > 1) sub.append(" · 名字重了（").append(hits).append(" 颗），分不清");
+                    else if (satTleFetched()) sub.append(" · 查不到这颗");
+                    else sub.append(" · 无星历");
+                } else {
+                    if (satManual.containsKey(i)) sub.append(" · 已指定");
+                    sub.append(" · 星历 ").append(tleAge(tle.line1));
+                }
+                col.addView(text(sub.toString(), tle == null ? Theme.sub3() : Theme.sub2(), 11));
+                row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                // 2.23.37 精修：把「有没有星历」做成行尾一颗胶囊，绿=能写、蓝=旧了、灰=分不清
+                String ptxt;
+                int pfg, pbg;
+                if (tle != null) {
+                    boolean fresh = "1 天内".equals(tleAge(tle.line1));
+                    ptxt = fresh ? "星历 OK" : "星历 " + tleAge(tle.line1);
+                    pfg = fresh ? Theme.ok() : Theme.warn();
+                    pbg = fresh ? Theme.okBg() : Theme.warnBg();
+                } else {
+                    int h = satTleHits(key);
+                    if (h > 1) { ptxt = "分不清"; }
+                    else if (satTleFetched()) { ptxt = "查不到"; }
+                    else { ptxt = "无星历"; }
+                    pfg = Theme.sub2();
+                    pbg = Theme.grey();
+                }
+                TextView pill = pillTag(ptxt, pfg, pbg);
+                LinearLayout.LayoutParams pllp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                pllp.rightMargin = dp(4);
+                row.addView(pill, pllp);
+
+                TextView tick = new TextView(this);
+                tick.setText(picked ? "\u2713" : "\u25CB");
+                tick.setTextSize(17);
+                tick.setGravity(Gravity.CENTER);
+                tick.setTextColor(picked ? Theme.acc() : Theme.sub3());
+                tick.setPadding(dp(10), 0, dp(4), 0);
+                row.addView(tick, new LinearLayout.LayoutParams(dp(40), ViewGroup.LayoutParams.WRAP_CONTENT));
+
+                if (tle == null && satTleFetched()) {   // 名字对不上的：给它一个「指」
+                    TextView pick = new TextView(this);
+                    pick.setText("指");
+                    pick.setTextSize(12);
+                    pick.setGravity(Gravity.CENTER);
+                    pick.setTextColor(Theme.acc());
+                    pick.setBackground(round(Theme.rowOn(), 9));
+                    pick.setPadding(dp(10), dp(4), dp(10), dp(4));
+                    pick.setOnClickListener(v -> satPickFor(rowIdx));
+                    LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    plp.rightMargin = dp(4);
+                    row.addView(pick, plp);
+                }
+
+                row.setOnClickListener(v -> {
+                    if (key.isEmpty()) return;
+                    if (!satPick.remove(key)) satPick.add(key);
+                    refillSatList();
+                    satCountsRefresh();
+                });
+                satListBox.addView(row);
+            }
+            if (satListHead != null) {
+                int ready = 0;
+                for (Satellite.Record t : satRowTle) if (t != null) ready++;
+                satListHead.setText("电台里 " + satInRadio.size() + " 颗 · 能写 " + ready + " 颗"
+                        + (ready < satInRadio.size() ? "　其余点右边那个「指」认一颗" : ""));
+                satListHead.setTextColor(ready < satInRadio.size() ? Theme.sub2() : Theme.ok());
+            }
+            return;
+        }
         for (final String[] f : SAT_FREQ) {
             boolean picked = satPick.contains(f[0]);
             Satellite.Record r = satTle.get(f[0]);
@@ -18629,31 +19028,65 @@ public class MainActivity extends Activity {
             });
             satListBox.addView(row);
         }
+        if (satListHead != null) {
+            satListHead.setText("还没读电台 · 先按常用 " + SAT_FREQ.length + " 颗列"
+                    + (satTle.isEmpty() ? "" : " · 星历 " + satTle.size() + " 颗"));
+            satListHead.setTextColor(Theme.sub3());
+        }
+    }
+
+    /** 这次到底拉过星历没有（拉过才敢说「查不到这颗」，没拉过只能说「无星历」）。 */
+    boolean satTleFetched() {
+        boolean empty;
+        synchronized (satAll) { empty = satAll.isEmpty(); }
+        return !empty;
     }
 
     /** 写入按钮上的话：一颗星历都没有时，点它该干的是去拉星历，不是写。 */
     String satWriteLabel() {
         int n = satWillWrite();
         if (n > 0) return "写入选中的 " + n + " 颗";
-        return satCount() > 0 ? "先拉星历 · 勾了 " + satCount() + " 颗" : "写入选中的 0 颗";
+        int ck = satCount();
+        if (ck == 0) return "写入选中的 0 颗";
+        return "先拉星历 · 勾了 " + ck + " 颗";
     }
 
     int satCount() {
+        // 2.23.32：读了电台就按电台那几条数（重名 / 重复的条目各算一条），
+        // 不然 21 条会显示成 16 条，跟下面的清单对不上。
+        if (!satInRadio.isEmpty()) {
+            int n = satPick2.size();
+            for (Satellite.InRadio r : satInRadio) {
+                String k = satKeyOf(r);
+                if (!k.isEmpty() && satPick.contains(k)) n++;
+            }
+            return n;
+        }
         return satPick.size() + satPick2.size();
     }
 
     /**
      * 2.23.18：真正会被写下去几颗——名单里有、而且手上有星历的才算。
-     * 早先按钮按 satCount() 报数，把「勾了但没星历、会被跳过」的也算进去，
-     * 于是顶部说「已勾 7 颗」、按钮说「写入 10 颗」，用户以为写错东西。
+     * 2.23.32：改成「以电台为准」数：电台里原有那几颗按名字 / 别名对星历，
+     * 常用表里拿来新加的才算第二路，二级页另勾的算第三路。
      */
     int satWillWrite() {
-        int n = 0;
+        int n = 0, cap = satMax();
+        satResolveRows();
+        for (int i = 0; i < satInRadio.size(); i++) {
+            Satellite.InRadio r = satInRadio.get(i);
+            String k = satKeyOf(r);
+            if (k.isEmpty() || !satPick.contains(k)) continue;
+            if (satRowTleAt(i, r) == null) continue;
+            if (n >= cap) break;
+            n++;
+        }
         synchronized (satTle) {
             for (String[] f : SAT_FREQ) {
                 if (!satPick.contains(f[0])) continue;
+                if (satKeyInRadio(f[0])) continue;
                 if (satTle.get(f[0]) == null) continue;
-                if (n >= satMax()) break;
+                if (n >= cap) break;
                 n++;
             }
         }
@@ -18661,7 +19094,7 @@ public class MainActivity extends Activity {
             for (Satellite.Record r : satAll) {
                 String nm = r.name == null ? "" : r.name;
                 if (!satPick2.contains(nm)) continue;
-                if (n >= satMax()) break;
+                if (n >= cap) break;
                 n++;
             }
         }
@@ -18734,12 +19167,8 @@ public class MainActivity extends Activity {
                     sub.append(String.format(java.util.Locale.US, "　· APRS %.5f", r.aprsRxHz / 1e6));
                 }
             }
-            String key = satInRadioName(r);
-            Satellite.Record tle = null;
-            synchronized (satTle) {
-                if (!key.isEmpty()) tle = satTle.get(key);
-                if (tle == null) tle = satTle.get(label);
-            }
+            String key = satKeyOf(r);
+            Satellite.Record tle = satTleForKey(key);
             col.addView(text(sub.toString(), Theme.sub3(), 11));
             row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -18846,6 +19275,85 @@ public class MainActivity extends Activity {
         return null;
     }
 
+    /**
+     * 2.23.32：电台里这一条在清单里的键。
+     * 名字优先（OpenDMR 的记录里就存着名字），其次常用表名，最后退到 NORAD；
+     * 这样不在常用表里的那些卫星也能勾、也能数，不会再被当成「不在名单里」吞掉。
+     */
+    String satKeyOf(Satellite.InRadio r) {
+        String nm = satInRadioName(r);
+        if (!nm.isEmpty()) return nm;
+        if (r.name != null && !r.name.trim().isEmpty()) return r.name.trim();
+        if (r.catalogId > 0) return "NORAD " + r.catalogId;
+        return "";
+    }
+
+    /** 电台里有没有这一键（判断这颗是「电台里原有」还是「要新加」）。 */
+    boolean satKeyInRadio(String key) {
+        if (key == null || key.isEmpty()) return false;
+        for (Satellite.InRadio r : satInRadio) {
+            String k = satKeyOf(r);
+            if (!k.isEmpty() && k.equalsIgnoreCase(key)) return true;
+        }
+        return false;
+    }
+
+    /** 手上星历里，这个名字（或它的别名）能配上哪一颗；配不上、或重名分不清，都返回 null。 */
+    Satellite.Record satTleForKey(String key) {
+        if (key == null || key.isEmpty()) return null;
+        Satellite.Record t;
+        synchronized (satTle) { t = satTle.get(key); }
+        if (t != null) return t;
+        java.util.List<Satellite.Record> all;
+        synchronized (satAll) { all = new java.util.ArrayList<>(satAll); }
+        if (all.isEmpty()) return null;
+        Satellite.Record hit = null;
+        for (Satellite.Record r : all) {
+            if (!satAliasHit(r.name, key)) continue;
+            if (hit == null) { hit = r; continue; }
+            if (hit.catalogId != r.catalogId) return null;   // 重名（GEOSCAN / INNOSAT）：认不出是哪一颗，宁可不认
+        }
+        return hit;
+    }
+
+    /** 电台里这几颗，现在有几颗手上有星历（＝这次真能写下去的颗数上限）。 */
+    /** 手上这批星历里按 NORAD 找一颗。 */
+    Satellite.Record satTleByCatalog(int cid) {
+        if (cid <= 0) return null;
+        synchronized (satAll) {
+            for (Satellite.Record r : satAll) if (r.catalogId == cid) return r;
+        }
+        synchronized (satTle) {
+            for (Satellite.Record r : satTle.values()) if (r != null && r.catalogId == cid) return r;
+        }
+        return null;
+    }
+
+    /** 2.23.35：电台里每一条这一轮到底认的是哪一颗 —— 手动指定的优先，其次按名字翻 NORAD。 */
+    void satResolveRows() {
+        satRowTle.clear();
+        for (int i = 0; i < satInRadio.size(); i++) {
+            Satellite.InRadio r = satInRadio.get(i);
+            Satellite.Record t = null;
+            Integer cid = satManual.get(i);
+            if (cid != null) t = satTleByCatalog(cid);
+            if (t == null) t = satTleForKey(satKeyOf(r));
+            satRowTle.add(t);
+        }
+    }
+
+    Satellite.Record satRowTleAt(int i, Satellite.InRadio r) {
+        if (i >= 0 && i < satRowTle.size()) return satRowTle.get(i);
+        return satTleForKey(satKeyOf(r));
+    }
+
+    int satTleReadyCount() {
+        satResolveRows();
+        int n = 0;
+        for (Satellite.Record t : satRowTle) if (t != null) n++;
+        return n;
+    }
+
     /** 一句话说清电台里现在是哪几颗。 */
     /**
      * 2.23.22：一级页顶上那一行只留「几颗 + 星历多新」。原来这里把 7 个星名串成一长句，
@@ -18876,9 +19384,9 @@ public class MainActivity extends Activity {
     java.util.List<Satellite.InRadio> satInRadioUnknown() {
         java.util.List<Satellite.InRadio> out = new java.util.ArrayList<>();
         for (Satellite.InRadio r : satInRadio) {
-            if (!satInRadioName(r).isEmpty()) continue;
-            if (r.name != null && !r.name.trim().isEmpty()) continue;
-            if (r.catalogId <= 0) continue;
+            String k = satKeyOf(r);
+            if (!k.isEmpty() && satTleForKey(k) != null) continue;   // 已经有星历了
+            if (r.catalogId <= 0) continue;                          // 没 NORAD 号，按号查也查不了
             out.add(r);
         }
         return out;
@@ -19010,12 +19518,15 @@ public class MainActivity extends Activity {
         // 2.23.28：整段都在主线程做——以前后台线程先改 satInRadio / satPick，
         // 再 post 一次刷界面，跟主线程改同一批集合，理论上会打架。
         runOnUiThread(() -> {
+            boolean keepManual = satInRadio.size() == got.size();
             satInRadio.clear();
             satInRadio.addAll(got);
+            if (!keepManual) satManual.clear();   // 行数变了，按行号记的指定就不作数了
+            satResolveRows();
             satInRadioAt = (int) (System.currentTimeMillis() / 1000L);
             java.util.List<String> nowIn = new java.util.ArrayList<>();
             for (Satellite.InRadio r : got) {
-                String nm = satInRadioName(r);
+                String nm = satKeyOf(r);
                 if (nm.isEmpty()) continue;
                 nowIn.add(nm);
                 satPick.add(nm);
@@ -19066,10 +19577,16 @@ public class MainActivity extends Activity {
         back.setOnClickListener(v -> showTab(tab == 3 ? 3 : 2));
         body.addView(back);
 
-        LinearLayout c1 = cardH("常用 " + SAT_FREQ.length + " 颗",
-                "一行一颗，点一行就勾 / 取消：右边 ✓ 选中、○ 没选。\n"
-                + "标「无星历」的要先回上一层拉一次星历才有 TLE 可写；频率用内置常用值。\n"
+        LinearLayout c1 = cardH("勾选清单",
+                "以电台为准：电台里有几颗就列几颗，名字和收发都用它自己那份；还没读电台才列常用 "
+                + SAT_FREQ.length + " 颗。\n"
+                + "点一行勾 / 取消：右边 ✓ 选中、○ 没选。标「无星历」的要先回上一层拉一次；「查不到」是这颗在 CelesTrak 里已经没有对应条目了。\n"
                 + satCapNote() + "。");
+        satListHead = new TextView(this);
+        satListHead.setTextSize(13);
+        satListHead.setTextColor(Theme.sub2());
+        satListHead.setPadding(dp(6), dp(2), dp(6), dp(6));
+        c1.addView(satListHead);
         satListBox = new LinearLayout(this);
         satListBox.setOrientation(LinearLayout.VERTICAL);
         c1.addView(satListBox);
@@ -19098,6 +19615,112 @@ public class MainActivity extends Activity {
 
         satWriteBtn = bigButton(satWriteLabel(), C_RED, v -> satWritePicked());
         body.addView(satWriteBtn);
+    }
+
+    /**
+     * 2.23.35：给电台里某一条挑一颗星。
+     * 固件只存 8 字节名字、不存 NORAD，改了名 / 同名的星座（GEOSCAN×6、INNOSAT×2）按名字认不出来，
+     * 就在这里从这次拉到的全量里点一颗，认好以后写入就用它的星历。
+     */
+    void satPickFor(final int idx) {
+        if (idx < 0 || idx >= satInRadio.size()) { toastLong("清单刚变过，回上一层再看"); return; }
+        java.util.List<Satellite.Record> all;
+        synchronized (satAll) { all = new java.util.ArrayList<>(satAll); }
+        if (all.isEmpty()) { toastLong("先回上一层「在线拉取星历」"); return; }
+
+        final Satellite.InRadio in = satInRadio.get(idx);
+        String key = satKeyOf(in);
+        Satellite.Record cur = satRowTleAt(idx, in);
+        satPickTemp = satManual.containsKey(idx) ? satManual.get(idx)
+                : (cur == null ? 0 : cur.catalogId);
+
+        body.removeAllViews();
+        if (body.getParent() instanceof ScrollView) ((ScrollView) body.getParent()).scrollTo(0, 0);
+        subBack = true;
+        subHome = 3;
+        satPickPage = true;
+        unlockScroll();
+        updateHead(tab);
+        TextView back = text("\u2039 勾选清单 · 回上一层", Theme.acc(), 14);
+        back.setPadding(dp(6), dp(2), 0, dp(8));
+        back.setOnClickListener(v -> { satPickPage = false; satAlmanac(); });
+        body.addView(back);
+
+        LinearLayout c1 = cardH("给第 " + (idx + 1) + " 条挑一颗", "");
+        TextView who = text((key.isEmpty() ? "未命名" : key)
+                + (in.rxHz > 0 ? String.format(java.util.Locale.US, "　收 %.5f / 发 %.5f",
+                in.rxHz / 1e6, in.txHz / 1e6) : "　频率没读到"), Theme.txt(), 13);
+        who.setPadding(dp(6), 0, dp(6), dp(2));
+        c1.addView(who);
+        TextView tip = text("这一行在星历里认不准，从下面挑一颗对上；点一行是选中，再点底下「认这颗」。",
+                Theme.sub2(), 12);
+        tip.setPadding(dp(6), 0, dp(6), dp(8));
+        c1.addView(tip);
+        satPickBox = new LinearLayout(this);
+        satPickBox.setOrientation(LinearLayout.VERTICAL);
+        c1.addView(satPickBox);
+        body.addView(c1);
+        refillSatPickRows();
+
+        TextView clear = text(satManual.containsKey(idx) ? "取消指定（回到「分不清」）" : "先不指定，回上一层", C_RED, 14);
+        clear.setGravity(Gravity.CENTER);
+        clear.setPadding(dp(10), dp(16), dp(10), dp(16));
+        clear.setOnClickListener(v -> {
+            satManual.remove(idx);
+            satResolveRows();
+            satPickPage = false;
+            satAlmanac();
+            toastLong(satManual.containsKey(idx) ? "已取消" : "没动这一条");
+        });
+        body.addView(clear);
+
+        body.addView(bigButton("认这颗", C_BLUE, v -> {
+            if (satPickTemp <= 0) { toastLong("先在下面点一颗"); return; }
+            satManual.put(idx, satPickTemp);
+            satResolveRows();
+            final int cid = satPickTemp;
+            satPickPage = false;
+            satAlmanac();
+            toastLong("第 " + (idx + 1) + " 条 → NORAD " + cid);
+        }));
+    }
+
+    /** 挑星页的列表：这次拉到的每一颗，选中的那个右边实心点。 */
+    void refillSatPickRows() {
+        if (satPickBox == null) return;
+        satPickBox.removeAllViews();
+        java.util.List<Satellite.Record> all;
+        synchronized (satAll) { all = new java.util.ArrayList<>(satAll); }
+        for (final Satellite.Record r : all) {
+            boolean sel = r.catalogId == satPickTemp;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), dp(10), dp(10), dp(10));
+            row.setBackground(round(sel ? Theme.rowOn() : Theme.inner(), 10));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.topMargin = dp(5);
+            row.setLayoutParams(rlp);
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            String nm = r.name == null ? "?" : r.name;
+            col.addView(text(nm, Theme.txt(), 14));
+            col.addView(text("NORAD " + r.catalogId + "　· " + tleAge(r.line1), Theme.sub3(), 11));
+            row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView dot = new TextView(this);
+            dot.setText(sel ? "\u25CF" : "\u25CB");
+            dot.setTextSize(16);
+            dot.setGravity(Gravity.CENTER);
+            dot.setTextColor(sel ? Theme.acc() : Theme.sub3());
+            dot.setPadding(dp(8), 0, dp(4), 0);
+            row.addView(dot, new LinearLayout.LayoutParams(dp(34), ViewGroup.LayoutParams.WRAP_CONTENT));
+            row.setOnClickListener(v -> {
+                satPickTemp = r.catalogId;
+                refillSatPickRows();
+            });
+            satPickBox.addView(row);
+        }
     }
 
     /** 二级列表：本次拉到的每一颗都列出来，配得上的那几行标「已在上表」。 */
@@ -19229,14 +19852,23 @@ public class MainActivity extends Activity {
                     }
                 }
             }
-            final int n = hit;
-            say("星历到手：" + all.size() + " 颗里配上 " + n + " 颗，列表里点亮的就是能写的");
+            int rReady = 0, rAll = satInRadio.size();
+            for (Satellite.InRadio ir : new java.util.ArrayList<>(satInRadio)) {
+                String k = satKeyOf(ir);
+                if (!k.isEmpty() && satTleForKey(k) != null) rReady++;
+            }
+            final int n = hit, rd = rReady, ra = rAll;
+            say("星历到手：" + all.size() + " 颗"
+                    + (ra == 0 ? "；常用表里配上 " + n + " 颗" : "；电台里 " + ra + " 颗认得出 " + rd + " 颗"));
             ui(() -> {
-                satTleNote = "星历已更新 · " + n + " 颗可写（再点重拉）";
+                satTleNote = ra == 0
+                        ? "星历已更新 · " + n + " 颗可写（再点重拉）"
+                        : "星历已更新 · 电台 " + ra + " 颗里能写 " + rd + " 颗";
+                satResolveRows();
                 refillSatList();
                 refillSatExtra();
                 satCountsRefresh();
-                toastLong(n == 0 ? "星历到手，但这 17 颗一个都没配上" : "星历到手，点亮 " + n + " 颗");
+                toastLong((ra == 0 ? n : rd) == 0 ? "星历到手，但一颗都没配上" : "星历到手，能写 " + (ra == 0 ? n : rd) + " 颗");
             });
         });
     }
@@ -19249,13 +19881,35 @@ public class MainActivity extends Activity {
         }
         java.util.List<Satellite.Record> recs = new java.util.ArrayList<>();
         java.util.List<Satellite.Profile> profs = new java.util.ArrayList<>();
+        java.util.Set<Integer> seen = new java.util.HashSet<>();   // 同一颗星别写两遍
         int skip = 0;
+        // 1) 电台里原有那几颗：原位保留它自己的收 / 发 / 亚音，只把星历换成新的
+        satResolveRows();
+        for (int row = 0; row < satInRadio.size(); row++) {
+            Satellite.InRadio in = satInRadio.get(row);
+            String k = satKeyOf(in);
+            if (k.isEmpty() || !satPick.contains(k)) continue;
+            Satellite.Record t = satRowTleAt(row, in);
+            if (t == null) { skip++; continue; }
+            if (recs.size() >= satMax()) { skip++; continue; }
+            seen.add(t.catalogId);          // 电台里同名的几条（SO-50 两条这种）各自保留，不去重
+            Satellite.Profile p = new Satellite.Profile();
+            p.catalogId = t.catalogId;
+            p.rxHz = in.rxHz;
+            p.txHz = in.txHz;
+            p.toneTenths = in.toneTenths;
+            recs.add(t);
+            profs.add(p);
+        }
+        // 2) 常用表里拿来新加的（电台里还没有的那几颗）
         synchronized (satTle) {
             for (String[] f : SAT_FREQ) {
                 if (!satPick.contains(f[0])) continue;
+                if (satKeyInRadio(f[0])) continue;
                 Satellite.Record r = satTle.get(f[0]);
                 if (r == null) { skip++; continue; }
-                if (recs.size() >= satMax()) break;    // 上限按固件自己报的容量
+                if (recs.size() >= satMax()) { skip++; continue; }    // 上限按固件自己报的容量
+                if (!seen.add(r.catalogId)) continue;
                 Satellite.Profile p = new Satellite.Profile();
                 p.catalogId = r.catalogId;
                 p.rxHz = Codeplug.mhzToHz(f[1]);
@@ -19270,6 +19924,7 @@ public class MainActivity extends Activity {
                 String nm = r.name == null ? "" : r.name;
                 if (!satPick2.contains(nm)) continue;
                 if (recs.size() >= satMax()) { skip++; continue; }
+                if (!seen.add(r.catalogId)) continue;
                 Satellite.Profile p = new Satellite.Profile();
                 p.catalogId = r.catalogId;
                 String[] df = satDefault(nm);
@@ -19287,35 +19942,46 @@ public class MainActivity extends Activity {
         }
         if (skip > 0) say("有 " + skip + " 颗没星历，跳过：" + "去看列表里标「无星历」的那几行");
         // 整表替换：电台里现在这几位不在新名单里的话，写下去就没了，先问一句
-        java.util.List<Satellite.InRadio> lost = new java.util.ArrayList<>();
-        for (Satellite.InRadio r : satInRadio) {
-            if (!satSameOne(r, recs, profs)) lost.add(r);
-        }
+        java.util.List<Satellite.InRadio> lost = satLostList(recs);
         if (!lost.isEmpty()) { askSatLostThen(lost, recs, profs); return; }
         doSatWrite(recs, profs);
     }
 
     /**
-     * 2.23.18：电台里这一颗，这次要不要写下去的名单里有没有？
-     * 早先只比 catalogId；可 OpenDMR 那套卫星记录里根本不存 NORAD 号（读出来是 0），
-     * 于是每次写都判定「这 7 颗会没掉」，用户一看就点「先不写」——写入永远走不下去。
-     * 现在四条都认：NORAD 号相同 / 名字相同 / 收相同 / 收发频率成对相同。
+     * 2.23.33：这次要写的名单里，电台现在这几位还剩几条？
+     * 一条一条配：名字先翻成 NORAD，再在名单里找同号的那条（同名两条各配各的）。
+     * 配不上的才算「会少掉」——不再拿收频率当身份，145.80000 这种公共频率一撞一大片。
      */
-    boolean satSameOne(Satellite.InRadio r, java.util.List<Satellite.Record> recs,
-                       java.util.List<Satellite.Profile> profs) {
-        String rn = satInRadioName(r);
-        for (Satellite.Record x : recs) {
-            if (r.catalogId > 0 && x.catalogId == r.catalogId) return true;
-            String xn = x.name == null ? "" : x.name.trim().toUpperCase(java.util.Locale.US);
-            if (!rn.isEmpty() && xn.startsWith(rn.toUpperCase(java.util.Locale.US))) return true;
-            if (r.rxHz > 0 && x.line1 != null && x.line1.contains(String.valueOf(r.rxHz / 1000))) return true;
-        }
-        if (r.rxHz > 0) {
-            for (Satellite.Profile pf : profs) {
-                if (pf.rxHz == r.rxHz && (r.txHz <= 0 || pf.txHz == r.txHz)) return true;
+    java.util.List<Satellite.InRadio> satLostList(java.util.List<Satellite.Record> recs) {
+        boolean[] used = new boolean[recs.size()];
+        java.util.List<Satellite.InRadio> lost = new java.util.ArrayList<>();
+        satResolveRows();
+        for (int row = 0; row < satInRadio.size(); row++) {
+            Satellite.InRadio r = satInRadio.get(row);
+            String key = satKeyOf(r);
+            Satellite.Record t = satRowTleAt(row, r);
+            int hit = -1;
+            if (t != null) {
+                for (int i = 0; i < recs.size(); i++) {
+                    if (!used[i] && recs.get(i).catalogId == t.catalogId) { hit = i; break; }
+                }
             }
+            if (hit < 0 && r.catalogId > 0) {
+                for (int i = 0; i < recs.size(); i++) {
+                    if (!used[i] && recs.get(i).catalogId == r.catalogId) { hit = i; break; }
+                }
+            }
+            if (hit < 0 && !key.isEmpty()) {   // 星历里没有这一号时，按名字认一次（只认完全同名）
+                String k = key.toUpperCase(java.util.Locale.US);
+                for (int i = 0; i < recs.size(); i++) {
+                    if (used[i]) continue;
+                    String xn = recs.get(i).name == null ? "" : recs.get(i).name.trim().toUpperCase(java.util.Locale.US);
+                    if (xn.equals(k)) { hit = i; break; }
+                }
+            }
+            if (hit >= 0) used[hit] = true; else lost.add(r);
         }
-        return false;
+        return lost;
     }
 
     /** 这次写的名单里没有电台现有的那几颗：把话说清、让人自己选，别静默清掉。 */
@@ -19326,6 +19992,7 @@ public class MainActivity extends Activity {
         int unk = 0;
         for (Satellite.InRadio r : lost) {
             String nm = satInRadioName(r);
+            if (nm.isEmpty() && r.name != null && !r.name.trim().isEmpty()) nm = r.name.trim();   // 电台里存的那个 8 字节名
             sb.append("· ").append(nm.isEmpty() ? "NORAD " + r.catalogId : nm);
             if (nm.isEmpty()) { unk++; sb.append("（常用表里没有）"); }
             if (r.rxHz > 0) {
@@ -19506,8 +20173,15 @@ public class MainActivity extends Activity {
             Port p = port != null ? port : cable();
             if (p == null) { noCable(); return; }
             try {
-                WaveX.Info wx = WaveX.probeQuick(p);
-                if (wx != null) {
+                // 2.23.33：按页面已经认出的族走。原先每次都现场 probeQuick / OpenDmr.probe，
+                // 串口里留着上一轮的字节时两条探测都会失手，于是一台 OpenDMR 掉到 RadioFoundry 的
+                // A5 5A 那套协议上去写卫星——那是最不该发生的事。
+                int fk = famKindLive(p);
+                if (fk < 0) {   // 真没认出来才现场探
+                    if (WaveX.probeQuick(p) != null) fk = 2;
+                    else if (OpenDmr.probe(p) != null) fk = 1;
+                }
+                if (fk == 2) {
                     java.util.List<WaveX.Sat> list = new java.util.ArrayList<>();
                     for (int i = 0; i < recs.size(); i++) {
                         WaveX.Sat s2 = new WaveX.Sat();
@@ -19526,7 +20200,7 @@ public class MainActivity extends Activity {
                     satRememberWritten(recs, profs);
                     return;
                 }
-                if (OpenDmr.probe(p) != null) {
+                if (fk == 1) {
                     java.util.List<OpenDmr.SatIn> ins = new java.util.ArrayList<>();
                     for (int i = 0; i < recs.size(); i++) {
                         OpenDmr.SatIn si = new OpenDmr.SatIn();
@@ -19548,6 +20222,11 @@ public class MainActivity extends Activity {
                     } catch (FlashError ignored) {
                     }
                     wrapUpRadio();
+                    return;
+                }
+                if (fk != 3) {   // 原厂 CPS 在线 / 还没认出族：卫星表不是这套 A5 5A 协议，别乱写
+                    fail("卫星没写进去", fk < 0 ? "这台还没认出是哪一族，写卫星先停下，回上层点「重识别」"
+                            : "这台是原厂固件，卫星表不走这套协议，先别写");
                     return;
                 }
                 Satellite.push(p, recs, profs, this::say);
