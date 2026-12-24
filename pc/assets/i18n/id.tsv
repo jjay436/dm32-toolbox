@@ -1113,3 +1113,167 @@ s1110	Kanal NXDN: hanya nama dan frekuensi
 s1111	1.4–1.8 bisa diunduh dari halaman rilis
 s1113	Dikompilasi di web; alat hanya membuka halaman
 s1114	Codeplug 0x700000; tulis lewat web
+s1200	Sibuk, tunggu putaran ini selesai
+s1201	Kabel belum tersambung: tancapkan sampai dalam, nyalakan radio, lalu tekan cari-otomatis di tab Koneksi
+s1202	Membaca bahasa & font
+s1203	Membaca 0x280000… (8 slot bahasa + direktori + header font, hanya baca)
+s1204	Firmware: 
+s1205	Versi firmware tidak terbaca (tidak memengaruhi sisanya)
+s1206	Slot 
+s1207	: kosong
+s1208	 string
+s1209	Slot bahasa terpakai 
+s1210	Direktori font: kosong (atau sektor itu bukan DM32FDIR)
+s1211	Direktori font: 
+s1212	 entri
+s1213	Badan font: tidak ada header DM32FNT1 di 0x2A1000 — unit ini tidak punya area bahasa/font, atau belum pernah ditulis
+s1214	Badan font: 
+s1215	, siap ditulis
+s1216	Pembacaan bahasa/font selesai
+s1217	Gagal di tengah: 
+s1218	Gagal membaca bahasa/font: 
+s1219	Font siap: 
+s1220	 (header dan CRC-32 cocok)
+s1221	Font ini tidak bisa dipakai: 
+s1222	Bahasa siap: 
+s1223	 string
+s1224	File bahasa ini tidak bisa dipakai: 
+s1225	Mengunduh 
+s1226	Mengunduh 
+s1227	 (langsung dulu, lalu jsDelivr / ghproxy)
+s1228	Unduh font: 
+s1229	 · cadangan 
+s1230	Jalur ini gagal: 
+s1231	Ketiga jalur gagal
+s1232	Terunduh dan terverifikasi: 
+s1233	\nSalinan disimpan di 
+s1234	Unduhan font selesai: 
+s1235	 byte
+s1236	Gagal mengunduh font: 
+s1237	\n\nYang bisa dilakukan: coba lagi nanti, atau unduh manual dari repo opendmr-languages lalu pakai “Pilih file lokal”
+s1238	Pilih cjk.bin dulu (hanya namanya dibandingkan; badan tidak diubah)
+s1239	Pilih cjk.bin dulu atau tekan “Ambil satu”
+s1240	Pilih zh.json dulu atau tekan “Ambil satu”
+s1241	Menulis font
+s1242	Header 0x2A1000 adalah “
+s1243	”, header 0x2A0000 adalah “
+s1245	Tautan aktif (kini 
+s1246	), mulai
+s1247	Selesai. Pilih bahasa Mandarin sekali di Setelan → Bahasa antarmuka radio (atau matikan-nyalakan), tampilan berganti; nama kanal berhuruf Mandarin juga tampil.
+s1248	Font dan bahasa selesai ditulis
+s1249	Gagal menulis: 
+s1250	\n\nIsi lama masih ada: area font bisa ditulis ulang kapan saja; paling buruk tampilan kembali ke Inggris.
+s1251	Gagal menulis font: 
+s1252	tidak terbaca
+s1253	Menulis 
+s1254	 gagal: 
+s1255	Menulis font 
+s1256	 sektor)
+s1257	Total sektor area: 
+s1258	 sektor, ditulis: 
+s1259	① Badan font 
+s1260	: header dan CRC-32 cocok, mulai tulis 0x2A1000
+s1261	Pemeriksaan direktori gagal: 
+s1262	② Direktori font: lolos pemeriksaan, menulis ulang sektor 0x2A0000
+s1263	Gagal menulis direktori: 
+s1264	CRC baca-ulang direktori tidak cocok (tulis 
+s1265	, baca 
+s1266	   CRC direktori cocok
+s1267	Kedelapan slot bahasa terpakai: hapus satu bahasa di radio dulu
+s1268	③ Slot bahasa 
+s1269	 (
+s1270	Gagal menulis slot bahasa: 
+s1271	CRC slot bahasa tidak cocok (tulis 
+s1272	   CRC slot bahasa cocok
+s1273	Tidak ada header font yang dikenali di 0x2A1000 (bukan DM32FNT1): tulis seluruh font dulu
+s1274	Header font di radio: 
+s1275	 (direktori mengikutinya; badan tidak diubah)
+s1276	Pemeriksaan direktori gagal: 
+s1277	Hanya direktori dibangun ulang; CRC cocok; badan font tidak diubah
+s1278	Font
+s1279	Berjalan
+s1280	Menyiapkan
+s1281	Tunggu sampai selesai; jangan cabut kabel.
+s1282	Apa area ini
+s1283	8 slot bahasa, 16 KB masing-masing, berheader DM32LANG
+s1284	Direktori font: satu sektor, DM32FDIR, maksimal 16 entri
+s1285	Badan font: cjk.bin ±3,95 MB dengan header DM32FNT1
+s1286	Area ini hanya ada sejak OpenDMR 0.10.1: versi Mandarin menanam font di firmware; versi pabrik dan WaveX tidak punya ruang ini. Urutannya badan, lalu direktori, lalu slot bahasa — listrik mati di tengah paling hanya mengembalikan tampilan ke Inggris dan sekali tulis lagi beres.
+s1287	① Isi radio sekarang
+s1288	hanya baca
+s1289	Baca 8 slot + direktori + header font
+s1290	Hanya baca: satu sektor per slot, satu direktori, satu header font. Tidak menulis apa pun. Sekitar 3–4 detik.
+s1291	② File lokal mana
+s1292	Font cjk.bin
+s1293	belum dipilih
+s1294	Antarmuka zh.json
+s1295	 byte
+s1296	Pilih cjk.bin…
+s1297	Pilih zh.json…
+s1298	Header dan CRC-32 langsung diperiksa: kalau tidak cocok, langsung diberi tahu dan tidak ada yang ditulis.
+s1299	③ Ambil satu online
+s1300	opendmr-languages
+s1301	Font cjk.bin
+s1302	3,95 MB · sekitar 6 menit pada kecepatan penuh
+s1303	Antarmuka zh.json
+s1304	beberapa puluh KB · dikemas ke slot 16 KB
+s1305	Ambil cjk.bin
+s1306	cjk.bin lain
+s1307	Ambil zh.json
+s1308	zh.json lain
+s1309	Coba raw.githubusercontent dulu, lalu mirror jsDelivr dan ghproxy; salinan disimpan di Desktop\DM32-PC\font.
+s1310	④ Tulis ke radio
+s1311	Font + direktori
+s1312	tulis 0x2A1000 dulu, lalu bangun ulang direktori
+s1313	Bahasa antarmuka
+s1314	ke slot kosong; kalau bahasa sama ada, ditimpa
+s1315	Hanya bangun ulang direktori
+s1316	saat badan sudah ada dan hanya direktori yang kurang
+s1317	Tulis ke radio
+s1318	· Font: 
+s1319	· Antarmuka: 
+s1320	Hanya 0x280000–0x68C000 yang disentuh; area program dan codeplug tidak diubah.\nJangan cabut kabel: 3,95 MB butuh sekitar 6 menit pada kecepatan penuh, lebih dari 20 menit bila hanya 115200.\n\nSetelah itu pilih bahasa Mandarin sekali di Setelan → Bahasa antarmuka radio.
+s1321	Konfirmasi tulis font
+s1322	Hanya bangun ulang direktori
+s1323	Sebelum menulis, area dipastikan dari isi sebenarnya (DM32FNT1 di 0x2A1000 atau DM32FDIR di 0x2A0000), bukan dari nama keluarga.
+s1324	Penjelasan putaran ini
+s1325	Belum ada yang dilakukan. Pertama kali, baca dulu sebelum menulis.
+s1326	File font (*.bin)
+s1327	File bahasa (*.json)
+s1328	② Ambil cjk.bin dan zh.json
+s1329	Header dan CRC-32 diperiksa saat itu juga; kalau gagal tidak ditulis. Online mencoba raw.githubusercontent lalu jsDelivr / ghproxy; salinan disimpan di Desktop DM32-PC\font.
+s1330	ada isi
+s1331	Belum ada codeplug untuk diekspor: baca radio di halaman Saluran dulu.
+s1332	Ekspor paket CSV (6 tabel)
+s1333	Diekspor 
+s1334	 tabel -> 
+s1335	Ekspor gagal: 
+s1336	Impor paket CSV (zip, 6 tabel)
+s1337	Dimuat 
+s1338	 saluran, 
+s1339	 kontak, 
+s1340	 zona, 
+s1341	 daftar RX, 
+s1342	 DTMF, 
+s1343	 stasiun APRS.
+s1344	Paket ini tidak terbaca: 
+s1345	Impor zip dulu.
+s1346	Baca codeplug dulu: baris dicocokkan dengan nomor saluran yang ada di radio.
+s1347	Cocok 
+s1348	, baru 
+s1349	. Semua ditandai tertunda. Radio baru berubah setelah menekan Tulis balik.
+s1350	Belum ada yang diimpor.
+s1351	Saluran
+s1352	Kontak
+s1353	Zona
+s1354	Daftar RX
+s1355	Paket CSV
+s1356	Impor zip...
+s1357	Ekspor zip...
+s1358	Cocokkan ke saluran
+s1359	Tutup
+s1360	6 tabel dari CPS web
+s1361	Belum ada tindakan.
+s1362	Isi paket: 
+s1363	Impor hanya memetakan saluran (baris i ke saluran i, sisanya baru). Kontak / zona / daftar RX / DTMF / APRS hanya dihitung. Radio berubah setelah Tulis balik.
+s1364	Paket CSV

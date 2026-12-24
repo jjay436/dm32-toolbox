@@ -1113,3 +1113,167 @@ s1110	NXDN channels: name and frequency only
 s1111	1.4–1.8 all fetchable from the release page
 s1113	Compiled in the browser; the tool just opens the page
 s1114	Codeplug at 0x700000; flashing via web page
+s1200	Busy — let this round finish
+s1201	Cable not linked: push the plug all the way in, keep the radio on, then hit auto-find on the Link tab
+s1202	Reading languages & font
+s1203	Reading 0x280000… (8 language slots + directory + font header, read-only)
+s1204	Firmware: 
+s1205	Could not read firmware version (does not affect the rest)
+s1206	Slot 
+s1207	: empty
+s1208	 strings
+s1209	Language slots used: 
+s1210	Font directory: empty (or that sector is not DM32FDIR)
+s1211	Font directory: 
+s1212	 entries
+s1213	Font body: no DM32FNT1 header at 0x2A1000 — this unit has no language/font area, or it was never written
+s1214	Font body: 
+s1215	, ready to write
+s1216	Language/font read done
+s1217	Failed halfway: 
+s1218	Language/font read failed: 
+s1219	Font ready: 
+s1220	 (header and CRC-32 verified)
+s1221	This font file is unusable: 
+s1222	Language ready: 
+s1223	 strings
+s1224	This language file is unusable: 
+s1225	Downloading 
+s1226	Downloading 
+s1227	 (direct first, then jsDelivr / ghproxy)
+s1228	Font download: 
+s1229	 · mirror 
+s1230	This line failed: 
+s1231	All three routes failed
+s1232	Downloaded and verified: 
+s1233	\nSaved a copy to 
+s1234	Font download finished: 
+s1235	 bytes
+s1236	Font download failed: 
+s1237	\n\nWhat you can do: retry in a moment, or download from the opendmr-languages repo by hand and use “Pick local file”
+s1238	Pick a cjk.bin first (only its name is compared; the body is not touched)
+s1239	Pick a cjk.bin first, or press “Get one”
+s1240	Pick a zh.json first, or press “Get one”
+s1241	Writing font
+s1242	Header at 0x2A1000 is “
+s1243	”, header at 0x2A0000 is “
+s1245	Link up (now 
+s1246	), starting
+s1247	Done. Pick Chinese once under Settings → UI language on the radio (or power-cycle) and the UI switches over; Chinese channel names will render too.
+s1248	Font and language written
+s1249	Not written: 
+s1250	\n\nWhat was on the radio is still there: the font area can be rewritten any time; worst case the UI falls back to English.
+s1251	Font write failed: 
+s1252	unreadable
+s1253	Writing 
+s1254	 failed: 
+s1255	Writing font 
+s1256	 sectors)
+s1257	Sectors in area: 
+s1258	 sectors, actually written: 
+s1259	① Font body 
+s1260	: header and CRC-32 verified, writing 0x2A1000
+s1261	Directory self-check failed: 
+s1262	② Font directory: self-check passed, rewriting the sector at 0x2A0000
+s1263	Writing the directory failed: 
+s1264	Directory read-back CRC mismatch (wrote 
+s1265	, read 
+s1266	   Directory read-back CRC matches
+s1267	All 8 language slots are in use: delete one language on the radio first
+s1268	③ Language slot 
+s1269	 (
+s1270	Writing the language slot failed: 
+s1271	Language slot read-back CRC mismatch (wrote 
+s1272	   Language slot read-back CRC matches
+s1273	No usable font header at 0x2A1000 (not DM32FNT1): write the whole font once first
+s1274	Font header on the radio: 
+s1275	 (directory follows it; body untouched)
+s1276	Directory self-check failed: 
+s1277	Rebuilt the directory only; read-back CRC matches; the font body was not touched
+s1278	Font
+s1279	Running
+s1280	Preparing
+s1281	Wait for this round to finish; do not unplug.
+s1282	What this area is
+s1283	8 language slots, 16 KB each, with a DM32LANG header
+s1284	Font directory: one sector, DM32FDIR, up to 16 entries
+s1285	Font body: cjk.bin ≈ 3.95 MB with a DM32FNT1 header
+s1286	This area exists only from OpenDMR 0.10.1 on: the Chinese build bakes its font into the firmware; stock and WaveX have no such space. Write body, then directory, then the language slot — a power cut mid-way only reverts the UI to English and one more write fixes it.
+s1287	① What the radio has now
+s1288	read-only
+s1289	Read 8 slots + directory + font header
+s1290	Read-only: one sector per slot, one for the directory and one for the font header. Nothing is written. Takes about 3–4 s.
+s1291	② Which local files
+s1292	Font cjk.bin
+s1293	not picked
+s1294	UI zh.json
+s1295	 bytes
+s1296	Pick cjk.bin…
+s1297	Pick zh.json…
+s1298	Header and CRC-32 are checked right away: a bad file is reported before anything is written.
+s1299	③ Get one online
+s1300	opendmr-languages
+s1301	Font cjk.bin
+s1302	3.95 MB · about 6 min to write at full speed
+s1303	UI zh.json
+s1304	a few tens of KB · packed into a 16 KB slot
+s1305	Get cjk.bin
+s1306	Get another cjk.bin
+s1307	Get zh.json
+s1308	Get another zh.json
+s1309	Tries raw.githubusercontent first, then the jsDelivr and ghproxy mirrors; a copy is saved to Desktop\DM32-PC\font for next time.
+s1310	④ Write to the radio
+s1311	Font + directory
+s1312	write 0x2A1000 first, then rebuild the directory
+s1313	UI language
+s1314	into a free slot, overwriting the same language if present
+s1315	Rebuild directory only
+s1316	for when the body is already there and only the directory is off
+s1317	Write to radio
+s1318	· Font: 
+s1319	· UI: 
+s1320	Only 0x280000–0x68C000 is touched; program area and codeplug stay as they are.\nDo not unplug: 3.95 MB takes about 6 minutes at full speed, over 20 minutes at 115200 only.\n\nAfterwards pick Chinese once under Settings → UI language on the radio.
+s1321	Confirm font write
+s1322	Rebuild directory only
+s1323	Before writing, the area is confirmed from what is actually there (DM32FNT1 at 0x2A1000 or DM32FDIR at 0x2A0000), not guessed from the family name.
+s1324	What happened
+s1325	Nothing done yet. On first use, read once to see what is there before writing.
+s1326	Font files (*.bin)
+s1327	Language files (*.json)
+s1328	② Get cjk.bin and zh.json
+s1329	Header and CRC-32 are checked on the spot; a bad file is not written. Online fetch tries raw.githubusercontent first, then jsDelivr / ghproxy; a copy lands in Desktop DM32-PC\font.
+s1330	has content
+s1331	Nothing to export yet: read the radio on the Channels page first.
+s1332	Export CSV pack (6 tables)
+s1333	Exported 
+s1334	 tables -> 
+s1335	Export failed: 
+s1336	Import CSV pack (zip, 6 tables)
+s1337	Loaded 
+s1338	 channels, 
+s1339	 contacts, 
+s1340	 zones, 
+s1341	 RX lists, 
+s1342	 DTMF, 
+s1343	 APRS stations.
+s1344	Cannot read this pack: 
+s1345	Import a zip first.
+s1346	Read the codeplug first: rows are matched to the radio's existing channel numbers.
+s1347	Matched 
+s1348	, new 
+s1349	. All marked pending. Nothing touches the radio until you press Write back, which writes only these.
+s1350	Nothing imported yet.
+s1351	Channels
+s1352	Contacts
+s1353	Zones
+s1354	RX lists
+s1355	CSV pack
+s1356	Import zip...
+s1357	Export zip...
+s1358	Match to channels
+s1359	Close
+s1360	The 6 tables exported by the web CPS
+s1361	Nothing done yet.
+s1362	In the pack: 
+s1363	Import only maps channels (row i to channel i, extras become new). Contacts / zones / RX lists / DTMF / APRS are counted only in this version. Nothing reaches the radio until Write back.
+s1364	CSV pack

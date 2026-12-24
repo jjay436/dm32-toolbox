@@ -1025,7 +1025,11 @@ class Ui {
         bWrite.addActionListener(actionEvent -> Ui.writeBack());
         JPanel headRight = new JPanel(new FlowLayout(2, 8, 4));
         headRight.setOpaque(false);
+        Btn bCsv = Ui.mdBtn(I18n.t("s1355","CSV 包"), Theme.inner(), Theme.txt(), 76);
+        bCsv.setEnabled(!Radio.busy);
+        bCsv.addActionListener(actionEvent -> Ui.csvPackDialog());
         headRight.add(bRead);
+        headRight.add(bCsv);
         headRight.add(bWrite);
 
         return Ui.splitShell(I18n.t("s0191","信道与联系人"), "cps", headRight, Ui.splitBody(left, rightCol));
@@ -2305,7 +2309,7 @@ class Ui {
         p.setAlignmentX(0.0f);
         p.setPreferredSize(new Dimension(100, 38));
         p.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
-        String[][] t = new String[][]{{"look", I18n.t("s0369","外观")}, {"link", I18n.t("s1004","连接")}, {"about", I18n.t("s1005","关于")}};
+        String[][] t = new String[][]{{"look", I18n.t("s0369","外观")}, {"font", I18n.t("s1278","字库")}, {"link", I18n.t("s1004","连接")}, {"about", I18n.t("s1005","关于")}};
         for (String[] x : t) {
             boolean on = x[0].equals(Ui.advTab);
             Btn b = new Btn(x[1], on ? Theme.acc() : Theme.inner(), on ? Color.WHITE : Theme.txt(), false);
@@ -2408,13 +2412,15 @@ class Ui {
             left.add(todo);
             left.add(Box.createVerticalGlue());
 
-            JPanel ver = Ui.cardPill(I18n.t("s1006","版本"), "v0.21", Theme.acc());
+            JPanel ver = Ui.cardPill(I18n.t("s1006","版本"), "v0.22", Theme.acc());
             Ui.kvRow(ver, I18n.t("s1007","界面"), I18n.t("s1008","照 APRSLocus 的十套配色与材质"));
             Ui.kvRow(ver, I18n.t("s1009","语言"), "简中 / 繁中 / EN / 日本語 / ES / ID");
             Ui.kvRow(ver, I18n.t("s1010","作者"), "BD7MSL");
             Ui.addNote(ver, I18n.t("s1011","串口用 jSerialComm，写频协议跟手机版逐字节一致；界面上每次改动都对应一次真机回读。"), 430);
             right.add(ver);
             right.add(Box.createVerticalGlue());
+        } else if ("font".equals(tab)) {
+            Ui.fontPanels(left, right);
         } else {
             JPanel langCard = Ui.cardPill(I18n.t("s0430","语言"), null, null);
             final String[] langs = new String[]{I18n.t("s0497","简中"), I18n.t("s0498","繁中"), "English", I18n.t("s0499","日本語"), "Español", "Bahasa"};
@@ -2594,6 +2600,208 @@ class Ui {
         wrap.add((Component)head, "North");
         wrap.add((Component)Ui.twoCols(left, right), "Center");
         return wrap;
+    }
+
+    /** 设置 → 字库：OpenDMR 的语言槽 / 字库目录 / 字库本体。左列看，右列取与写。 */
+    static void fontPanels(JPanel left, JPanel right) {
+        if (Fonts.busy) {
+            JPanel run = Ui.cardPill(I18n.t("s1279","正在跑"), Fonts.pct < 0 ? I18n.t("s1280","准备中") : Fonts.pct + "%", Theme.acc());
+            Ui.addNote(run, Radio.stage.isEmpty() ? I18n.t("s1281","等这一轮跑完，别拔线。") : Radio.stage, 430);
+            left.add(run);
+            left.add(Box.createVerticalStrut(12));
+        }
+
+        JPanel what = Ui.cardPill(I18n.t("s1282","这块区是什么"), "0x280000 – 0x68C000", Theme.acc());
+        Ui.addRow(what, "0x280000", I18n.t("s1283","8 个语言槽，各 16 KB，自带 DM32LANG 头"), null, null);
+        Ui.addRow(what, "0x2A0000", I18n.t("s1284","字库目录：一扇区，DM32FDIR，最多 16 条"), null, null);
+        Ui.addRow(what, "0x2A1000", I18n.t("s1285","字库本体：cjk.bin 约 3.95 MB，DM32FNT1 头"), null, null);
+        Ui.addNote(what, I18n.t("s1286","这块是 OpenDMR 0.10.1 以后才有的：中文优化版字库编在固件里不用写；原厂和 WaveX 没有这块空间。写的时候先本体、再目录、最后语言槽，中途断电最多界面回英文，重刷一遍就回来。"), 430);
+        left.add(what);
+        left.add(Box.createVerticalStrut(12));
+
+        JPanel look = Ui.cardPill(I18n.t("s1287","① 看电台里现在有什么"), I18n.t("s1288","只读"), Theme.sub2());
+        Btn bRead = new Btn(I18n.t("s1289","读 8 个语言槽 + 目录 + 字库头"), Theme.inner(), Theme.txt(), false);
+        bRead.setAlignmentX(0.0f);
+        bRead.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+        bRead.setEnabled(!Fonts.busy);
+        bRead.addActionListener(actionEvent -> Fonts.read());
+        look.add(Box.createVerticalStrut(2));
+        look.add(bRead);
+        Ui.addNote(look, I18n.t("s1290","只读：8 个槽各读一扇区、目录一扇区、字库头一扇区，不写任何东西。大约三四秒。"), 430);
+        left.add(look);
+        left.add(Box.createVerticalStrut(12));
+
+        JPanel st = Ui.cardPill(I18n.t("s1324","这一轮的说明"), Fonts.note.isEmpty() ? null : I18n.t("s1330","有内容"), Fonts.note.isEmpty() ? null : Theme.ok());
+        if (Fonts.note.isEmpty()) {
+            Ui.addNote(st, I18n.t("s1325","还没动。第一次用建议先点「① 读一遍」看清原来是什么，再决定写什么。"), 430);
+        } else {
+            JTextArea ta = new JTextArea(Fonts.note);
+            ta.setEditable(false);
+            ta.setLineWrap(true);
+            ta.setWrapStyleWord(false);
+            ta.setFont(F.of(0, 12));
+            ta.setBackground(Theme.inner());
+            ta.setForeground(Theme.sub());
+            ta.setBorder(new EmptyBorder(8, 10, 8, 10));
+            JScrollPane sp = new JScrollPane(ta);
+            sp.setBorder(null);
+            sp.setPreferredSize(new Dimension(100, 168));
+            sp.setMaximumSize(new Dimension(Integer.MAX_VALUE, 190));
+            sp.setAlignmentX(0.0f);
+            st.add(sp);
+            Ui.thinBar(sp);
+        }
+        left.add(st);
+        left.add(Box.createVerticalGlue());
+
+        JPanel src = Ui.cardPill(I18n.t("s1328","② 取 cjk.bin 和 zh.json"), null, null);
+        Ui.fRow(src, I18n.t("s1292","字库 cjk.bin"), Fonts.fntRaw == null ? I18n.t("s1293","还没选") : Fonts.fntName + " · " + Fonts.mb(Fonts.fntRaw.length), Fonts.fntRaw == null ? null : Theme.ok());
+        Ui.fRow(src, I18n.t("s1294","界面 zh.json"), Fonts.langRaw == null ? I18n.t("s1293","还没选") : Fonts.langName + " · " + Fonts.langRaw.length + I18n.t("s1295"," 字节"), Fonts.langRaw == null ? null : Theme.ok());
+        JPanel r1 = new JPanel(new FlowLayout(0, 8, 0));
+        r1.setOpaque(false);
+        r1.setAlignmentX(0.0f);
+        Btn bFnt = new Btn(I18n.t("s1296","选 cjk.bin…"), Theme.inner(), Theme.txt(), false);
+        bFnt.setPreferredSize(new Dimension(160, 34));
+        bFnt.addActionListener(actionEvent -> Ui.pickFontFile(true));
+        Btn bLang = new Btn(I18n.t("s1297","选 zh.json…"), Theme.inner(), Theme.txt(), false);
+        bLang.setPreferredSize(new Dimension(160, 34));
+        bLang.addActionListener(actionEvent -> Ui.pickFontFile(false));
+        r1.add(bFnt);
+        r1.add(bLang);
+        JPanel r2 = new JPanel(new FlowLayout(0, 8, 0));
+        r2.setOpaque(false);
+        r2.setAlignmentX(0.0f);
+        Btn bDlF = new Btn(Fonts.fntRaw == null ? I18n.t("s1305","下 cjk.bin") : I18n.t("s1306","换一份 cjk.bin"), Theme.acc(), Color.WHITE, false);
+        bDlF.setPreferredSize(new Dimension(160, 34));
+        bDlF.setEnabled(!Fonts.busy);
+        bDlF.addActionListener(actionEvent -> Fonts.download(true));
+        Btn bDlL = new Btn(Fonts.langRaw == null ? I18n.t("s1307","下 zh.json") : I18n.t("s1308","换一份 zh.json"), Theme.acc(), Color.WHITE, false);
+        bDlL.setPreferredSize(new Dimension(160, 34));
+        bDlL.setEnabled(!Fonts.busy);
+        bDlL.addActionListener(actionEvent -> Fonts.download(false));
+        r2.add(bDlF);
+        r2.add(bDlL);
+        src.add(Box.createVerticalStrut(6));
+        src.add(r1);
+        src.add(Box.createVerticalStrut(6));
+        src.add(r2);
+        Ui.addNote(src, I18n.t("s1329","选完当场核头和 CRC-32，对不上就不写。在线依次试 raw / jsDelivr / ghproxy，下完存桌面 DM32-PC\\font。"), 430);
+        right.add(src);
+        right.add(Box.createVerticalStrut(12));
+
+        JPanel wr = Ui.cardPill(I18n.t("s1310","③ 写到电台"), null, null);
+        Ui.fRow(wr, I18n.t("s1311","字库 + 目录"), Fonts.fntRaw == null ? I18n.t("s1293","还没选") : I18n.t("s1312","先写 0x2A1000，再重建目录"), null);
+        Ui.fRow(wr, I18n.t("s1313","界面语言"), Fonts.langRaw == null ? I18n.t("s1293","还没选") : I18n.t("s1314","写进空槽，已有同语言就覆盖"), null);
+        Btn bW = new Btn(I18n.t("s1317","写入电台"), Theme.red(), Color.WHITE, false);
+        bW.setAlignmentX(0.0f);
+        bW.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
+        bW.setEnabled(!Fonts.busy && (Fonts.fntRaw != null || Fonts.langRaw != null));
+        bW.addActionListener(actionEvent -> {
+            StringBuilder q = new StringBuilder();
+            if (Fonts.fntRaw != null) q.append(I18n.t("s1318","· 字库：")).append(Fonts.fntName).append(' ').append(Fonts.mb(Fonts.fntRaw.length)).append('\n');
+            if (Fonts.langRaw != null) q.append(I18n.t("s1319","· 界面：")).append(Fonts.langName).append('\n');
+            q.append('\n').append(I18n.t("s1320","只动 0x280000–0x68C000，程序区和码表一个字节不碰。\n中途别拔线：字库 3.95 MB 全速约 6 分钟，只跑得起 115200 时要二十多分钟。\n\n写完到电台「设置 → 界面语言」里选一次中文，界面才换过来。"));
+            if (JOptionPane.showConfirmDialog(App.INST, q.toString(), I18n.t("s1321","确认写入字库"), 2) != 0) {
+                return;
+            }
+            if (Fonts.fntRaw != null) {
+                Fonts.writeFont();
+            } else {
+                Fonts.writeLang();
+            }
+        });
+        wr.add(Box.createVerticalStrut(4));
+        wr.add(bW);
+        Btn bDir = new Btn(I18n.t("s1322","只重建目录"), Theme.inner(), Theme.txt(), false);
+        bDir.setAlignmentX(0.0f);
+        bDir.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
+        bDir.setEnabled(!Fonts.busy);
+        bDir.addActionListener(actionEvent -> Fonts.rebuildDir());
+        wr.add(Box.createVerticalStrut(2));
+        wr.add(bDir);
+        Ui.addNote(wr, I18n.t("s1323","写入前按实物判据确认这块区在，不看族名猜。"), 430);
+        right.add(wr);
+        right.add(Box.createVerticalGlue());
+    }
+
+    /** 码表页右上「CSV 包」：导入 / 导出网页写频工具那 6 张表。 */
+    static void csvPackDialog() {
+        Object[] opts = {I18n.t("s1356","导入 zip…"), I18n.t("s1357","导出 zip…"), I18n.t("s1358","对到信道"), I18n.t("s1359","关")};
+        while (true) {
+            JPanel p = new JPanel();
+            p.setOpaque(false);
+            p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+            p.setPreferredSize(new Dimension(430, 0));
+            JLabel t = new JLabel(I18n.t("s1360","网页写频工具导出的 6 张表"));
+            t.setFont(F.of(0, 13));
+            t.setForeground(Theme.txt());
+            t.setAlignmentX(0.0f);
+            p.add(t);
+            p.add(Box.createVerticalStrut(8));
+            JLabel n = new JLabel("<html><body style='width:400px'>"
+                    + (CsvPack.note.isEmpty() ? I18n.t("s1361","还没动。") : CsvPack.note) + "</body></html>");
+            n.setFont(F.of(0, 12));
+            n.setForeground(Theme.sub());
+            n.setAlignmentX(0.0f);
+            p.add(n);
+            p.add(Box.createVerticalStrut(10));
+            JLabel w = new JLabel("<html><body style='width:400px'>"
+                    + I18n.t("s1362","包里现在：") + CsvPack.pendSummary() + "<br>"
+                    + I18n.t("s1363","导入只把信道对进来（第 i 条对第 i 条，多出来的算新增），联系人 / 区域 / 接收组 / DTMF / APRS 这一版只解析报数，不一起写。对完之后还要点信道页右上「写回电台」才真动电台。")
+                    + "</body></html>");
+            w.setFont(F.of(0, 11));
+            w.setForeground(Theme.sub2());
+            w.setAlignmentX(0.0f);
+            p.add(w);
+            int r = JOptionPane.showOptionDialog(App.INST, p, I18n.t("s1364","CSV 包"),
+                    JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, opts, opts[0]);
+            if (r == 0) {
+                CsvPack.importZip();
+            } else if (r == 1) {
+                CsvPack.exportZip();
+            } else if (r == 2) {
+                CsvPack.applyPending();
+            } else {
+                return;
+            }
+        }
+    }
+
+    /** 字库页的紧凑行：一行里左标题右状态，比常规 62dp 行省一半高。 */
+    static void fRow(JPanel panel, String label, String value, Color color) {
+        JPanel row = new JPanel(new BorderLayout(10, 0));
+        row.setOpaque(false);
+        row.setBorder(new EmptyBorder(6, 2, 6, 2));
+        JLabel a = new JLabel(label);
+        a.setFont(F.of(0, 13));
+        a.setForeground(Theme.txt());
+        JLabel b = new JLabel(value);
+        b.setFont(F.of(0, 11));
+        b.setForeground(color == null ? Theme.sub2() : color);
+        row.add(a, "West");
+        row.add(b, "East");
+        row.setAlignmentX(0.0f);
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 34));
+        row.setPreferredSize(new Dimension(100, 34));
+        panel.add(row);
+    }
+    static void pickFontFile(boolean font) {
+        JFileChooser fc = new JFileChooser(new File(System.getProperty("user.home"), "Desktop/DM32-PC"));
+        fc.setDialogTitle(font ? I18n.t("s1296","选 cjk.bin") : I18n.t("s1297","选 zh.json"));
+        if (font) {
+            fc.setFileFilter(new FileNameExtensionFilter(I18n.t("s1326","字库文件 (*.bin)"), "bin"));
+        } else {
+            fc.setFileFilter(new FileNameExtensionFilter(I18n.t("s1327","语言文件 (*.json)"), "json"));
+        }
+        if (fc.showOpenDialog(App.INST) != 0) {
+            return;
+        }
+        File f = fc.getSelectedFile();
+        if (font) {
+            Fonts.takeFont(f);
+        } else {
+            Fonts.takeLang(f);
+        }
     }
 
     static String mhz(int n) {
@@ -2917,7 +3125,7 @@ class Ui {
         jLabel.setFont(F.of(1, 24));
         jLabel.setForeground(Theme.txt());
         jLabel.setAlignmentX(0.0f);
-        JLabel jLabel2 = new JLabel(I18n.t("s0421","工具箱 · PC 0.21"));
+        JLabel jLabel2 = new JLabel(I18n.t("s0421","工具箱 · PC 0.22"));
         jLabel2.setFont(F.of(0, 11));
         jLabel2.setForeground(Theme.sub2());
         jLabel2.setAlignmentX(0.0f);
@@ -2949,7 +3157,7 @@ class Ui {
             navBtns.add(navBtn);
         }
         jPanel.add((Component)jPanel3, "Center");
-        JLabel jLabel3 = new JLabel(I18n.t("s0422","<html>v0.21 · BD7MSL</html>"));
+        JLabel jLabel3 = new JLabel(I18n.t("s0422","<html>v0.22 · BD7MSL</html>"));
         jLabel3.setFont(F.of(0, 11));
         jLabel3.setForeground(Theme.sub2());
         jLabel3.setBorder(new EmptyBorder(0, 18, 18, 18));

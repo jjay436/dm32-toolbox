@@ -1113,3 +1113,167 @@ s1110	Canales NXDN: solo nombre y frecuencia
 s1111	1.4–1.8 descargables de la página
 s1113	Se compila en la web; la herramienta abre la página
 s1114	Codeplug en 0x700000; grabado vía web
+s1200	Ocupado: espera a que termine esta ronda
+s1201	Cable sin enlace: inserta el conector a fondo, deja la radio encendida y pulsa autodetección en la pestaña Conexión
+s1202	Leyendo idiomas y fuente
+s1203	Leyendo 0x280000… (8 ranuras + directorio + cabecera, solo lectura)
+s1204	Firmware: 
+s1205	No se pudo leer la versión (no afecta al resto)
+s1206	Ranura 
+s1207	: vacía
+s1208	 cadenas
+s1209	Ranuras usadas: 
+s1210	Directorio de fuentes: vacío (o ese sector no es DM32FDIR)
+s1211	Directorio de fuentes: 
+s1212	 entradas
+s1213	Cuerpo de fuente: no hay cabecera DM32FNT1 en 0x2A1000; esta unidad no tiene área de idioma/fuente o nunca se escribió
+s1214	Cuerpo de fuente: 
+s1215	, se puede escribir
+s1216	Lectura de idioma/fuente completada
+s1217	Error a mitad: 
+s1218	Fallo al leer idioma/fuente: 
+s1219	Fuente lista: 
+s1220	 (cabecera y CRC-32 verificados)
+s1221	Esta fuente no sirve: 
+s1222	Idioma listo: 
+s1223	 cadenas
+s1224	Este archivo de idioma no sirve: 
+s1225	Descargando 
+s1226	Descargando 
+s1227	 (primero directo; si falla, jsDelivr / ghproxy)
+s1228	Descarga de fuente: 
+s1229	 · réplica 
+s1230	Esta vía falló: 
+s1231	Las tres vías fallaron
+s1232	Descargado y verificado: 
+s1233	\nCopia guardada en 
+s1234	Descarga completada: 
+s1235	 bytes
+s1236	Fallo al descargar: 
+s1237	\n\nQué puedes hacer: reintentar en un momento, o descargarlo a mano del repositorio opendmr-languages y usar «Elegir archivo local»
+s1238	Elige un cjk.bin primero (solo se compara el nombre; el cuerpo no se toca)
+s1239	Elige un cjk.bin o pulsa «Obtener uno»
+s1240	Elige un zh.json o pulsa «Obtener uno»
+s1241	Escribiendo fuente
+s1242	La cabecera en 0x2A1000 es «
+s1243	», la de 0x2A0000 es «
+s1245	Enlace activo (ahora 
+s1246	), empezando
+s1247	Hecho. Elige chino una vez en Ajustes → Idioma de la radio (o apaga y enciende) y la interfaz cambia; los nombres de canal en chino también se verán.
+s1248	Fuente e idioma escritos
+s1249	No se escribió: 
+s1250	\n\nLo que había sigue ahí: el área se puede reescribir cuando quieras; en el peor caso la interfaz vuelve al inglés.
+s1251	Fallo al escribir la fuente: 
+s1252	no se puede leer
+s1253	Escribiendo 
+s1254	 falló: 
+s1255	Escribiendo fuente 
+s1256	 sectores)
+s1257	Sectores en el área: 
+s1258	 sectores, escritos: 
+s1259	① Cuerpo de fuente 
+s1260	: cabecera y CRC-32 verificados, escribiendo 0x2A1000
+s1261	Autocomprobación del directorio falló: 
+s1262	② Directorio: comprobación superada, reescribiendo el sector 0x2A0000
+s1263	Fallo al escribir el directorio: 
+s1264	CRC de lectura del directorio no coincide (escrito 
+s1265	, leído 
+s1266	   CRC del directorio coincide
+s1267	Las 8 ranuras están ocupadas: borra un idioma en la radio primero
+s1268	③ Ranura de idioma 
+s1269	 (
+s1270	Fallo al escribir la ranura: 
+s1271	CRC de la ranura no coincide (escrito 
+s1272	   CRC de la ranura coincide
+s1273	No hay cabecera de fuente válida en 0x2A1000 (no es DM32FNT1): primero escribe la fuente completa
+s1274	Cabecera en la radio: 
+s1275	 (el directorio se ajusta a ella; el cuerpo no se toca)
+s1276	Autocomprobación del directorio falló: 
+s1277	Solo se reconstruyó el directorio; CRC coincide; el cuerpo de la fuente no se tocó
+s1278	Fuente
+s1279	En curso
+s1280	Preparando
+s1281	Espera a que termine; no desconectes.
+s1282	Qué es esta área
+s1283	8 ranuras de idioma de 16 KB con cabecera DM32LANG
+s1284	Directorio: un sector, DM32FDIR, hasta 16 entradas
+s1285	Cuerpo: cjk.bin ≈ 3.95 MB con cabecera DM32FNT1
+s1286	Esta área solo existe desde OpenDMR 0.10.1: la versión china lleva la fuente en el firmware; la de fábrica y WaveX no tienen este espacio. Se escribe cuerpo, luego directorio y por último la ranura: un corte a medias solo devuelve la interfaz al inglés y otra escritura lo arregla.
+s1287	① Qué tiene ahora la radio
+s1288	solo lectura
+s1289	Leer 8 ranuras + directorio + cabecera
+s1290	Solo lectura: un sector por ranura, uno del directorio y uno de la cabecera. No escribe nada. Unos 3-4 s.
+s1291	② Qué archivos locales
+s1292	Fuente cjk.bin
+s1293	sin elegir
+s1294	Interfaz zh.json
+s1295	 bytes
+s1296	Elegir cjk.bin…
+s1297	Elegir zh.json…
+s1298	La cabecera y el CRC-32 se comprueban al instante: si algo no cuadra se avisa y no se escribe nada.
+s1299	③ Obtener uno en línea
+s1300	opendmr-languages
+s1301	Fuente cjk.bin
+s1302	3,95 MB · unos 6 min a máxima velocidad
+s1303	Interfaz zh.json
+s1304	unas decenas de KB · empaquetado en 16 KB
+s1305	Obtener cjk.bin
+s1306	Otro cjk.bin
+s1307	Obtener zh.json
+s1308	Otro zh.json
+s1309	Primero raw.githubusercontent y, si falla, los espejos jsDelivr y ghproxy; se guarda una copia en Escritorio\DM32-PC\font.
+s1310	④ Escribir en la radio
+s1311	Fuente + directorio
+s1312	primero 0x2A1000 y luego el directorio
+s1313	Idioma de la interfaz
+s1314	en una ranura libre; si ya existe ese idioma, se sobrescribe
+s1315	Solo reconstruir directorio
+s1316	para cuando el cuerpo ya está y solo falta el directorio
+s1317	Escribir en la radio
+s1318	· Fuente: 
+s1319	· Interfaz: 
+s1320	Solo se toca 0x280000–0x68C000; el área de programa y el codeplug no se modifican.\nNo desconectes: 3,95 MB tarda unos 6 min a máxima velocidad y más de 20 min a 115200.\n\nDespués elige chino una vez en Ajustes → Idioma de la radio.
+s1321	Confirmar escritura de fuente
+s1322	Solo reconstruir directorio
+s1323	Antes de escribir se comprueba el contenido real (DM32FNT1 en 0x2A1000 o DM32FDIR en 0x2A0000), no el nombre de la familia.
+s1324	Qué ha pasado
+s1325	Nada hecho aún. La primera vez, lee antes de escribir.
+s1326	Archivos de fuente (*.bin)
+s1327	Archivos de idioma (*.json)
+s1328	② Consigue cjk.bin y zh.json
+s1329	La cabecera y el CRC-32 se comprueban al momento; si fallan no se escribe. En línea prueba raw.githubusercontent y luego jsDelivr / ghproxy; se guarda copia en Escritorio DM32-PC\font.
+s1330	con contenido
+s1331	Aún no hay codeplug para exportar: lee la radio en la página Canales.
+s1332	Exportar paquete CSV (6 tablas)
+s1333	Exportadas 
+s1334	 tablas -> 
+s1335	Error al exportar: 
+s1336	Importar paquete CSV (zip, 6 tablas)
+s1337	Cargado 
+s1338	 canales, 
+s1339	 contactos, 
+s1340	 zonas, 
+s1341	 listas RX, 
+s1342	 DTMF, 
+s1343	 estaciones APRS.
+s1344	No se puede leer este paquete: 
+s1345	Primero importa un zip.
+s1346	Lee el codeplug primero: las filas se alinean con los números de canal de la radio.
+s1347	Emparejados 
+s1348	, nuevos 
+s1349	. Todos marcados como pendientes. La radio solo cambia al pulsar Escribir. 
+s1350	Nada importado todavía.
+s1351	Canales
+s1352	Contactos
+s1353	Zonas
+s1354	Listas RX
+s1355	Paquete CSV
+s1356	Importar zip...
+s1357	Exportar zip...
+s1358	Emparejar con canales
+s1359	Cerrar
+s1360	Las 6 tablas del CPS web
+s1361	Nada hecho todavía.
+s1362	En el paquete: 
+s1363	Importar solo mapea canales (fila i a canal i, el resto se crea). Contactos / zonas / listas RX / DTMF / APRS solo se cuentan. La radio cambia al pulsar Escribir.
+s1364	Paquete CSV
