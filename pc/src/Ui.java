@@ -832,6 +832,9 @@ class Ui {
     }
 
     static JComponent page(String string) {
+        if (!App.DEV && "sim".equals(string)) {
+            string = "firmware";   // 发布版没有仿真页，直接回固件页
+        }
         switch (string) {
             case "home": {
                 return Ui.home();
@@ -855,7 +858,7 @@ class Ui {
                 return Ui.aprsPage();
             }
             case "sim": {
-                return Ui.simPage();
+                return App.DEV ? Ui.simPage() : Ui.firmwarePage();
             }
             case "sat": {
                 return Ui.satellitePage();
@@ -2142,6 +2145,7 @@ class Ui {
         famSp.setMaximumSize(new Dimension(Integer.MAX_VALUE, 400));
         famCard.add(famSp);
         Ui.addToCol(jPanel, famCard);
+        if (App.DEV) {
         JPanel simCard = Ui.card(I18n.t("s1054", "七家仿真"));
         Ui.addRow(simCard, I18n.t("s1055", "刷写 + 各自专属功能"), I18n.t("s1056", "六项 × 七家，不插电台"), null, null);
         Btn simBtn = new Btn(I18n.t("s1057", "跑一遍仿真"), Theme.inner(), Theme.txt(), false);
@@ -2158,11 +2162,12 @@ class Ui {
         });
         Ui.addToCol(simCard, simBtn);
         Ui.addNote(simCard, I18n.t("s1061", "只看协议层；真机能不能点亮还得插上电台刷一次。"));
+        Ui.addToCol(jPanel2, simCard);
+        }
         JPanel jPanel4 = Ui.card(I18n.t("s0329","说明"));
         Ui.addRow(jPanel4, I18n.t("s0330","七家是什么"), I18n.t("s0331","HK6B、OpenDMR、中文版、NXDN-P25、WaveX、Mayhem"), null, null);
         Ui.addRow(jPanel4, I18n.t("s0332","自己的文件"), I18n.t("s1101","已有的 .bin 到「手动刷入」直接选；下载的存 桌面\\DM32-PC\\firmware\\"), null, null);
         Ui.addNote(jPanel4, I18n.t("s0336","RadioFoundry 与 DM32Mayhem 官方只在网页上刷，没有现成镜像；OpenDMR 的字库也在网页仓库里。其余六家是直链。"));
-        Ui.addToCol(jPanel2, simCard);
         Ui.addToCol(jPanel2, jPanel4);
         wrapFw.add(Ui.splitBody(jPanel, jPanel2), BorderLayout.CENTER);
         return wrapFw;
@@ -2412,7 +2417,7 @@ class Ui {
             left.add(todo);
             left.add(Box.createVerticalGlue());
 
-            JPanel ver = Ui.cardPill(I18n.t("s1006","版本"), "v0.22", Theme.acc());
+            JPanel ver = Ui.cardPill(I18n.t("s1006","版本"), "v0.23", Theme.acc());
             Ui.kvRow(ver, I18n.t("s1007","界面"), I18n.t("s1008","照 APRSLocus 的十套配色与材质"));
             Ui.kvRow(ver, I18n.t("s1009","语言"), "简中 / 繁中 / EN / 日本語 / ES / ID");
             Ui.kvRow(ver, I18n.t("s1010","作者"), "BD7MSL");
@@ -3125,7 +3130,7 @@ class Ui {
         jLabel.setFont(F.of(1, 24));
         jLabel.setForeground(Theme.txt());
         jLabel.setAlignmentX(0.0f);
-        JLabel jLabel2 = new JLabel(I18n.t("s0421","工具箱 · PC 0.22"));
+        JLabel jLabel2 = new JLabel(I18n.t("s0421","工具箱 · PC 0.23"));
         jLabel2.setFont(F.of(0, 11));
         jLabel2.setForeground(Theme.sub2());
         jLabel2.setAlignmentX(0.0f);
@@ -3157,7 +3162,7 @@ class Ui {
             navBtns.add(navBtn);
         }
         jPanel.add((Component)jPanel3, "Center");
-        JLabel jLabel3 = new JLabel(I18n.t("s0422","<html>v0.22 · BD7MSL</html>"));
+        JLabel jLabel3 = new JLabel(I18n.t("s0422","<html>v0.23 · BD7MSL</html>"));
         jLabel3.setFont(F.of(0, 11));
         jLabel3.setForeground(Theme.sub2());
         jLabel3.setBorder(new EmptyBorder(0, 18, 18, 18));

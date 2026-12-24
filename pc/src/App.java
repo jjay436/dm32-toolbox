@@ -10,6 +10,9 @@ import javax.swing.JFrame;
 class App
 extends JFrame {
     static App INST;
+    /** 开发模式：-Ddm32.dev=1 或环境变量 DM32_DEV=1 才开。发布版里仿真这类调试入口全部不出现。 */
+    static final boolean DEV = "1".equals(System.getProperty("dm32.dev", ""))
+            || "1".equals(System.getenv("DM32_DEV"));
 
     App() {
         INST = this;
