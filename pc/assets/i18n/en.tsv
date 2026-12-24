@@ -1277,3 +1277,54 @@ s1361	Nothing done yet.
 s1362	In the pack: 
 s1363	Import only maps channels (row i to channel i, extras become new). Contacts / zones / RX lists / DTMF / APRS are counted only in this version. Nothing reaches the radio until Write back.
 s1364	CSV pack
+
+s1420	CH 
+s1421	 · Contacts 
+s1422	 · RX lists 
+s1423	 · Zones 
+s1424	 · DTMF 
+s1425	Nothing to fix: names in these five tables are already written as 
+s1426	.
+s1427	Fixed 
+s1428	 record(s) (
+s1429	), wrote 
+s1430	 4 KB sector(s), read-back all match.
+s1431	Cannot read the sector holding 
+s1432	 at 0x
+s1433	Radio refused to write 
+s1434	 sector 0x
+s1435	Cannot read back 
+s1436	 at 0x
+s1437	Read-back mismatch: 
+s1438	 at 0x
+s1439	Cannot read 
+s1440	 (0x
+s1441	, need 
+s1442	 bytes, got 
+s1443	Recompiling channel names
+s1444	channel
+s1445	Recompiling contact names
+s1446	contacts
+s1447	Recompiling RX list names
+s1448	RX lists
+s1449	Recompiling zone names
+s1450	zones
+s1451	Recompiling DTMF names
+s1452	Writing back
+s1453	Name recompile
+s1454	Name recompile: 
+s1455	Recompiling names to this firmware's encoding first
+s1456	✘ Name recompile did not finish: 
+s1457	 (channels below are still written; run Name encoding again to finish this part)
+s1458	Connect and read the codeplug first: names are recompiled per firmware family, so the family has to be known.
+s1459	Name encoding
+s1460	This firmware stores names as <b>
+s1461	</b> (GB2312: 2 bytes per Chinese character; UTF-8: 3 bytes).
+s1462	OK re-reads the whole tables and rewrites names whose bytes do not match:
+s1463	channels / contacts / RX lists / zones / DTMF. Only changed 4 KB sectors are written, each one read back and compared.
+s1464	Loaded records that need fixing: <b>
+s1465	</b>.
+s1466	Nothing to fix among loaded records (tables not read yet are scanned anyway).
+s1467	Last time: 
+s1468	Before writing, names are recompiled to this firmware's encoding (
+s1469	) across all five tables: channels / contacts / RX lists / zones / DTMF.

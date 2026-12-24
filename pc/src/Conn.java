@@ -6,6 +6,8 @@ import com.dm32.toolbox.Codeplug;
 import com.dm32.toolbox.Cps;
 import com.dm32.toolbox.DebugLink;
 import com.dm32.toolbox.FlashError;
+import com.dm32.toolbox.NameFix;
+import com.dm32.toolbox.Text;
 import com.dm32.toolbox.OpenDmr;
 import com.dm32.toolbox.OpenFw;
 import com.dm32.toolbox.Radio;
@@ -117,6 +119,7 @@ class Conn {
                     Radio.ver = Conn.pickVer(od);
                     Radio.kind = 1;
                     Radio.cd = OpenDmr.customBase(0);
+                    Radio.applyNameKind();          // 名字编码跟着这家固件走（OpenDMR = GB2312）
                     Ser.log(I18n.t("s0021","认出开放固件：") + Radio.versionText() + I18n.t("s0506"," · 码表按 OpenGD77 布局（custom data 0x") + Integer.toHexString(Radio.cd) + "）");
                     Radio.stage = I18n.t("s0022","读信道");
                     Ui.paintState();
@@ -151,6 +154,7 @@ class Conn {
                     }
                 } else {
                     Radio.family = I18n.t("s0024","原厂");
+                    Text.setNameKind(Text.NAME_GB);  // 原厂 CPS 就是 GB2312
                     Radio.stage = I18n.t("s0025","读码表");
                     Ui.paintState();
                     int n4 = 819200;
@@ -605,6 +609,7 @@ class Conn {
                     Radio.ver = Conn.pickVer(od);
                     Radio.kind = 1;
                     Radio.cd = OpenDmr.customBase(0);
+                    Radio.applyNameKind();
                 }
                 List<Satellite.InRadio> sats = OpenDmr.satelliteList(link, Radio.cd, (n, n2) -> {
                     Radio.stage = I18n.t("s0529","读卫星 ") + n + "/" + n2;
@@ -709,6 +714,25 @@ class Conn {
             Ser.sniff = false;
             try {
                 Link link = new Link(Ser.port);
+                // 写之前先把名字统一重编译一遍：这台固件按哪个编码画字，名字就按哪个编码落盘。
+                // 以前这里只写信道记录，联系人 / 接收组 / 区域 / DTMF 的名字一个字节都不碰，
+                // 于是「读一遍再写回」在乱码的台子上等于什么都没做（手机版 2.32.2 已同样处理）。
+                Radio.applyNameKind();
+                Radio.stage = I18n.t("s1455","先按这台固件的编码重编译名字");
+                Ui.paintState();
+                try {
+                    NameFix.Res nf = NameFix.run(link, Radio.base, s -> {
+                        Radio.stage = s;
+                        Ui.paintState();
+                    });
+                    Radio.nameFixNote = nf.summary();
+                    Ser.log(I18n.t("s1454","名字重编译：") + nf.summary());
+                }
+                catch (Throwable t) {
+                    Radio.nameFixNote = String.valueOf(t.getMessage());
+                    Ser.log(I18n.t("s1456","✘ 名字重编译没做完：") + String.valueOf(t.getMessage()).replace('\n', ' ')
+                            + I18n.t("s1457","（下面的信道还是照写；这一项可以单独再点一次「重编译名字」）"));
+                }
                 int n = 0;
                 for (OpenFw.Ch ch : Radio.channels) {
                     if (!ch.dirty) continue;
@@ -747,6 +771,28 @@ class Conn {
                 SwingUtilities.invokeLater(Ui::refresh);
             }
         }, "dm32-write").start();
+    }
+
+    /** 码表页右上「重编译名字」：五张带名字的表按这台固件的编码重写一遍，写完逐扇区回读比对。 */
+    static void fixNames() {
+        if (Radio.busy) {
+            Ui.alert(I18n.t("s0042","正忙，等这一步做完再点"));
+            return;
+        }
+        if (!Ser.ensureOpen()) {
+            Ui.alert(I18n.t("s0002","先在「串口」页打开写频线"));
+            return;
+        }
+        Conn.writeOne(I18n.t("s1453","名字重编译"), () -> {
+            Link link = new Link(Ser.port);
+            Radio.applyNameKind();
+            NameFix.Res r = NameFix.run(link, Radio.base, s -> {
+                Radio.stage = s;
+                Ui.paintState();
+            });
+            Radio.nameFixNote = r.summary();
+            Ser.log(I18n.t("s1454","名字重编译：") + r.summary());
+        });
     }
 
     static void dtr(boolean bl, boolean bl2) {

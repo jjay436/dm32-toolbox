@@ -91,12 +91,35 @@ public final class Text {
         String s;
         if (ascii) {
             s = new String(b, off, n, ASCII);
-        } else {
+        } else if (nameKind == NAME_UTF8) {
+            // UTF-8 族：UTF-8 自校验，能严格解开就是对的；解不开才按 GB 兜底（刷回时被写成 GB 的那种）
             s = strict(U8, b, off, n);
+            if (s == null) s = loose(GB, b, off, n);
+            if (s == null) s = printable(b, off, n);
+        } else {
+            // GB 族：有些 GB 字节串凑巧也是合法 UTF-8（「状态」= D7B4CCAC、组合符之类），
+            // 直接按 UTF-8 解会解成希伯来字母，再按 GB 重编码就成了一串垃圾。
+            // 所以这里要求「解出来必须全是汉字/ASCII」才认 UTF-8，否则一律判 GB。
+            s = strict(U8, b, off, n);
+            if (s != null && !plainChinese(s)) s = null;
             if (s == null) s = loose(GB, b, off, n);
             if (s == null) s = printable(b, off, n);
         }
         return clean(s);
+    }
+
+    /** 全是 ASCII / 汉字（含全角、中文标点）才算「像中文名」；希伯来字母、组合符这类一律不认。 */
+    static boolean plainChinese(String s) {
+        for (int i = 0; i < s.length(); ) {
+            int cp = s.codePointAt(i);
+            boolean ok = cp < 0x80
+                    || (cp >= 0x2E80 && cp <= 0x303F)      // CJK 部首、中文标点
+                    || (cp >= 0x3400 && cp <= 0x9FFF)      // 扩展 A + 基本区
+                    || (cp >= 0xFF00 && cp <= 0xFFEF);     // 全角
+            if (!ok) return false;
+            i += Character.charCount(cp);
+        }
+        return true;
     }
 
     /** 名字的字节形式：纯 ASCII 用 ASCII，含中文用 GB18030（电台那套）。 */

@@ -9,6 +9,7 @@ import com.dm32.toolbox.Radio;
 import com.dm32.toolbox.Remote;
 import com.dm32.toolbox.Satellite;
 import com.dm32.toolbox.SelfTest;
+import com.dm32.toolbox.Text;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -522,7 +523,10 @@ class Ui {
             Ui.alert(I18n.t("s0142","没有改动。点左边某一条信道，在右栏点「改这一条」改名、改收发频率。"));
             return;
         }
-        int r = JOptionPane.showConfirmDialog(App.INST, I18n.t("s0449","把改过的 ") + n + I18n.t("s0450"," 条写回电台？\n\n只写这 ") + n + I18n.t("s0451"," 条，其余一个字节都不动，写完回读比对。"), I18n.t("s0143","确认写回"), 2);
+        int r = JOptionPane.showConfirmDialog(App.INST, I18n.t("s0449","把改过的 ") + n + I18n.t("s0450"," 条写回电台？\n\n只写这 ") + n + I18n.t("s0451"," 条，其余一个字节都不动，写完回读比对。")
+                + "\n\n" + I18n.t("s1468","写之前会先把名字按这台固件的编码（") + Text.nameKindText()
+                + I18n.t("s1469","）整表重编译一遍：信道 / 联系人 / 接收组 / 区域 / DTMF 里写法不一样的名字一起改掉。"),
+                I18n.t("s0143","确认写回"), 2);
         if (r == 0) {
             Conn.writeChannels();
         }
@@ -1031,8 +1035,12 @@ class Ui {
         Btn bCsv = Ui.mdBtn(I18n.t("s1355","CSV 包"), Theme.inner(), Theme.txt(), 76);
         bCsv.setEnabled(!Radio.busy);
         bCsv.addActionListener(actionEvent -> Ui.csvPackDialog());
+        Btn bName = Ui.mdBtn(I18n.t("s1459","名字编码"), Theme.inner(), Theme.txt(), 88);
+        bName.setEnabled(!Radio.busy && Radio.identified());
+        bName.addActionListener(actionEvent -> Ui.nameFixDialog());
         headRight.add(bRead);
         headRight.add(bCsv);
+        headRight.add(bName);
         headRight.add(bWrite);
 
         return Ui.splitShell(I18n.t("s0191","信道与联系人"), "cps", headRight, Ui.splitBody(left, rightCol));
@@ -2423,7 +2431,7 @@ class Ui {
             left.add(todo);
             left.add(Box.createVerticalGlue());
 
-            JPanel ver = Ui.cardPill(I18n.t("s1006","版本"), "v0.24", Theme.acc());
+            JPanel ver = Ui.cardPill(I18n.t("s1006","版本"), "v0.25", Theme.acc());
             Ui.kvRow(ver, I18n.t("s1007","界面"), I18n.t("s1008","照 APRSLocus 的十套配色与材质"));
             Ui.kvRow(ver, I18n.t("s1009","语言"), "简中 / 繁中 / EN / 日本語 / ES / ID");
             Ui.kvRow(ver, I18n.t("s1010","作者"), "BD7MSL");
@@ -2733,6 +2741,36 @@ class Ui {
         Ui.addNote(wr, I18n.t("s1323","写入前按实物判据确认这块区在，不看族名猜。"), 430);
         right.add(wr);
         right.add(Box.createVerticalGlue());
+    }
+
+    /** 码表页右上「名字编码」：把这台固件按哪个编码画字讲清楚，一键整表重编译名字。 */
+    static void nameFixDialog() {
+        if (!Radio.identified()) {
+            Ui.alert(I18n.t("s1458","先连上电台、读一次码表：名字按这台固件的编码重编译，得先认出是哪家固件。"));
+            return;
+        }
+        int n = 0;
+        for (OpenFw.Ch ch : Radio.channels) if (ch.recode) ++n;
+        for (Cps.Contact c : Radio.contacts) if (c.recode) ++n;
+        for (Cps.RxList l : Radio.rxLists) if (l.recode) ++n;
+        for (Cps.Zone z : Radio.zones) if (z.recode) ++n;
+        for (Cps.Dtmf d : Radio.dtmf) if (d.recode) ++n;
+        String p = "<body style='width:430px;font-family:sans-serif'>"
+                + "<b>" + Radio.versionText() + "</b><br><br>"
+                + I18n.t("s1460","这台固件的名字按 <b>") + Text.nameKindText() + I18n.t("s1461","</b> 存（GB2312 一个汉字 2 字节，UTF-8 一个汉字 3 字节）。")
+                + "<br><br>"
+                + I18n.t("s1462","点确定会整表重读一遍，把写法不一样的名字重编译后写回：")
+                + I18n.t("s1463","信道 / 联系人 / 接收组 / 区域 / DTMF 五张表，只写真正变了的 4 KB 扇区，写完逐段回读比对，对不上就停。")
+                + "<br><br>"
+                + (n > 0
+                    ? I18n.t("s1464","已经读到的记录里有 <b>") + n + I18n.t("s1465","</b> 条要改。")
+                    : I18n.t("s1466","现在读到的记录里没有要对齐的（也可能这几张表还没读，整表重扫照样能查出）。"))
+                + (Radio.nameFixNote.isEmpty() ? "" : "<br><br><span style='color:#888'>" + I18n.t("s1467","上一次：") + Radio.nameFixNote + "</span>")
+                + "</body>";
+        int r = JOptionPane.showConfirmDialog(App.INST, p, I18n.t("s1459","名字编码"), 2);
+        if (r == 0) {
+            Conn.fixNames();
+        }
     }
 
     /** 码表页右上「CSV 包」：导入 / 导出网页写频工具那 6 张表。 */
@@ -3168,7 +3206,7 @@ class Ui {
             navBtns.add(navBtn);
         }
         jPanel.add((Component)jPanel3, "Center");
-        JLabel jLabel3 = new JLabel(I18n.t("s0422","<html>v0.24 · BD7MSL</html>"));
+        JLabel jLabel3 = new JLabel(I18n.t("s0422","<html>v0.25 · BD7MSL</html>"));
         jLabel3.setFont(F.of(0, 11));
         jLabel3.setForeground(Theme.sub2());
         jLabel3.setBorder(new EmptyBorder(0, 18, 18, 18));

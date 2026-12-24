@@ -30,6 +30,8 @@ public final class Radio {
     public static List<String[]> aprs = new ArrayList<>();
     public static String aprsNote = "";
     public static String satNote = "";
+    /** 上一次「重编译名字」的结果（一行话），码表页拿它当状态显示。 */
+    public static String nameFixNote = "";
 
     /** 码表基址：OpenDMR 是 0，RadioFoundry 是探测出来的值 */
     public static int base = 0;
@@ -41,6 +43,15 @@ public final class Radio {
     public static List<Cps.Dtmf> dtmf = new ArrayList<>();
 
     public static boolean identified() { return ver != null && !ver.isEmpty(); }
+
+    /**
+     * 认出这台是哪个固件族之后必须调一次：名字编码跟着固件走。
+     * 原厂 / OpenDMR / WaveX = GB2312；RadioFoundry（含 HK6B）= UTF-8。
+     * 以前全仓库没有任何地方调 Text.setNameKind，默认 GB —— 往 UTF-8 族写名字必乱码。
+     */
+    public static void applyNameKind() {
+        Text.setNameKind(kind == OpenFw.KIND_RF ? Text.NAME_UTF8 : Text.NAME_GB);
+    }
 
     public static String versionText() {
         if (!identified()) return I18n.t("s0889","还没认出电台");
