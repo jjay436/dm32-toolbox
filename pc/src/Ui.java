@@ -1718,8 +1718,20 @@ class Ui {
                 Ui.refresh();
             }
         });
+        // 0.24：读 / 写并排、左右同宽同款（同一强调色、同一高度），只有「能不能点」区分
+        Btn btnW = new Btn(Radio.busy ? I18n.t("s0189","正在写…") : I18n.t("s0480","写入选中的 ") + satSel.size() + I18n.t("s0454"," 颗"), Theme.acc(), Color.WHITE, false);
+        btnW.setEnabled(!Radio.busy && !satSel.isEmpty());
+        btnW.addActionListener(actionEvent -> Ui.writePickedSats());
+        btn.setPreferredSize(new Dimension(10, 40));
+        btnW.setPreferredSize(new Dimension(10, 40));
+        javax.swing.JPanel rw = new javax.swing.JPanel(new java.awt.GridLayout(1, 2, 8, 0));
+        rw.setOpaque(false);
+        rw.setAlignmentX(0.0f);
+        rw.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+        rw.add(btn);
+        rw.add(btnW);
         card.add(Box.createVerticalStrut(10));
-        card.add(btn);
+        card.add(rw);
         card.add(Box.createVerticalStrut(8));
 
         JPanel sub = new JPanel(new FlowLayout(0, 8, 0));
@@ -1738,12 +1750,6 @@ class Ui {
         card.add(sub);
         card.add(Box.createVerticalStrut(8));
 
-        Btn btn4 = new Btn((String)(Radio.busy ? I18n.t("s0189","正在写…") : I18n.t("s0480","写入选中的 ") + satSel.size() + I18n.t("s0454"," 颗")), Theme.red(), Color.WHITE, false);
-        btn4.setEnabled(!Radio.busy && !satSel.isEmpty());
-        btn4.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
-        btn4.setAlignmentX(0.0f);
-        btn4.addActionListener(actionEvent -> Ui.writePickedSats());
-        card.add(btn4);
         Ui.addNote(card, I18n.t("s0254","写之前先把电台旧的星历块存一份到 backup\\，只写内容真变了的那几个 4 KB 扇区，写完回读逐字节核对。频率默认取电台里同 NORAD 号那颗的，没有就用 145.800。"), 470);
         left.add(card);
         left.add(Box.createVerticalGlue());
@@ -2417,7 +2423,7 @@ class Ui {
             left.add(todo);
             left.add(Box.createVerticalGlue());
 
-            JPanel ver = Ui.cardPill(I18n.t("s1006","版本"), "v0.23", Theme.acc());
+            JPanel ver = Ui.cardPill(I18n.t("s1006","版本"), "v0.24", Theme.acc());
             Ui.kvRow(ver, I18n.t("s1007","界面"), I18n.t("s1008","照 APRSLocus 的十套配色与材质"));
             Ui.kvRow(ver, I18n.t("s1009","语言"), "简中 / 繁中 / EN / 日本語 / ES / ID");
             Ui.kvRow(ver, I18n.t("s1010","作者"), "BD7MSL");
@@ -3130,7 +3136,7 @@ class Ui {
         jLabel.setFont(F.of(1, 24));
         jLabel.setForeground(Theme.txt());
         jLabel.setAlignmentX(0.0f);
-        JLabel jLabel2 = new JLabel(I18n.t("s0421","工具箱 · PC 0.23"));
+        JLabel jLabel2 = new JLabel(I18n.t("s0421","工具箱 · PC 0.24"));
         jLabel2.setFont(F.of(0, 11));
         jLabel2.setForeground(Theme.sub2());
         jLabel2.setAlignmentX(0.0f);
@@ -3162,7 +3168,7 @@ class Ui {
             navBtns.add(navBtn);
         }
         jPanel.add((Component)jPanel3, "Center");
-        JLabel jLabel3 = new JLabel(I18n.t("s0422","<html>v0.23 · BD7MSL</html>"));
+        JLabel jLabel3 = new JLabel(I18n.t("s0422","<html>v0.24 · BD7MSL</html>"));
         jLabel3.setFont(F.of(0, 11));
         jLabel3.setForeground(Theme.sub2());
         jLabel3.setBorder(new EmptyBorder(0, 18, 18, 18));
