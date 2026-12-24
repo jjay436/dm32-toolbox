@@ -137,7 +137,9 @@ public final class Cps {
     public static byte[] contactRecord(String name, int id, int type, int ts) {
         byte[] rec = new byte[CONTACT_SIZE];
         java.util.Arrays.fill(rec, (byte) 0xFF);
-        byte[] nm = Text.encodeName(name == null ? "" : name.trim());
+        // 2.31.0：按整字裁到 16 字节。以前直接 encodeName 再逐字节拷 16 个，第 9 个汉字（GB）或
+        // 第 6 个汉字（UTF-8）会被切成半个字 —— 电台屏幕上那一条尾巴就是乱码。
+        byte[] nm = Text.encodeNameFit(name == null ? "" : name.trim(), 16);
         for (int i = 0; i < 16; i++) rec[i] = (byte) (i < nm.length ? nm[i] : 0xFF);
         putBcd8(rec, 0x10, id);
         rec[0x14] = (byte) type;
@@ -302,8 +304,8 @@ public final class Cps {
     /** 只改名字与成员，其余字节原样。返回错误提示，null = 成功。 */
     public static String applyRxList(RxList l, String name, int[] contacts) {
         if (name == null || name.trim().isEmpty()) return "名字不能为空";
-        byte[] nm = Text.encodeName(name);
-        if (nm.length > 16) return Text.tooLongName(nm.length, 16);
+        byte[] nm = Text.encodeNameFit(name, 16);       // 2.31.0：整字裁，别切半个汉字
+        if (nm.length == 0) return "名字不能为空";
         if (contacts.length > LIST_MEMBERS) return "成员最多 " + LIST_MEMBERS + " 个";
         for (int n : contacts) {
             if (n < 1 || n > N_CONTACTS) return "成员要填「联系人」的序号 1–" + N_CONTACTS;
@@ -415,8 +417,8 @@ public final class Cps {
     /** 只改名字与成员信道号，记录里 16+2×80 之后的字节原样保留。 */
     public static String applyZone(Zone z, String name, int[] channels) {
         if (name == null || name.trim().isEmpty()) return "名字不能为空";
-        byte[] nm = Text.encodeName(name);
-        if (nm.length > 16) return Text.tooLongName(nm.length, 16);
+        byte[] nm = Text.encodeNameFit(name, 16);       // 2.31.0：整字裁，别切半个汉字
+        if (nm.length == 0) return "名字不能为空";
         if (channels.length > 80) return "一个区最多 80 条信道";
         for (int n : channels) if (n < 1 || n > 1024) return "成员要填信道序号 1–1024";
         byte[] r = z.raw;

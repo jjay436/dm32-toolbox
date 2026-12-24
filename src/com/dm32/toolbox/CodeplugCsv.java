@@ -52,9 +52,36 @@ public final class CodeplugCsv {
 
     // ---------------------------------------------------------------- 读
 
+    /**
+     * 2.31.0：CSV 按内容的编码解，不再死按 UTF-8。
+     *
+     * 这台机器上栽过的坑：表在 Excel 里存一遍就变成 GBK（中文 Windows 的「CSV（逗号分隔）」默认就是
+     * ANSI），再用 UTF-8 去读，联系人和接收组的中文名整条变成「锟斤拷」，写进电台当然是一屏乱码；
+     * 信道名是英文所以看不出问题 —— 用户看到的就是「只有联系人和分组乱码」。
+     * 顺序：UTF-16 BOM → UTF-8（严格）→ GB18030。
+     */
+    static String decodeText(byte[] b) {
+        if (b == null || b.length == 0) return "";
+        if (b.length >= 2 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xFE) {
+            try { return new String(b, 2, b.length - 2, "UTF-16LE"); } catch (Throwable ignored) { }
+        }
+        if (b.length >= 2 && (b[0] & 0xFF) == 0xFE && (b[1] & 0xFF) == 0xFF) {
+            try { return new String(b, 2, b.length - 2, "UTF-16BE"); } catch (Throwable ignored) { }
+        }
+        String u8 = null;
+        try {
+            java.nio.charset.CharsetDecoder d = java.nio.charset.Charset.forName("UTF-8").newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT);
+            u8 = d.decode(java.nio.ByteBuffer.wrap(b)).toString();
+        } catch (Throwable ignored) { }
+        if (u8 != null && u8.indexOf('\uFFFD') < 0) return u8;
+        try { return new String(b, "GB18030"); } catch (Throwable ignored) { }
+        return u8 == null ? "" : u8;
+    }
+
     /** 把 zip 里的文本表全读出来（键是小写文件名）。只认 csv，其它条目跳过。 */
-    public static Map<String, String> readZip(InputStream in) throws Exception {
-        Map<String, String> out = new LinkedHashMap<>();
+    public static Map<String, String> readZip(InputStream in) throws Exception {        Map<String, String> out = new LinkedHashMap<>();
         java.util.zip.ZipInputStream z = new java.util.zip.ZipInputStream(in);
         try {
             java.util.zip.ZipEntry e;
@@ -71,7 +98,7 @@ public final class CodeplugCsv {
                     bo.write(buf, 0, n);
                     if (bo.size() > 16 * 1024 * 1024) throw new Exception("这个 csv 太大了");
                 }
-                String txt = new String(bo.toByteArray(), "UTF-8");
+                String txt = decodeText(bo.toByteArray());
                 if (txt.startsWith("\uFEFF")) txt = txt.substring(1);   // 有的表带 BOM，头一列会认不出来
                 out.put(nm, txt);
             }

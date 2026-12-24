@@ -12753,16 +12753,21 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     /** 把认出来的固件族记到本地：下次开 App 不用再读一遍信道，接收组/DTMF/区域 也能直接读。 */
     void saveKind() {
         getSharedPreferences("dm32", MODE_PRIVATE).edit()
-                .putInt("chKind", chKind).putInt("ofBase", ofBase).putInt("ofKind", ofKind).apply();
+                .putInt("chKind", chKind).putInt("ofBase", ofBase).putInt("ofKind", ofKind)
+                .putInt("nameKindPick", nameKindPick).apply();
     }
 
     void loadKind() {
         android.content.SharedPreferences sp = getSharedPreferences("dm32", MODE_PRIVATE);
-        chKind = sp.getInt("chKind", 0); nameCodecFollow();
+        chKind = sp.getInt("chKind", 0);
+        nameKindPick = sp.getInt("nameKindPick", 2);
+        nameCodecFollow();
         ofBase = sp.getInt("ofBase", 0);
         ofKind = sp.getInt("ofKind", OpenFw.KIND_OPENDMR);
     }
     int ofBase = 0;                    // 码表基址（RadioFoundry/DM-32UV = 0x700000，OpenDMR = 0）
+    /** 2.31.0：名字编码。2 = 自动（按电台里现有的中文名判），0 = 强制 GB，1 = 强制 UTF-8。 */
+    int nameKindPick = 2;
     int ofListKind = -1;               // 2.20.72：这份 ofList 是按哪一族读进来的（-1 = 早于这版，不知道）
     int ofListBase = -1;               // 2.20.72：读进来时的基址
     boolean writeFullWanted = false;
@@ -13828,6 +13833,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 }
             }
             releaseRadio();
+            nameCodecFollow();      // 2.31.0：信道的名字、联系人的名字都读到了，这时候判编码最准
             saveCacheSoon();
             runOnUiThread(() -> {
                 if (satBox[0] != null) satApplyInRadio(satBox[0]);
@@ -13926,7 +13932,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             boolean zip = b.length > 4 && b[0] == 'P' && b[1] == 'K';
             if (!zip) {
                 try {
-                    ChannelPack.Pack p = ChannelPack.parse(new String(b, "UTF-8"));
+                    // 2.31.0：旧包 / 手改过的包也按内容判编码（有人拿记事本存成 ANSI 就会变 GBK）
+                    ChannelPack.Pack p = ChannelPack.parse(CodeplugCsv.decodeText(b));
                     packConvert(p, fn, null);
                 } catch (Throwable t) {
                     final String why = t.getMessage() == null ? t.toString() : t.getMessage();
@@ -14054,6 +14061,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 if (slot < 0) { say("联系人表 1024 格满了，「" + x.name + "」没建"); continue; }
                 int addr = ofBase + Cps.CONTACTS_OFF + slot * Cps.CONTACT_SIZE;
                 if (!saveSector(p, addr)) { say("存不下旧扇区，联系人「" + x.name + "」没建"); continue; }
+                int need = Text.encodeName(x.name).length;
+                if (need > 16) say("联系人「" + x.name + "」名字 " + need + " 字节，这台只有 16 字节，写进去会整字裁短");
                 byte[] rec = Cps.contactRecord(x.name, id, Math.max(0, Math.min(2, x.type)), x.ts2 ? 2 : 0);
                 Cps.writeContactRecord(p, addr, rec);
                 Cps.Contact c = Cps.decodeContact(slot, addr, rec);
@@ -14094,6 +14103,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 }
                 int[] ms = new int[mem.size()];
                 for (int i = 0; i < ms.length; i++) ms[i] = mem.get(i);
+                if (Text.encodeName(x.name).length > 16) say("接收组「" + x.name + "」名字超过 16 字节，写进去会整字裁短");
                 String err = Cps.applyRxList(l, x.name, ms);
                 if (err != null) { say("接收组「" + x.name + "」建不了：" + err); continue; }
                 if (!saveSector(p, l.addr)) { say("存不下旧扇区，接收组「" + x.name + "」没建"); continue; }
@@ -14234,7 +14244,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 java.util.zip.ZipOutputStream zo = new java.util.zip.ZipOutputStream(bo);
                 try {
                     for (java.util.Map.Entry<String, String> e : f.entrySet()) {
-                        putZip(zo, e.getKey(), e.getValue().getBytes("UTF-8"));
+                        // 2.31.0：带 UTF-8 BOM 再进 zip。不带 BOM 的 UTF-8 csv 在中文 Excel 里一打开就是
+                        // 乱码，用户改完存一遍就变成 GBK，再导回来联系人就成「锟斤拷」了。
+                        putZip(zo, e.getKey(), ("\uFEFF" + e.getValue()).getBytes("UTF-8"));
                     }
                 } finally {
                     zo.close();
@@ -14457,6 +14469,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 ofList = list;
                 ofListKind = ofKind; ofListBase = ofBase;
                 cacheAt = 0;
+                nameCodecFollow();      // 2.31.0：读完先用「电台里现有名字」校准名字编码，再算要不要改
                 readSatAprsAside(p);
                 if (!chDelList.isEmpty()) {
                     final int was = chDelList.size();
@@ -14648,7 +14661,85 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     /** 认出是哪一族以后，把「名字按什么编码写」也定下来：RadioFoundry（HK6B 这一棵）是 UTF-8，其余按 GB。 */
     void nameCodecFollow() {
-        Text.setNameKind(chKind == 3 ? Text.NAME_UTF8 : Text.NAME_GB);
+        int famKindCode = chKind == 3 ? Text.NAME_UTF8 : Text.NAME_GB;
+        int sn = sniffRadioNameKind();
+        if (nameKindPick == 0) Text.setNameKind(Text.NAME_GB);
+        else if (nameKindPick == 1) Text.setNameKind(Text.NAME_UTF8);
+        else if (sn > 0) Text.setNameKind(Text.NAME_UTF8);
+        else if (sn < 0) Text.setNameKind(Text.NAME_GB);
+        else Text.setNameKind(famKindCode);
+        // 2.31.0：中文改版把名字存成另一种编码是常事（同一族两套写法）。猜错一次写回去就是一屏乱码，
+        // 所以这里以「电台里现有的中文名」为准，族名只当兜底；判出来和族名不一致就说一句。
+        if (nameKindPick == 2 && sn != 0 && Text.nameKind() != famKindCode) {
+            say("这台电台里现有的中文名是按 " + Text.nameKindText() + " 存的（族名一般是 "
+                    + (famKindCode == Text.NAME_UTF8 ? "UTF-8" : "GB") + "），这一轮读写都按 "
+                    + Text.nameKindText() + " 走。");
+        }
+        resyncNameFlags();
+    }
+
+    /**
+     * 2.31.0：拿电台里现有的名字字节投票判编码。
+     * 返回 +1 = 像 UTF-8，-1 = 像 GB，0 = 判不出来（没有中文名 / 还没读）。
+     */
+    int sniffRadioNameKind() {
+        int u8 = 0, gb = 0;
+        if (ofList != null) for (OpenFw.Ch c : ofList) {
+            if (c == null || c.raw == null || c.raw.length < 16) continue;
+            int v = Text.sniffName(c.raw, 0, 16);
+            if (v > 0) u8++; else if (v < 0) gb++;
+        }
+        if (ctList != null) for (Cps.Contact c : ctList) {
+            if (c == null || c.raw == null || c.raw.length < 16) continue;
+            int v = Text.sniffName(c.raw, 0, 16);
+            if (v > 0) u8++; else if (v < 0) gb++;
+        }
+        if (rlList != null) for (Cps.RxList l : rlList) {
+            if (l == null || l.raw == null || l.raw.length < 16) continue;
+            int v = Text.sniffName(l.raw, 0, 16);
+            if (v > 0) u8++; else if (v < 0) gb++;
+        }
+        if (znList != null) for (Cps.Zone z : znList) {
+            if (z == null || z.raw == null || z.raw.length < 16) continue;
+            int v = Text.sniffName(z.raw, 0, 16);
+            if (v > 0) u8++; else if (v < 0) gb++;
+        }
+        if (dtList != null) for (Cps.Dtmf d : dtList) {
+            if (d == null || d.raw == null || d.raw.length < 16) continue;
+            int v = Text.sniffName(d.raw, 0, 16);
+            if (v > 0) u8++; else if (v < 0) gb++;
+        }
+        if (u8 == 0 && gb == 0) return 0;
+        return u8 >= gb ? 1 : -1;
+    }
+
+    /** 判完编码以后，把「这条名字要不要写」的标记跟着重算一遍（只读，不动记录字节）。 */
+    void resyncNameFlags() {
+        if (ofList != null) for (OpenFw.Ch c : ofList) {
+            if (c == null || c.raw == null || c.raw.length < 16) continue;
+            boolean m = !Text.nameMatches(c.raw, 0, 16, c.name);
+            if (m) c.recode = true; else c.recode = false;
+        }
+        if (ctList != null) for (Cps.Contact c : ctList) {
+            if (c == null || c.raw == null || c.raw.length < 16) continue;
+            boolean m = !Text.nameMatches(c.raw, 0, 16, c.name);
+            if (m) c.recode = true; else c.recode = false;
+        }
+        if (rlList != null) for (Cps.RxList l : rlList) {
+            if (l == null || l.raw == null || l.raw.length < 16) continue;
+            boolean m = !Text.nameMatches(l.raw, 0, 16, l.name);
+            if (m) l.recode = true; else l.recode = false;
+        }
+        if (znList != null) for (Cps.Zone z : znList) {
+            if (z == null || z.raw == null || z.raw.length < 16) continue;
+            boolean m = !Text.nameMatches(z.raw, 0, 16, z.name);
+            if (m) z.recode = true; else z.recode = false;
+        }
+        if (dtList != null) for (Cps.Dtmf d : dtList) {
+            if (d == null || d.raw == null || d.raw.length < 16) continue;
+            boolean m = !Text.nameMatches(d.raw, 0, 16, d.name);
+            if (m) d.recode = true; else d.recode = false;
+        }
     }
 
     /** 读出来以后，把「名字原来是别的编码」的条数说一句人话。 */
@@ -17339,6 +17430,33 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         });
     }
 
+    /** 名字编码：自动 / 手选 GB / 手选 UTF-8。手选只影响这一轮读写，存在本地。 */
+    void pickNameKind() {
+        new AlertDialog.Builder(this)
+                .setTitle("名字按哪种编码读写")
+                .setMessage("自动 = 拿电台里现有的中文名投票判（推荐，默认就是它）。\n"
+                        + "现在：" + Text.nameKindText()
+                        + (nameKindPick == 2 ? "（自动判的）" : "（你手选的）") + "\n\n"
+                        + "什么时候要手选：电台屏幕上联系人 / 接收组是乱码，点「重写名字」也不管用 ——\n"
+                        + "说明这一版固件存的不是你原来以为的那套编码。切成另一种，再点一次「重写名字」，"
+                        + "16 字节一个字都不多写，改错还能再切回来。")
+                .setPositiveButton("自动", (d, w) -> setNameKindPick(2))
+                .setNegativeButton("GB2312", (d, w) -> setNameKindPick(0))
+                .setNeutralButton("UTF-8", (d, w) -> setNameKindPick(1))
+                .show();
+    }
+
+    void setNameKindPick(int k) {
+        nameKindPick = k;
+        nameCodecFollow();
+        saveKind();
+        say("名字编码：" + Text.nameKindText() + (k == 2 ? "（自动判）" : "（手选）"));
+        refreshNameFixRow();
+        showContacts();
+        toastLong("名字编码现在按 " + Text.nameKindText() + " 读写"
+                + (pendingNameFixes() > 0 ? "；有 " + pendingNameFixes() + " 条可以点下面那行重写" : ""));
+    }
+
     /** 四张表里名字编码和这台固件不一致的条数（联系人 / 区域 / 接收组 / DTMF 一起算）。 */
     int pendingNameFixes() {
         int n = 0;
@@ -17354,6 +17472,11 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         runOnUiThread(() -> {
             if (nfBox == null) return;
             nfBox.removeAllViews();
+            // 2.31.0：编码这件事给一个能自己改的口子 —— 自动判错了（中文改版存另一套编码），
+            // 手动切一下再「重写名字」，一屏乱码一条命令就修回来。
+            final String how = nameKindPick == 2 ? "自动" : (nameKindPick == 1 ? "手选 UTF-8" : "手选 GB");
+            addRowRed(nfBox, "名字编码 · 现在 " + Text.nameKindText() + "（" + how + "）　点这里换",
+                    this::pickNameKind);
             final int n = pendingNameFixes();
             if (n > 0) {
                 addRowRed(nfBox, "名字编码 · " + n + " 条要改成 " + Text.nameKindText() + "（写电台）",
@@ -17425,8 +17548,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         if (addrs.isEmpty()) { say("码表里的名字编码都对，没有要改的。"); return; }
         new AlertDialog.Builder(this)
                 .setTitle("把 " + addrs.size() + " 条名字改成 " + Text.nameKindText() + "？")
-                .setMessage("这台固件按 " + Text.nameKindText() + " 画字；这些名字原来是 GB 存的，"
-                        + "电台屏幕上会显示成 ÉÍÝ,,»ÝÖÐ%Ï 这种。\n"
+                .setMessage("电台屏幕上这些名字现在是乱码（两种编码对不上）。\n"
+                        + "这次统一按 " + Text.nameKindText() + " 重写这 " + addrs.size() + " 条。\n"
                         + "· 只改名字那 16 字节，号码 / 成员 / 频率一个字节不动；\n"
                         + "· 每条写之前先把所在的 4 KB 扇区存到「下载/DM32」，写坏了拿它回；\n"
                         + "· 写完逐条回读比对，对不上就停。")
@@ -17444,7 +17567,10 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                                 lastSector = sector;
                             }
                             byte[] rec = raws.get(i).clone();
-                            byte[] nm = Text.encodeUtf8Fit(names.get(i), 16);
+                            // 2.31.0：原来这里写死 encodeUtf8Fit —— 不管目标是哪一族都按 UTF-8 写，
+                            // 于是往 OpenDMR（GB 那套）写名字时恰好把好好的中文写成乱码，
+                            // 弹窗还说「改成 GB」。现在跟着这一轮的编码走（自动判 / 手动选）。
+                            byte[] nm = Text.encodeNameFit(names.get(i), 16);
                             for (int k = 0; k < 16; k++) rec[k] = k < nm.length ? nm[k] : (byte) 0xFF;
                             Cps.writeRecord(p, addr, rec);
                             raws.set(i, rec);

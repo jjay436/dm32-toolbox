@@ -148,6 +148,49 @@ public final class Text {
         return o;
     }
 
+    // ---- 2.31.0：名字编码不再「按族猜」，改成「按电台里现有的名字判」 -----------------------
+    // 族名只能说明「通常是哪种」，但同一族的不同改版（中文版、二次编译版）会把名字存成另一种编码。
+    // 猜错一次，写回电台就是一整屏乱码。这里改成：读一段电台里已有的名字字节，看它像 UTF-8 还是 GB。
+    // GB2312 的双字节字（首字节 0xA1–0xF7、次字节 0xA1–0xFE）几乎不可能同时构成合法 UTF-8 序列，
+    // 所以「严格 UTF-8 解得出」基本就等于「这族存的是 UTF-8」。
+
+    /** 名字字段的有效长度（到 0x00 / 0xFF 停）。 */
+    public static int nameSpan(byte[] b, int off, int len) {
+        if (b == null || off < 0 || len <= 0 || off >= b.length) return 0;
+        int end = Math.min(b.length, off + len), n = 0;
+        while (off + n < end && (b[off + n] & 0xFF) != 0 && (b[off + n] & 0xFF) != 0xFF) n++;
+        return n;
+    }
+
+    /**
+     * 一段名字字节像哪种编码：+1 = 像 UTF-8，-1 = 像 GB，0 = 看不出来（纯 ASCII / 空 / 太短）。
+     * 只判「有非 ASCII 字节」的那些，纯英文名两种编码一模一样，不参与投票。
+     */
+    public static int sniffName(byte[] b, int off, int len) {
+        int n = nameSpan(b, off, len);
+        if (n < 2) return 0;
+        boolean nonAscii = false;
+        for (int i = 0; i < n; i++) {
+            int x = b[off + i] & 0xFF;
+            if (x >= 0x80) { nonAscii = true; break; }
+        }
+        if (!nonAscii) return 0;
+        if (strict(U8, b, off, n) != null) return 1;
+        // 有非 ASCII 字节、又解不出 UTF-8：就是 GB 那一套（GB2312/GBK/GB18030 都是双字节为主）
+        return -1;
+    }
+
+    /** 这段名字按「当前固件编码」写进去，是不是已经一模一样（只读，不改记录）。 */
+    public static boolean nameMatches(byte[] rec, int off, int len, String name) {
+        if (rec == null || off < 0 || len <= 0 || off + len > rec.length) return true;
+        byte[] u = encodeNameFit(name, len);
+        for (int i = 0; i < len; i++) {
+            byte want = i < u.length ? u[i] : (byte) 0xFF;
+            if (rec[off + i] != want) return false;
+        }
+        return true;
+    }
+
     /** 名字要在 maxBytes 内；超了就给一句人话（中文一个字 2 字节）。 */
     public static String tooLong(int len, int maxBytes) {
         return "名字太长：现在 " + len + " 字节，上限 " + maxBytes + " 字节（英文 1 字节、中文 2 字节，最多 "
