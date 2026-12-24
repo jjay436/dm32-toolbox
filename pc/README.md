@@ -14,6 +14,14 @@ java -jar dm32-pc.jar
 Windows 上直接双击 `启动DM32.bat`（默认用 `javaw`，不留黑窗）。
 没装 JDK 的话装一个 JRE 17 就行：<https://adoptium.net/>。
 
+**不想装 Java** 就用 exe 版：`DM32-Toolbox.exe` 自带运行时，解压双击即用（整包约 69 MB，压缩后约 25 MB）。
+自己打：`make-exe.ps1`（需要 JDK 17，因为 jpackage / jlink 只在 JDK 里）。
+
+```powershell
+$env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-17'; .\make-exe.ps1
+# 产物 dist\DM32-Toolbox\DM32-Toolbox.exe
+```
+
 ## 能做什么
 
 - **认电台**：选串口 → 点连接，自动握手（`0x52`，DTR/RTS 四态扫描）、识别固件族与版本，读到就出码表，不用单独「打开串口」。

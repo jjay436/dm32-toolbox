@@ -113,6 +113,8 @@ cd pc && JAVA_HOME=/path/to/jdk17 ./build.sh       # Linux / macOS
 cd pc; $env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-17'; .\build.ps1
 ```
 
+要给别人用、对方又不想装 Java，就打 exe（自带运行时，需 JDK 17）：`cd pc; .\make-exe.ps1` → `dist\DM32-Toolbox\DM32-Toolbox.exe`。
+
 ## 界面规则
 
 改界面或改刷机协议前先读 `UI开发规则.md`：第 10 节规定「刷不动先去固件网站和它们的源码里找答案」，并记录了已确认的协议事实（boot ROM、0x52、CH340 门槛、板级参数表位置）。
