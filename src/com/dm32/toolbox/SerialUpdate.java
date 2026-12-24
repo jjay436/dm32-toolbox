@@ -134,7 +134,7 @@ public final class SerialUpdate {
         port.resetInput();
         cb.log("发 'DUUPD!'：固件会停下接收机、按键和旋钮（屏幕黑一下是正常的）");
         port.write(bs("DUUPD!"));
-        byte[] d = waitFor(bs("DU"), 3000);
+        byte[] d = waitFor(bs("DU"), 2000);   // 2.30.0：固件是立刻答的，等 2 秒够了
         int k = idx(d, bs("DU"));
         if (k < 0) {
             if (probe()) {          // 上一次更新中断，电台本来就停在 loader / 更新程序里
@@ -151,7 +151,7 @@ public final class SerialUpdate {
         int[] hs = helloOf(d, k);
         if (hs == null) {                       // loader 的 "UPL1" 可能晚一点才到
             port.write(new byte[]{'H'});
-            d = waitFor(bs("UPL1"), 2000);
+            d = waitFor(bs("UPL1"), 1200);
             hs = helloOf(d, 0);
         }
         if (hs == null) throw new FlashError("loader 没报更新区：电台半路掉线了。拔电池重装、重新开机再来。");
@@ -176,7 +176,7 @@ public final class SerialUpdate {
         putU32(req, crc32(updater));
         port.resetInput();
         port.write(req.toByteArray());
-        byte[] r = port.readExact(1, 6000);
+        byte[] r = port.readExact(1, 4000);
         if (r.length == 0 || r[0] != 'K') {
             byte[] e = port.readExact(1, 500);
             throw new FlashError("loader 拒收更新程序（回 " + (r.length == 0 ? "没声音" : hex(r))
@@ -188,9 +188,9 @@ public final class SerialUpdate {
         putU32(req, area);
         port.resetInput();
         port.write(req.toByteArray());
-        byte[] j = port.readExact(1, 3000);
+        byte[] j = port.readExact(1, 2000);
         if (j.length == 0 || j[0] != 'J') throw new FlashError("跳转没被接受（loader 回 " + hex(j) + "）");
-        if (idx(waitFor(bs("UPD1"), 3000), bs("UPD1")) < 0) {
+        if (idx(waitFor(bs("UPD1"), 2000), bs("UPD1")) < 0) {
             throw new FlashError("更新程序没起来（没等到 UPD1）。电台此刻停在 loader：拔电池重装再来。");
         }
         inUpdater = true;

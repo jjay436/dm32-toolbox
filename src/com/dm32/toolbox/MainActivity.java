@@ -5029,9 +5029,36 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             startFlash();
             return;
         }
-        say("按更新模式刷「" + name + "」：页面上那三行照着做，已经在听了");
-        toastLong("开始听：先关到底，再按住 PTT+SK1 开机");
-        startWaitThenFlash();
+        askPowerOff(name);
+    }
+
+    /** 更新模式第一步：让用户先把电台关掉（长按电源键），确认关好了再往下走。 */
+    void askPowerOff(final String name) {
+        themed()
+                .setTitle("第 1 步：把电台关掉")
+                .setMessage("长按电源键，直到屏幕全黑。\n\n"
+                        + "· 旋钮关不掉就拔电池，再装回去；\n"
+                        + "· 已经卡在刷机模式里的也要关一次电——招呼只在上电那一下。\n\n"
+                        + "关好了点下面的按钮。")
+                .setNegativeButton("先不刷", null)
+                .setPositiveButton("关好了", (d, w) -> askEnterUpdateMode(name))
+                .show();
+    }
+
+    /** 更新模式第二步：说清怎么进模式，点「开始听」才真的开始等电台。 */
+    void askEnterUpdateMode(final String name) {
+        themed()
+                .setTitle("第 2 步：进刷机模式")
+                .setMessage("现在：按住 PTT + SK1 不放，再按一下电源键开机；\n"
+                        + "看到绿灯亮、屏幕不亮就松手。\n\n"
+                        + "点「开始听」后我立刻开始等电台，最多等二十来秒；赶不上就再关一次电重来。")
+                .setNegativeButton("先不刷", null)
+                .setPositiveButton("开始听", (d, w) -> {
+                    say("开始听电台（" + name + "）：现在按住 PTT+SK1 开机");
+                    toastLong("正在听：按住 PTT+SK1 开机，绿灯亮就松手");
+                    startWaitThenFlash();
+                })
+                .show();
     }
 
     /** 2.27.1：等写频线闸放开再起下一件事（同一个任务里连着调两个 bgLine 会被闸挡成「线上正忙」）。 */
@@ -5078,23 +5105,32 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         });
     }
 
-    /** 刷之前先问一句：这台现在能不能正常开机。答案直接决定走哪条路，问完就开始动。 */
-    void askCanBoot(Runnable next) {
-        String[] opts = {
-                "能正常开机 → 先读一遍电台信息，认出这家就直接刷",
-                "不能 / 不确定 → 走更新模式，看着页面提示按键上电，然后刷"
-        };
+    /**
+     * 刷之前先问一句：这台现在能不能正常开机。
+     *
+     * 2.30.0：改成三颗真按钮（原来用 setItems 长句列表，看着像一段说明，不像能点的选择）：
+     * · 「能正常开机」→ 读一遍电台信息，是 OpenDMR 就走在线升级直接刷；
+     * · 「开不了机」→ 先让用户关机，确认关好了再提示按住 PTT+SK1 开机进更新模式，然后刷；
+     * · 「先不刷」→ 什么都不做。
+     */
+    void askCanBoot(final Runnable next) {
         themed()
                 .setTitle("刷之前先确认：这台现在能正常开机吗")
-                .setItems(opts, (d, i) -> {
-                    flashDead = i != 0;
+                .setMessage("能正常开机 → 走在线升级（读一遍电台信息，认出 OpenDMR 就直接刷，不用按键）。\n"
+                        + "开不了机 / 卡在刷机模式 → 走更新模式：先关机，再按住 PTT+SK1 开机，然后刷。")
+                .setPositiveButton("能正常开机", (d, w) -> {
+                    flashDead = false;
                     bootAnswered = true;
-                    say(flashDead
-                            ? "你说这台开不了机：一律按更新模式（片内 boot ROM）刷，不再试在线升级"
-                            : "你说这台能正常开机：按正常开机那条路刷");
+                    say("你选了「能正常开机」：先读电台信息，认出 OpenDMR 就直接在线升级");
                     next.run();
                 })
-                .setNegativeButton("先不刷", null)
+                .setNegativeButton("开不了机", (d, w) -> {
+                    flashDead = true;
+                    bootAnswered = true;
+                    say("你选了「开不了机」：走更新模式（片内 boot ROM）");
+                    next.run();
+                })
+                .setNeutralButton("先不刷", null)
                 .show();
     }
 
@@ -8730,18 +8766,18 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                         final boolean d = combos[r][0], t = combos[r][1];
                         String combo = "DTR " + (d ? "高" : "低") + " · RTS " + (t ? "高" : "低");
                         if (r > 0) {
-                            beginWait(r + 1, ROUNDS, "慢线监听（" + combo + "）", "关到底、等 3 秒，再按住 PTT+SK1 开机", 63);
-                            Loader.sleep(3000);
+                            beginWait(r + 1, ROUNDS, "慢线监听（" + combo + "）", "关到底、等 2 秒，再按住 PTT+SK1 开机", 30);
+                            Loader.sleep(2000);
                             p = reCable("换一轮之前把线重开一次");
                             if (p == null) break;
                         } else {
-                            beginWait(1, ROUNDS, "慢线监听（" + combo + "）", "现在按住 PTT+SK1 开机（绿 LED 亮、屏幕全黑松手）", 55);
+                            beginWait(1, ROUNDS, "慢线监听（" + combo + "）", "现在按住 PTT+SK1 开机（绿 LED 亮、屏幕全黑松手）", 22);
                         }
                         setPins(d, t);
                         say("第 " + (r + 1) + " 轮：" + combo + "，先只听不发；听到 02 24 00 03 再对齐回一帧，150 ms 补一次");
                         try {
                             RomLoader rl = new RomLoader(p, L);
-                            rl.listen(r == 0 ? 55 : 60, true);
+                            rl.listen(r == 0 ? 22 : 26, true);
                             say("boot ROM 打招呼了（第 " + (r + 1) + " 轮 · " + combo + "）");
                             if (romFlash(p, stub, L, why)) return;
                         } catch (FlashError fe) {
@@ -8758,8 +8794,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 }
 
                 // ② 兜底：有些机器的更新模式认的是厂商 0x52，不是片内 ROM
-                beginWait(5, ROUNDS, "厂商 loader（0x52）", "断干净电 → 按住 PTT+SK1 → 开机（绿 LED、屏幕黑）", 48);
-                say("最后一轮：试厂商 loader 的 0x52（DM-32UV 一般不认这条，只等 45 秒）");
+                beginWait(5, ROUNDS, "厂商 loader（0x52）", "断干净电 → 按住 PTT+SK1 → 开机（绿 LED、屏幕黑）", 20);
+                say("最后一轮：试厂商 loader 的 0x52（DM-32UV 一般不认这条，只等 20 秒）");
                 p = reCable("等 loader 之前再重开一次线");
                 boolean ok = false;
                 if (p != null) {
@@ -8773,7 +8809,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                         }
                         if (p != null) {
                             try {
-                                new Loader(p, Loader.DM32, quiet(), sigs()).handshakeWaiting(45);
+                                new Loader(p, Loader.DM32, quiet(), sigs()).handshakeWaiting(20);
                                 ok = true;
                                 say("0x52 握手成功");
                             } catch (FlashError e2) {
