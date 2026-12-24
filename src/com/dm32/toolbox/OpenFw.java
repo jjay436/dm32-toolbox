@@ -67,6 +67,8 @@ public final class OpenFw {
         public boolean wide, rxOnly;
         public int tot;                 // 发射限时（秒），记录里是 ×15
         public int contact, rxList, aprs;
+        /** 2.29.0：导入进来的这条，包里写的联系人 / 接收组名字。写之前按名字换成目标族的编号。 */
+        public String wantContact = "", wantRxList = "";
         public boolean allSkip, zoneSkip, vox;
         public String rxTone = "", txTone = "";
         // 网站编辑器还认的这些（records.js 的 decodeChannel；只有 RadioFoundry 记录有把握，OpenDMR 那一族不动）

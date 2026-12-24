@@ -439,6 +439,89 @@ public final class OpenDmr {
         return writeBoot(p, cd, blank, cb);
     }
 
+    /**
+     * 2.28.0：只改电台里第 index 颗卫星的频率与亚音（星历原样留着）。
+     *
+     * 逐颗改不能走 writeSatellites——那条要重发 TLE，而块里存的是 4 bit 压缩过的，解不回原文，
+     * 重发就等于把星历写坏。所以这里直接改记录里的档位字段：收 +48、发 +52、亚音 +56/+57、
+     * APRS 收 +60、APRS 发 +64，只写内容真的变了的 4 KB 扇区，写完把这一条记录回读逐字节核对。
+     *
+     * toneTenths：0 = 无亚音；670 = 67.0 Hz（固件里就按 0.1 Hz 存）。
+     */
+    public static String patchSatProfile(Port p, int cd, int index, int rxHz, int txHz, int toneTenths,
+                                        int aprsRxHz, int aprsTxHz, Peek cb) throws FlashError {
+        if (index < 0 || index >= 25) throw new FlashError("第 " + (index + 1) + " 颗超出上限（25 颗）");
+        if (rxHz < 0 || txHz < 0 || aprsRxHz < 0 || aprsTxHz < 0) throw new FlashError("频率不能是负数");
+        if (toneTenths < 0 || toneTenths > 2600) throw new FlashError("亚音超出范围（0–260 Hz）");
+        DebugLink dl = new DebugLink(p, 3000);
+        byte[] region = dl.cpsReadBig(1, cd, CD_SPAN, 3);
+        if (region == null || region.length < CD_SPAN) {
+            throw new FlashError("读不到自定义数据区（0x" + Integer.toHexString(cd) + " 起 12 KB）");
+        }
+        String magic = new String(region, 0, 8);
+        if (!magic.startsWith("OpenGD77")) {
+            throw new FlashError("自定义数据区不是 OpenGD77 头（读到 " + magic.trim() + "），不敢写");
+        }
+        int pos = CD_FIRST;
+        boolean found = false;
+        while (true) {
+            if (pos + 8 > region.length) throw new FlashError("块链越界，找不到卫星块");
+            int type = le32(region, pos), len = le32(region, pos + 4);
+            if (type == CD_TYPE_SATELLITE) {
+                if (len != BLOCK_LEN) {
+                    throw new FlashError("电台里的卫星块是 " + len + " 字节，不是 " + BLOCK_LEN + "，格式对不上，不写");
+                }
+                found = true;
+                break;
+            }
+            if (len == 0 || len == -1) break;
+            pos += 8 + len;
+        }
+        if (!found) throw new FlashError("电台里还没有卫星块：先用整表写入写一次，之后才能逐颗改");
+        int at = pos + 8 + index * SAT_RECORD;
+        if (at + SAT_RECORD > pos + 8 + BLOCK_LEN) throw new FlashError("第 " + (index + 1) + " 颗超出块长度");
+        int first = region[at] & 0xFF;
+        if (first == 0 || first == 0xFF) throw new FlashError("第 " + (index + 1) + " 颗是空的：先整表写一次");
+
+        if (cb != null) {
+            try { cb.beforeWrite(region.clone(), pos); }
+            catch (Exception e) { throw new FlashError("旧卫星块没存下来，没往下写：" + e.getMessage()); }
+        }
+
+        byte[] next = region.clone();
+        put32(next, at + 48, rxHz);
+        put32(next, at + 52, txHz);
+        next[at + 56] = (byte) (toneTenths & 0xFF);
+        next[at + 57] = (byte) ((toneTenths >> 8) & 0xFF);
+        put32(next, at + 60, aprsRxHz);
+        put32(next, at + 64, aprsTxHz);
+
+        int sectors = 0;
+        for (int i = 0; i < CD_SPAN; i += 4096) {
+            boolean diff = false;
+            for (int j = 0; j < 4096 && !diff; j++) if (next[i + j] != region[i + j]) diff = true;
+            if (!diff) continue;
+            byte[] page = new byte[4096];
+            System.arraycopy(next, i, page, 0, 4096);
+            if (!dl.writeSector(cd + i, page)) {
+                throw new FlashError("电台拒绝了扇区 0x" + Integer.toHexString(cd + i)
+                        + " 的写入（" + dl.lastStep + "）");
+            }
+            sectors++;
+        }
+        if (sectors == 0) return "一个字节都没变（第 " + (index + 1) + " 颗本来就是这些值）";
+
+        byte[] back = dl.cpsRead(1, cd + at, SAT_RECORD, 2);
+        if (back == null || back.length < SAT_RECORD) throw new FlashError("写完回读失败");
+        for (int i = 44; i < 68; i++) {
+            if (back[i] != next[at + i]) {
+                throw new FlashError("回读不一致（记录内偏移 " + i + "）：别拔线，回这一页重新点「重读电台」看一眼");
+            }
+        }
+        return "改好了第 " + (index + 1) + " 颗、块在 0x" + Integer.toHexString(cd + pos)
+                + "，动了 " + sectors + " 个 4 KB 扇区，这一条记录回读逐字节一致。";
+    }
+
     /** 一条 100 字节记录：名字 8 + TLE1 压缩 12 + TLE2 压缩 28 + 频率/亚音 28 + APRS 24。 */
     static byte[] record(SatIn s) {
         byte[] r = new byte[SAT_RECORD];

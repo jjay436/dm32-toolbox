@@ -307,6 +307,7 @@ public final class ChannelPack {
         public boolean wide, rxOnly, allSkip, zoneSkip, vox;
         public String rxTone = "", txTone = "";
         public int contact, rxList, dmrId;
+        public String contactName = "", rxListName = "";   // 包里写的名字：目标族没有就照着新建
         public boolean cnName;
         public String warn = "";                // 非空 = 这条有降级/丢失，预览要标出来
         public boolean skip;                    // 频率不合法，这条根本不能写
@@ -373,15 +374,19 @@ public final class ChannelPack {
             }
             o.mode = m;
 
+            // 2.29.0：信道上记的是「1 基」的联系人号 / 接收组号（和固件 cps 里的编号一致，0 = 无），
+            // 目标族里没有这个名字的就交给写回那一步照着新建，不再直接置空。
             if (!c.contact.isEmpty()) {
+                o.contactName = c.contact;
                 Integer v = ctByName == null ? null : ctByName.get(key(c.contact));
-                if (v == null) { lostCt++; o.warn = add(o.warn, "联系人「" + c.contact + "」在目标族里没有，置空"); }
-                else o.contact = v;
+                if (v == null) { lostCt++; o.warn = add(o.warn, "联系人「" + c.contact + "」目标族里没有，写的时候会新建一条"); }
+                else o.contact = v + 1;
             }
             if (!c.rxList.isEmpty()) {
+                o.rxListName = c.rxList;
                 Integer v = rlByName == null ? null : rlByName.get(key(c.rxList));
-                if (v == null) { lostRl++; o.warn = add(o.warn, "接收组「" + c.rxList + "」在目标族里没有，置空"); }
-                else o.rxList = v;
+                if (v == null) { lostRl++; o.warn = add(o.warn, "接收组「" + c.rxList + "」目标族里没有，写的时候会新建一个"); }
+                else o.rxList = v + 1;
             }
 
             if (c.rxHz <= 0 || c.txHz <= 0) { o.skip = true; bad++; o.warn = "收发频率缺失，跳过"; }
@@ -396,8 +401,8 @@ public final class ChannelPack {
                     ? "RadioFoundry 的名字只认 Latin-1，字库不带中文字形，写进去是乱码 —— 建议点「换 CH 编号」"
                     : "OpenDMR 官方字库不带中文（dm32-zh 这类汉化版能显示）；不确定就点「换 CH 编号」"));
             if (downgrade > 0) notes.add(downgrade + " 条子模式目标族没有，已按 FM/DMR 降级");
-            if (lostCt > 0) notes.add(lostCt + " 条的联系人在目标族里找不到，联系人字段会留空");
-            if (lostRl > 0) notes.add(lostRl + " 条的接收组在目标族里找不到，接收组字段会留空");
+            if (lostCt > 0) notes.add(lostCt + " 条的联系人在目标族里找不到：写回时会按名字新建联系人（号码照包里的）");
+            if (lostRl > 0) notes.add(lostRl + " 条的接收组在目标族里找不到：写回时会按名字新建接收组（成员按联系人名对上）");
             if (ctByName == null || ctByName.isEmpty())
                 notes.add("目标族还没读联系人：所有联系人都只能留空（可以先读一次联系人再来导入）");
         }
@@ -427,6 +432,11 @@ public final class ChannelPack {
 
         java.util.Map<Integer, String> chName = new java.util.HashMap<>();
         if (chans != null) for (OpenFw.Ch c : chans) chName.put(c.number, c.name);
+        // 2.29.0：联系人 / 接收组编号 → 名字要先备好，信道上一并记名字，换族才找得回来
+        java.util.Map<Integer, String> ctName = new java.util.HashMap<>();
+        if (contacts != null) for (Cps.Contact c : contacts) ctName.put(c.index + 1, c.name);
+        java.util.Map<Integer, String> rlName = new java.util.HashMap<>();
+        if (rls != null) for (Cps.RxList r : rls) rlName.put(r.index + 1, r.name);
 
         if (chans != null) {
             for (OpenFw.Ch c : chans) {
@@ -450,6 +460,14 @@ public final class ChannelPack {
                 x.rxTone = c.rxTone == null ? "" : c.rxTone;
                 x.txTone = c.txTone == null ? "" : c.txTone;
                 x.dmrId = c.dmrId;
+                if (c.contact > 0) {
+                    String nm = ctName.get(c.contact);
+                    x.contact = nm == null || nm.trim().isEmpty() ? ("#" + c.contact) : nm;
+                }
+                if (c.rxList > 0) {
+                    String nm = rlName.get(c.rxList);
+                    x.rxList = nm == null || nm.trim().isEmpty() ? ("#" + c.rxList) : nm;
+                }
                 p.ch.add(x);
             }
         }
@@ -463,9 +481,6 @@ public final class ChannelPack {
                 p.ct.add(x);
             }
         }
-        // 联系人 / 接收组编号 → 名字：导出时就把编号翻译成名字，导入才可能跨族对上
-        java.util.Map<Integer, String> ctName = new java.util.HashMap<>();
-        if (contacts != null) for (Cps.Contact c : contacts) ctName.put(c.index, c.name);
         if (zones != null) {
             for (Cps.Zone z : zones) {
                 Zn x = new Zn();
