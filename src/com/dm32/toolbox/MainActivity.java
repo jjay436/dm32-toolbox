@@ -8298,14 +8298,14 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
      */
     void doFlash() {
         if (flashBusy) { say("正在刷，等这一轮结束"); return; }
-        // 2.25.0：不管从哪个入口点进来，先问一句这台能不能正常开机——开不了的一律走更新模式
-        if (!bootAnswered) { askCanBoot(this::doFlash); return; }
-        bootAnswered = false;
         if (picked == null && Firmware.byId(selFw) == null) {
             say("还没选刷机包：先在「① 固件选择」里挑一份");
             showTab(1);
             return;
         }
+        // 2.25.0：不管从哪个入口点进来，先问一句这台能不能正常开机——开不了的一律走更新模式
+        if (!bootAnswered) { askCanBoot(this::doFlash); return; }
+        bootAnswered = false;
         if (radioMode != null && radioMode.contains("更新模式")) startFlash();
         else startWaitThenFlash();
     }
