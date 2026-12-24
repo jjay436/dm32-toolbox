@@ -1,10 +1,8 @@
-# DM32 工具箱（DM-32UV 工具箱 · 手机版 + PC 版）
+# DM32 工具箱（DM-32UV 原生工具箱）
 
-给 **DP570 / DM-32UV** 这类电台做本地工具的原生 App：识别电台、读写信道、刷各家开源固件、做备份与写回、写卫星库。纯 Java、不用 AndroidX，一个 Activity 跑完，装到手机插上写频线就能用。
+给 **DP570 / DM-32UV** 这类电台做本地工具的原生 Android App：识别电台、读写信道、刷各家开源固件、做备份与写回、写卫星库。纯 Java、不用 AndroidX，一个 Activity 跑完，装到手机插上写频线就能用。
 
-同一个仓库里还有 **PC 版**（`pc/`，Java Swing）：协议层、固件清单、主题与六种语言与手机版共用一套，界面按桌面重做（左右分栏，不是把手机单列卡片照搬）。PC 版用 USB 转串口线，手机版走 USB OTG。
-
-作者 **BD7MSL**。包名 `com.dm32.toolbox`，手机版当前版本 2.20.36（versionCode 270），minSdk 21 / targetSdk 33；PC 版当前 0.21，需要 JRE/JDK 17。
+作者 **BD7MSL**。包名 `com.dm32.toolbox`，当前版本 2.20.36（versionCode 270），minSdk 21 / targetSdk 33。
 
 ## 2.20.36（versionCode 270）
 
@@ -88,7 +86,6 @@ AndroidManifest.xml       版本号、USB 附加事件
 build.sh                  命令行构建脚本（用 aapt2 / javac / d8 / apksigner）
 UI开发规则.md              开发规则：界面（卡片、说明、危险操作、二级菜单）+ 第 10 节「协议问题先去固件网站源码里找」
 test/RomTest.java         主机端模拟器：不在电台旁边也能验 boot ROM / stub 协议
-pc/                       PC 版（Java Swing）：src / assets / lib / build.sh / build.ps1，见 pc/README.md
 ```
 
 ## 构建
@@ -103,18 +100,6 @@ bash build.sh    # 产出 dm32-native.apk
 
 注意：`usbserial` 的 jar 必须作为 d8 的**输入**（不能只当 `--classpath`），否则装到手机上会 `NoClassDefFoundError: UsbSerialProber`。
 
-PC 版（JDK 17，产出 `pc/dist/dm32-pc.jar`，串口库已打进 fat jar）：
-
-```bash
-cd pc && JAVA_HOME=/path/to/jdk17 ./build.sh       # Linux / macOS
-```
-
-```powershell
-cd pc; $env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-17'; .\build.ps1
-```
-
-要给别人用、对方又不想装 Java，就打 exe（自带运行时，需 JDK 17）：`cd pc; .\make-exe.ps1` → `dist\DM32-Toolbox\DM32-Toolbox.exe`。
-
 ## 界面规则
 
 改界面或改刷机协议前先读 `UI开发规则.md`：第 10 节规定「刷不动先去固件网站和它们的源码里找答案」，并记录了已确认的协议事实（boot ROM、0x52、CH340 门槛、板级参数表位置）。
@@ -126,17 +111,6 @@ cd pc; $env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-17'; .\build.ps1
 本项目按作者自己的机器与电台调试，协议细节来自各家开源固件与网页刷写工具的源码（OpenDMR / RadioFoundry / WaveX / OpenGD77 系），刷机有变砖风险，动手前先备份。
 
 ## 更新日志（近期）
-
-- **PC 版 0.21**（2026-12-24）桌面版与手机版功能面对齐，三件事：
-  ① **APRS 进码表**：码表页页签扩到六个（信道 / 区域 / 联系人 / 接收组 / DTMF / **APRS**），左 8 条台站、右详情，
-  偏移 `0x1588`、每条 64 字节、magic `0x4152/0x4153`，可新建 / 修改 / 写回并回读核对。
-  ② **七家固件仿真**：不插电台也能过一遍能不能刷、能不能用 —— 8 项 × 7 家 = 56 项
-  （清单条目 / 取件实测 / 直链与 SHA-256 / 刷写通道 / 码表族与基址 / 编解码往返 / 整片写入仿真 / 专属功能），
-  当前 53 通过 / 3 注意 / 0 失败；新增独立「仿真报告」页，`--sim` 也能打印全矩阵。
-  ③ **在线下载修复**：按各家官方地址重写清单 13 条 —— HK6B V13-P143、OpenDMR 0.12.10（整包 zip 取包内 bin）、
-  WaveX 1.8、中文优化版三条、NXDN-P25，DM32Mayhem 与 RadioFoundry 走网页取件（Mayhem 官网维护中会 503）；
-  每条都带回当天实测的大小与 SHA-256。
-  另修一处真 bug：OpenDMR 下 Talker Alias 不再按 RadioFoundry 的 `0x30` 解，界面直接标「这家固件没这个字段」。
 
 - **2.20.21** 两份底稿并排成按钮 + 审查修补。
   ① 「导出程序区」不再是卡底那行小字，和「整机备份」并排成两个一样大的按钮：左 = 整机备份 · 9 MB（数据区），

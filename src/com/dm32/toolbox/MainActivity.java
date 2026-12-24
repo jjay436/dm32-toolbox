@@ -14659,23 +14659,64 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         return kind == OpenFw.KIND_RF ? "RadioFoundry/HK6B" : kind == OpenFw.KIND_OPENDMR ? "OpenDMR 系" : "这一族";
     }
 
-    /** 认出是哪一族以后，把「名字按什么编码写」也定下来：RadioFoundry（HK6B 这一棵）是 UTF-8，其余按 GB。 */
+    /**
+     * 2.32.0：名字编码只看「这一台是哪一家固件」，按那一家仓库里的实现定死一种，
+     * 整台电台的信道、联系人、接收组、区域、DTMF 名字统一按它读、按它写 —— 不再拿电台里现有的名字投票。
+     * 理由：一张已经被写坏的码表，乱码字节会把票投到错的那一边，越判越离谱。
+     */
     void nameCodecFollow() {
-        int famKindCode = chKind == 3 ? Text.NAME_UTF8 : Text.NAME_GB;
-        int sn = sniffRadioNameKind();
+        int before = Text.nameKind();
         if (nameKindPick == 0) Text.setNameKind(Text.NAME_GB);
         else if (nameKindPick == 1) Text.setNameKind(Text.NAME_UTF8);
-        else if (sn > 0) Text.setNameKind(Text.NAME_UTF8);
-        else if (sn < 0) Text.setNameKind(Text.NAME_GB);
-        else Text.setNameKind(famKindCode);
-        // 2.31.0：中文改版把名字存成另一种编码是常事（同一族两套写法）。猜错一次写回去就是一屏乱码，
-        // 所以这里以「电台里现有的中文名」为准，族名只当兜底；判出来和族名不一致就说一句。
-        if (nameKindPick == 2 && sn != 0 && Text.nameKind() != famKindCode) {
-            say("这台电台里现有的中文名是按 " + Text.nameKindText() + " 存的（族名一般是 "
-                    + (famKindCode == Text.NAME_UTF8 ? "UTF-8" : "GB") + "），这一轮读写都按 "
-                    + Text.nameKindText() + " 走。");
-        }
+        else Text.setNameKind(nameCodecOfFirmware());
         resyncNameFlags();
+        String tag = "名字编码：" + Text.nameKindText() + " · " + nameCodecNote();
+        if (before != Text.nameKind() || !tag.equals(lastCodecTag)) {
+            lastCodecTag = tag;
+            say(tag);
+        }
+    }
+
+    String lastCodecTag = "";
+
+    /** 这一家固件的名字字段是什么编码：按各家仓库 / 源码定（依据见 nameCodecNote）。 */
+    int nameCodecOfFirmware() {
+        // chKind：0 原厂 / 1 OpenDMR / 2 WaveX / 3 RadioFoundry 树（HK6B、NXDN-P25、DM32Mayhem、中文优化版都在这一棵）
+        return chKind == 3 ? Text.NAME_UTF8 : Text.NAME_GB;
+    }
+
+    /** 这套编码是从哪来的：日志和弹窗都用这一句，别让人猜。 */
+    String nameCodecNote() {
+        switch (chKind) {
+            case 3:
+                return "RadioFoundry 树的 core/ui/gfx.c 把名字按 UTF-8 解成码点再查字（cjk_font_glyph(cp)），所以 UTF-8";
+            case 2:
+                return "WaveX 的 src/zh.h：中文就是 GB2312，两个字节一个字，和原厂 CPS 写的一样";
+            case 1:
+                return "OpenDMR 的 src/app/contacts.c：名字是 16 字节 GB2312（font_cjk 里 GB2312 → Unicode）";
+            default:
+                return "原厂 CPS 的名字按 GB2312 存";
+        }
+    }
+
+    /** 一行短标签，给联系人页那一行用。 */
+    String nameCodecShort() {
+        switch (chKind) {
+            case 3: return "RF 树 UTF-8";
+            case 2: return "WaveX GB";
+            case 1: return "OpenDMR GB";
+            default: return "原厂 GB";
+        }
+    }
+
+    /** 只当提示，不当判定：这台码表里现有的中文名更像哪一种编码。 */
+    String nameCodecHint() {
+        if (nameKindPick != 2) return "";
+        int sn = sniffRadioNameKind();
+        if (sn == 0) return "";
+        boolean u8 = sn > 0;
+        if (u8 == (Text.nameKind() == Text.NAME_UTF8)) return "";
+        return "！码表里现有名字更像 " + (u8 ? "UTF-8" : "GB") + "，屏幕乱码就手切";
     }
 
     /**
@@ -17434,12 +17475,16 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     void pickNameKind() {
         new AlertDialog.Builder(this)
                 .setTitle("名字按哪种编码读写")
-                .setMessage("自动 = 拿电台里现有的中文名投票判（推荐，默认就是它）。\n"
-                        + "现在：" + Text.nameKindText()
-                        + (nameKindPick == 2 ? "（自动判的）" : "（你手选的）") + "\n\n"
-                        + "什么时候要手选：电台屏幕上联系人 / 接收组是乱码，点「重写名字」也不管用 ——\n"
-                        + "说明这一版固件存的不是你原来以为的那套编码。切成另一种，再点一次「重写名字」，"
-                        + "16 字节一个字都不多写，改错还能再切回来。")
+                .setMessage("按这一家的仓库定，整台电台统一一种（信道、联系人、接收组、区域、DTMF 一样）：\n"
+                        + "· OpenDMR：名字 16 字节 GB2312\n"
+                        + "· WaveX：GB2312，和原厂 CPS 写的一样\n"
+                        + "· RadioFoundry / HK6B / NXDN-P25 / DM32Mayhem / 中文优化版：UTF-8\n"
+                        + "· 原厂：GB2312\n\n"
+                        + "现在：" + Text.nameKindText() + "（" + nameCodecShort() + "）"
+                        + (nameKindPick == 2 ? "　自动" : "　你手选的") + "\n"
+                        + nameCodecNote() + "\n\n"
+                        + "手切只给一种情况留口子：刷的是别人改过的中文版，名字表里另有写法。"
+                        + "切成另一种再点「重写名字」，16 字节一个字不多写，改错还能切回来。")
                 .setPositiveButton("自动", (d, w) -> setNameKindPick(2))
                 .setNegativeButton("GB2312", (d, w) -> setNameKindPick(0))
                 .setNeutralButton("UTF-8", (d, w) -> setNameKindPick(1))
@@ -17474,8 +17519,10 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             nfBox.removeAllViews();
             // 2.31.0：编码这件事给一个能自己改的口子 —— 自动判错了（中文改版存另一套编码），
             // 手动切一下再「重写名字」，一屏乱码一条命令就修回来。
-            final String how = nameKindPick == 2 ? "自动" : (nameKindPick == 1 ? "手选 UTF-8" : "手选 GB");
-            addRowRed(nfBox, "名字编码 · 现在 " + Text.nameKindText() + "（" + how + "）　点这里换",
+            final String how = nameKindPick == 2 ? nameCodecShort() : (nameKindPick == 1 ? "手选 UTF-8" : "手选 GB");
+            final String hint = nameCodecHint();
+            addRowRed(nfBox, "名字编码 · " + Text.nameKindText() + "（" + how + "）"
+                            + (hint.isEmpty() ? "" : "　" + hint) + "　点这里换",
                     this::pickNameKind);
             final int n = pendingNameFixes();
             if (n > 0) {
