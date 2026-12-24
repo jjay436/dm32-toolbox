@@ -1,0 +1,1115 @@
+s0001	DM32 Toolbox · PC
+s0002	Abre primero el cable de programación en la página Serial
+s0003	✔ Copia de seguridad guardada:
+s0004	✘ Error en la copia de seguridad:
+s0005	El archivo está vacío
+s0006	La dirección inicial debe estar alineada a 4 KB
+s0007	La radio rechazó escribir el sector 0x
+s0008	✔ Escritura de vuelta completada:
+s0009	✘ Error al escribir de vuelta:
+s0010	Elige y abre un puerto en la página Serial primero
+s0011	Sondeando canales
+s0012	Conectando: primero sondeo el canal lento 0x52 (el firmware original solo abre este; el puerto de depuración A5 5A está cerrado)
+s0013	Firmware original · Bloque CPS 1
+s0014	Canal abierto (DTR=
+s0015	El puerto de depuración A5 5A respondió (DTR=
+s0016	Esta radio usa firmware abierto (versión "
+s0017	"), y su estructura de codeplug difiere de la original.\nEsta versión solo admite codeplugs originales; el firmware abierto llega en la siguiente etapa.
+s0018	Ningún canal respondió (última respuesta:
+s0019	).\nRevisa estas tres cosas: ① la radio está encendida y en la pantalla principal; ② el cable está en el conector de programación, no en el de auriculares; ③ CPS original está cerrado (dos programas no pueden usar el mismo puerto).\nLos detalles están en link.log.
+s0020	Identificar firmware
+s0021	Firmware abierto detectado:
+s0022	Leer canales
+s0023	Canales leídos:
+s0024	Original
+s0025	Leer codeplug
+s0026	Analizar
+s0027	Codeplug leído (original):
+s0028	Error:
+s0029	Familia OpenDMR
+s0030	Leer zonas
+s0031	Zonas leídas:
+s0032	Error al leer zonas:
+s0033	Leer contactos
+s0034	Contactos leídos:
+s0035	Error al leer contactos:
+s0036	Leer grupos RX
+s0037	Grupos RX leídos:
+s0038	Error al leer grupos RX:
+s0039	Leer DTMF
+s0040	DTMF leído:
+s0041	Error al leer DTMF:
+s0042	Ocupado: espera a que termine este paso
+s0043	Escribir
+s0044	Zona "
+s0045	Contacto "
+s0046	Grupo RX "
+s0047	Lee el codeplug primero: las entradas nuevas deben ir en la dirección base de la familia de firmware actual
+s0048	Buscar una zona libre
+s0049	Las 68 ranuras de zona están llenas: borra una antes de crear
+s0050	Buscar una ranura de contacto libre
+s0051	Las 1024 ranuras de contacto están llenas: borra algunas antes de crear
+s0052	Buscar una ranura de grupo RX libre
+s0053	Las 76 ranuras de grupo RX están llenas: borra una antes de crear
+s0054	Borrar zona "
+s0055	Confirmar borrado
+s0056	Borrar zona "
+s0057	Borrar grupo RX "
+s0058	Borrar grupo RX "
+s0059	Borrar contacto "
+s0060	"?\n\nSe escriben 0xFF en los 24 bytes y se borra el número, luego se relee para confirmar. Si lo borras tendrás que volver a escribirlo.
+s0061	Borrar contacto "
+s0062	Borrar DTMF "
+s0063	"?\n\nSe escriben 0xFF en los 32 bytes y luego se relee para confirmar.
+s0064	Borrar DTMF "
+s0065	Leer satélites
+s0066	Esta no es una radio de la familia OpenDMR, la estructura del bloque de satélites no coincide
+s0067	No hay bloque de satélites en la radio
+s0068	Satélites leídos:
+s0069	Error al leer satélites:
+s0070	satelites_previos_
+s0071	Bloque de almanaque anterior guardado antes de escribir:
+s0072	Borrar canal "
+s0073	Escribir canales de vuelta
+s0074	Línea de señal → se quiere DTR=
+s0075	, releído DTR=
+s0076	La detección automática no encontró la radio: revisa el cable, mantén la radio encendida y cierra CPS original; o pulsa "Detección automática" en la página Serial para reintentar
+s0077	, pulsa "Abrir puerto" ahora
+s0078	Esperando modo de actualización
+s0079	Grabación: apaga la radio, mantén SK1 + PTT y enciéndela, espera la luz verde fija (en 90 s)
+s0080	✔ Grabación terminada, la radio se reiniciará sola
+s0081	✘ Error de grabación:
+s0082	RadioFoundry (página oficial del instalador)
+s0083	OpenDMR (versión completa)
+s0084	Versión china de DM32 (BI1BIF)
+s0085	Otros
+s0086	Falta assets/firmware/catalog.json dentro del jar
+s0087	✘ Error al leer la lista de firmware:
+s0088	Consultando la última versión de las siete (puede tardar más de un minuto)…
+s0089	✘ Error al actualizar en línea:
+s0090	(se sigue usando la lista integrada)
+s0091	Este fabricante no tiene enlace directo (solo web): genera la imagen en su página primero
+s0092	Tamaño incorrecto:
+s0093	✔ Verificación correcta:
+s0094	✔ Guardado:
+s0095	✘ Error de descarga:
+s0096	Fallo de escritura serie rc=
+s0097	Detección automática: este equipo no tiene puerto serie que no sea Bluetooth
+s0098	Detección automática:
+s0099	), omitido
+s0100	No se encontró el cable de programación: conéctalo, mantén la radio encendida, cierra CPS original y vuelve a intentarlo
+s0101	Abrir puerto automáticamente:
+s0102	Error al abrir el puerto automáticamente:
+s0103	Error al abrir:
+s0104	(2 = dispositivo no encontrado / controlador no iniciado; 5 = sin permisos; 32 = ocupado por otro programa)
+s0105	El puerto se ve bien en el Administrador de dispositivos pero el sistema no puede abrirlo: casi siempre el controlador CH340 no se cargó, o el cable solo tiene alimentación USB. Prueba otro puerto USB, otro cable y reinstala el controlador CH340 si persiste.
+s0106	Este puerto está ocupado por otro programa: cierra CPS original, cualquier terminal serie u otra ventana de DM32 y reintenta.
+s0107	121 = tiempo de espera agotado: este puerto es virtual (Bluetooth, etc.), no es un cable de programación. Usa el puerto Prolific / CH340 de abajo.
+s0108	Puertos visibles en este equipo:
+s0109	Líneas de señal: tras abrir (sin tocar nada, valores por defecto) DTR=
+s0110	Error al leer las líneas de señal:
+s0111	Lectura interrumpida:
+s0112	Error de apertura:
+s0113	Puerto serie cerrado
+s0114	Abre el puerto serie primero
+s0115	Error de envío:
+s0116	(silencio)
+s0117	(sin respuesta)
+s0118	Error al abrir, código=
+s0119	Abierto OK · 115200 8N1
+s0120	Escucha en reposo 1,5 s:
+s0121	52 bloque 9 @0 se esperan 64B
+s0122	52 bloque 1 @0x1000 se esperan 32B
+s0123	52 bloque 1 @0 se esperan 16B
+s0124	57 (un byte)
+s0125	52 bloque 9 envío lento (5 ms/byte)
+s0126	== Sondeo terminado ==
+s0127	Defecto
+s0128	Océano
+s0129	Bosque
+s0130	Noche
+s0131	Atardecer
+s0132	Contraste
+s0133	Grafito
+s0134	Sakura
+s0135	Terminal
+s0136	Ámbar
+s0137	Canales
+s0138	Zonas
+s0139	Contactos
+s0140	Grupos RX
+s0141	Lee el codeplug primero
+s0142	Sin cambios. Haz clic en un canal a la izquierda y en "Editar este" a la derecha para renombrarlo o cambiar frecuencias.
+s0143	Confirmar escritura
+s0144	Radio
+s0145	Sin conectar
+s0146	Reconocida
+s0147	Esperando handshake
+s0148	Pendiente
+s0149	Codeplug
+s0150	Sin leer
+s0151	Leído
+s0152	Cable
+s0153	Abierto
+s0154	Cerrado
+s0155	Sin abrir
+s0156	El codeplug ya está cargado
+s0157	Paso 1: conecta la radio y lee el codeplug
+s0158	Última lectura:
+s0159	. Último error:
+s0160	Tramas A5 5A + CRC16, igual que DebugLink del móvil. Al leer el codeplug, las páginas de satélites y copia de seguridad quedan disponibles.
+s0161	Leyendo…
+s0162	Releer codeplug
+s0163	Conectar y leer codeplug
+s0164	Disponible tras leer
+s0165	Satélites
+s0166	Almanaque y TLE
+s0167	Copia de seguridad
+s0168	Área de canales / custom
+s0169	Firmware
+s0170	Siete espejos
+s0171	Leyendo, un momento…
+s0172	Aún no hay canales<br>Pulsa "Releer codeplug" arriba a la derecha
+s0173	(sin nombre)
+s0174	+ Añadir
+s0175	Selecciona un canal
+s0176	Aún no hay codeplug
+s0177	Haz clic en un canal a la izquierda; el panel derecho muestra RX, TX, modo, color code/slot, potencia/squelch e índice de ranura. Renombrar, cambiar frecuencia y borrar se hace abajo a la derecha.
+s0178	Pulsa "Releer codeplug" arriba a la derecha para leer de la radio. Las filas con * están editadas sin escribir de vuelta.
+s0179	RX
+s0180	TX
+s0181	Modo
+s0182	Color code / slot
+s0183	Potencia / squelch
+s0184	Ranura
+s0185	Pulsa "Editar esta"; las filas cambiadas llevan *; solo esas se escriben.
+s0186	Editar este
+s0187	Borrar
+s0188	Leyendo…
+s0189	Escribiendo…
+s0190	Escribir de vuelta
+s0191	Canales y contactos
+s0192	Aún no hay tabla de zonas<br>Pulsa "Leer" arriba
+s0193	Leer
+s0194	+ Nuevo
+s0195	Selecciona una zona
+s0196	Haz clic en una zona a la izquierda; el panel derecho lista sus números de canal. "Editar" cambia nombre y miembros; "Borrar" pone a cero este registro de 176 bytes y limpia su bit en el mapa.
+s0197	Miembros
+s0198	Zona vacía
+s0199	Una zona admite hasta 80 canales; al crear se toma la primera ranura libre del mapa y se marca. Borrar pone a cero el registro de 176 bytes y limpia el bit: tendrás que rehacerla.
+s0200	Cambiar nombre / miembros
+s0201	Borrar esta zona
+s0202	Nombre
+s0203	Miembros: números de canal separados por comas (máx. 80)
+s0204	Los miembros son solo números, separados por comas
+s0205	Leyendo (1024 entradas · seis pasadas)…
+s0206	Aún no hay tabla de contactos<br>Pulsa "Leer" arriba
+s0207	Selecciona un contacto
+s0208	Haz clic en un contacto a la izquierda; el panel derecho muestra indicativo / ID / tipo / ranura. "Editar" cambia esos campos; "Borrar" escribe 0xFF en los 24 bytes.
+s0209	Indicativo / nombre
+s0210	ID (DMR ID)
+s0211	Tipo
+s0212	Ranura
+s0213	24 bytes por entrada; si el primer byte es 0xFF la ranura está vacía. Al crear se usa la primera ranura libre. Borrar escribe 0xFF en toda la entrada.
+s0214	Sin asignar
+s0215	Nombre / indicativo
+s0216	ID (DMR ID, máx. 8 dígitos)
+s0217	Aún no hay tabla de grupos RX<br>Pulsa "Leer" arriba
+s0218	Selecciona un grupo RX
+s0219	Haz clic en un grupo a la izquierda; el panel derecho lista sus números de contacto. "Editar" cambia nombre y miembros; "Borrar" escribe 0xFF y pone el contador a 0.
+s0220	Grupo vacío
+s0221	76 entradas × 80 bytes, hasta 32 contactos cada una. El "número de grupo RX" de un canal es este índice; borrar escribe 0xFF y pone el contador a 0.
+s0222	Borrar este grupo
+s0223	Miembros: números de contacto separados por comas (máx. 32)
+s0224	Aún no hay tabla DTMF<br>Pulsa "Leer" arriba
+s0225	Tabla DTMF
+s0226	Selecciona una entrada DTMF
+s0227	Haz clic en una entrada a la izquierda; el panel derecho muestra nombre y dígitos. "Editar" cambia ambos campos; "Borrar" escribe 0xFF en los 32 bytes.
+s0228	Dígitos
+s0229	(vacío)
+s0230	63 entradas × 32 bytes en ecu +0x2F88. Cada una = nombre de 16 bytes + hasta 16 dígitos (0-9 A-D * #).
+s0231	Dígitos: 0-9 A-D * #, máx. 16
+s0232	RX (MHz)
+s0233	TX (MHz)
+s0234	Color code 0–15
+s0235	Potencia 0–255
+s0236	La potencia debe ser un número
+s0237	Las ranuras 1–1024 están ocupadas
+s0238	Canal nuevo
+s0239	"; pulsa "Escribir de vuelta" para guardar
+s0240	Bloque de almanaque
+s0241	Ubicación
+s0242	Conecta la radio una vez primero
+s0243	Ubicado
+s0244	En la radio
+s0245	Leer satélites de la radio
+s0246	100 bytes cada uno: nombre 8 + TLE1 comprimido 12 + TLE2 comprimido 28 + frecuencias + APRS. OpenDMR usa la cadena de bloques custom data de OpenGD77, no la ruta 0x26 de A5 5A.
+s0247	Almanaque por escribir
+s0248	Analizado
+s0249	Sin TLE importado
+s0250	Vacío
+s0251	Por escribir
+s0252	Importar archivo .tle
+s0253	Pegar texto TLE
+s0254	El bloque de almanaque anterior se guarda en backup\ primero; solo se escriben los sectores de 4 KB cuyo contenido cambió de verdad y se verifica byte a byte. La frecuencia se toma del mismo satélite NORAD en la radio; si no está, 145.800.
+s0255	Lista de satélites
+s0256	<html><div style='text-align:center;width:300px'><b style='font-size:14px'>Aún no hay datos de satélites</b><br><br>
+s0257	Pulsa "Leer satélites de la radio" a la izquierda
+s0258	Voz
+s0259	Lista por escribir
+s0260	Sin TLE importado. Usa "Importar archivo .tle" o "Pegar texto TLE" a la izquierda; los satélites analizados aparecen aquí y marcas los que quieras escribir.
+s0261	Almanaque de satélites
+s0262	Se cambió el orden:
+s0263	"?\n\n· Primero pon a 0 ese bit en el mapa del banco (verificado releyendo)\n· Luego escribe FF en los 56 bytes del registro (verificado releyendo)\n· El borrado no se puede deshacer, pero otros números de canal no cambian
+s0264	Elegir archivo TLE
+s0265	TLE / Texto (*.tle, *.txt)
+s0266	Error al leer el archivo:
+s0267	Pegar TLE: nombre / línea 1 / línea 2, se permiten varios conjuntos
+s0268	No se analizó ningún TLE. Usa conjuntos estándar de tres líneas: nombre / línea 1 / línea 2.
+s0269	Error de análisis:
+s0270	No hay nada marcado
+s0271	Confirmar escritura de almanaque
+s0272	Qué copiar
+s0273	Área de canales
+s0274	0x00000–0x07FFF · 32 KB (tabla de canales + mapa + ajustes)
+s0275	Listo
+s0276	0x20000–0x22FFF · 12 KB (bloque de almanaque + bloques de ajustes)
+s0277	Copiar área de canales (32 KB)
+s0278	Copiar custom data (12 KB)
+s0279	Se guarda en Desktop\DM32-PC\backup\ con marca de tiempo en el nombre. La copia es solo lectura y no cambia nada en la radio.
+s0280	Escribir desde copia de seguridad
+s0281	Sin archivo seleccionado
+s0282	Elige un .bin
+s0283	Elige la copia que quieres restaurar
+s0284	Elige un archivo primero
+s0285	¿A qué dirección escribir? (alineada a 4 KB, hex, p. ej. 0x0 / 0x20000)
+s0286	No se entiende la dirección:
+s0287	Confirmar escribir "
+s0288	" en 0x
+s0289	?\n\nEsto sobrescribe; haz una copia antes.
+s0290	Solo se escribe en bloques completos de 4 KB. Longitudes que no sean múltiplo de 4 KB o direcciones no alineadas se rechazan sin probar.
+s0291	Cómo restaurar
+s0292	① Haz una copia primero
+s0293	Copia el contenido actual antes de escribir y podrás volver atrás si sale mal
+s0294	② Elige el .bin y pon la dirección
+s0295	El área de canales usa 0x0, custom data usa 0x20000
+s0296	③ Lee después de escribir
+s0297	Vuelve al inicio y relee el codeplug; si no coincide, reescribe la copia que acabas de hacer
+s0298	Copia de seguridad y restauración
+s0299	Elegir firmware
+s0300	Elegir firmware .bin
+s0301	Imagen de firmware (*.bin)
+s0302	Área de aplicación 0x0300C000–0x03100000 (≈976 KB). Las imágenes mayores se rechazan.
+s0303	Verificar tras grabar
+s0304	La radio se reinicia sola y la versión cambia. Ve al inicio y pulsa "Conectar y leer codeplug"; si lee los 77 canales y la versión coincide, está hecho.
+s0305	Leer codeplug tras grabar
+s0306	Grabar
+s0307	① Pon la radio en modo actualización
+s0308	Apagar → mantener SK1 + PTT → encender → esperar la luz verde fija
+s0309	② Pulsa iniciar abajo
+s0310	El programa espera hasta 90 segundos al loader
+s0311	③ No cortes la alimentación
+s0312	Si se corta a mitad hay que usar la vía de rescate
+s0313	Grabando…
+s0314	Iniciar grabación
+s0315	Elige un firmware .bin primero
+s0316	Confirmar grabación de "
+s0317	"?\n\n① El programa espera primero a que pongas la radio en modo actualización (apagar → mantener SK1+PTT → encender)\n② No cortes la alimentación ni desconectes el cable durante la grabación
+s0318	Confirmar grabación
+s0319	El loader usa el mismo dialecto YMODEM que el móvil: bloque de cabecera de 128 bytes → bloques de datos de 1024 bytes → EOT, con CRC por bloque.
+s0320	Elegir fabricante de firmware
+s0321	Lista
+s0322	No se puede leer:
+s0323	Error
+s0324	En línea
+s0325	Integrado
+s0326	Obteniendo en línea…
+s0327	Consultar últimas versiones en línea
+s0328	Las imágenes no se descargan antes: al pulsar una fila se descarga esa. Se verifican tamaño y SHA-256; si no coincide se descarta y no llega a la página de grabación.
+s0329	Notas
+s0330	Qué son los siete
+s0331	HK6B, OpenDMR, versión china, NXDN-P25, WaveX, Mayhem
+s0332	Tu propio archivo
+s0333	Si ya tienes un .bin, elígelo en la pestaña anterior
+s0334	Ubicación de archivos
+s0335	Desktop\DM32-PC\firmware\
+s0336	RadioFoundry y DM32Mayhem solo graban desde su web, sin imagen lista; los paquetes de idioma de OpenDMR también están en un repositorio. Las otras seis tienen enlace directo.
+s0337	Firmware de cada fabricante
+s0338	Grabación manual
+s0339	Versión
+s0340	Este fabricante aún no tiene entradas
+s0341	Web
+s0342	Descargar
+s0343	Pulsa una fila para elegir "Descargar y grabar" o "Solo descargar". Antes de grabar, apaga la radio → mantén SK1+PTT → enciende y espera la luz verde fija.
+s0344	Imágenes de este fabricante
+s0345	Aún no hay descargas locales
+s0346	Las imágenes descargadas aparecen aquí y se pueden grabar directamente
+s0347	Carpeta de archivos:
+s0348	Abrir página
+s0349	Descargar y grabar
+s0350	Solo descargar
+s0351	Cancelar
+s0352	\n\nTras descargar se verifican tamaño y SHA-256; si no coincide se descarta.
+s0353	Obtener esta versión
+s0354	Esta entrada no tiene dirección web
+s0355	No se puede abrir el navegador:
+s0356	\n\nURL:
+s0357	—— Autodiagnóstico sin conexión (sin puerto serie) ——
+s0358	✘ El autodiagnóstico falló:
+s0359	✔ Las 7 pruebas pasaron
+s0360	✘ Hay pruebas fallidas, mira las ✘ de arriba
+s0361	\n\n—— Las 7 pasaron; la herramienta está bien ——
+s0362	\n\n—— Hay fallos; envíame este bloque ——
+s0363	Autodiagnóstico correcto
+s0364	Autodiagnóstico con fallos
+s0365	Conexión y puerto serie
+s0366	No reconocido
+s0367	Abrir puerto y enlace
+s0368	Elegir puerto, abrir o cerrar y ver los bytes aquí; las dos píldoras de estado de la barra superior también llevan aquí.
+s0369	Apariencia
+s0370	Actual:
+s0371	 · Diez paletas portadas una a una de APRSLocus; pulsa para cambiar al instante.
+s0372	Diseño de pantalla
+s0373	Radio de esquina
+s0374	Seguir tema
+s0375	Densidad
+s0376	Compacta
+s0377	Normal
+s0378	Amplia
+s0379	Tamaño de letra
+s0380	Pequeña
+s0381	Grande
+s0382	El radio afecta tarjetas y botones, la densidad los márgenes y el alto de fila, el tamaño de letra todo el texto; por defecto siguen al tema.
+s0383	Autodiagnóstico sin conexión
+s0384	No usa el puerto serie: un loader simulado recorre toda la escritura (CRC, bloque de cabecera, tramas de datos, reintento de bloques malos, comprobación de modelo). Si pasan las 7, el escritor y el protocolo están bien.
+s0385	Ejecutar autodiagnóstico
+s0386	Información de la radio
+s0387	Leído
+s0388	Aún no se ha conectado. Ve al inicio y pulsa "Conectar y leer codeplug".
+s0389	Registro
+s0390	Exportar a .log
+s0391	Exportado:\n
+s0392	Error al exportar:
+s0393	Cada conexión, lectura, escritura y error se registra línea a línea en Desktop DM32-PC\link.log.
+s0394	No disponible aún
+s0395	El logo de arranque / fondo de pantalla necesita el comando 0x29, que el firmware OpenDMR actual cerró (responde 2D). Solo el firmware de la familia RadioFoundry puede cambiarlo.
+s0396	Ajustes
+s0397	Inicio
+s0398	Puerto y enlace
+s0399	No se detecta puerto serie (¿cable conectado?)
+s0400	(no se encontró puerto serie)
+s0401	Abrir puerto
+s0402	Cerrar
+s0403	Detección automática
+s0404	Detectando…
+s0405	Detección automática: pregunta 0x52 a cada puerto, tarda unos segundos
+s0406	DM32 es 115200 8N1. Los cables suelen ser PL2303 / CH340 en COM7 o COM3; cierra otras herramientas serie antes de abrir.
+s0407	Registro de tráfico
+s0408	Enviar
+s0409	Enviar AT + Enter suele devolver respuesta; si hay respuesta el cable funciona. El codeplug usa handshake automático, no hace falta escribir a mano.
+s0410	 aún no está portado a la versión PC</b><br><br>
+s0411	Orden de portado
+s0412	1 · Canal serie
+s0413	Elegir puerto, abrir/cerrar, bytes: hecho
+s0414	Probar
+s0415	2 · Handshake e identificación
+s0416	Igual que las tramas de sondeo del Loader móvil
+s0417	Fase 2
+s0418	3 · Codeplug, grabación, satélites
+s0419	Capa de protocolo portada de Java
+s0420	Fase 3
+s0421	Toolbox · PC 0.21
+s0422	<html>v0.21 · BD7MSL</html>
+s0423	● Cable no conectado
+s0424	Radio: esperando handshake
+s0425	Radio no identificada
+s0426	Leyendo…
+s0427	Conectar radio
+s0428	Aviso
+s0429	Último error:
+s0430	Idioma
+s0431	Seis idiomas portados uno a uno de APRSLocus; pulsa para cambiar al instante.
+s0432	Material
+s0433	Sin
+s0434	Cristal
+s0435	Mica
+s0436	Cristal total
+s0437	Ajuste
+s0438	Rellenar
+s0439	Ajustar
+s0440	Mosaico
+s0441	Opacidad
+s0442	Baja
+s0443	Media
+s0444	Alta
+s0445	Fondo
+s0446	Elegir imagen…
+s0447	Quitar
+s0448	El material define cuánto se transparentan las tarjetas; elige una imagen de fondo para ver el efecto cristal / mica.
+s0449	Escribir los modificados 
+s0450	 canales a la radio?\n\nSolo estos 
+s0451	 canales; nada más se toca y se relee para comparar.
+s0452	 canales
+s0453	Abierto 
+s0454	 sats
+s0455	
+s0456	#
+s0457	  ·  Digital
+s0458	  ·  Analógico
+s0459	  ·  Ancho
+s0460	   ·   Por añadir
+s0461	Zona 
+s0462	  ·  
+s0463	
+s0464	 canales (máx. 80)
+s0465	 canales  ·  0x
+s0466	Contacto n.º 
+s0467	Grupo RX 
+s0468	 contactos
+s0469	 (máx. 32)
+s0470	Código 
+s0471	  ·  n.º 
+s0472	DTMF n.º 
+s0473	 canal · 0x
+s0474	Modificado n.º 
+s0475	 canal (aún sin escribir en la radio):
+s0476	Entrada nueva pendiente: n.º 
+s0477	 n.º «
+s0478	 · bloque type 3
+s0479	sats · marcados 
+s0480	Escribiendo los 
+s0481	 reordenados; pulsa «Escribir en la radio» para aplicar
+s0482	Borrar n.º 
+s0483	 canal «
+s0484	 
+s0485	 TLE, todos marcados por defecto
+s0486	Máx. 25 sats por escritura, marcados 
+s0487	  — desmarca algunos primero
+s0488	Escribir 
+s0489	 sats de efemérides en la radio?\n\n· Primero guarda el bloque de efemérides antiguo en backup\\\n· Solo los sectores de 4 KB cuyo contenido cambió\n· Relee y compara byte a byte
+s0490	 bytes
+s0491	 entradas · actualizado 
+s0492	 versiones
+s0493	 · última 
+s0494	 · compilado en la nube, sin imagen ya hecha
+s0495	 · zip completo
+s0496	 El fabricante no publica imagen hecha; se genera en la web.\n\n¿Abrir esa página ahora?\n
+s0497	简中
+s0498	繁中
+s0499	日本語
+s0500	Detectados 
+s0501	 puertos serie
+s0502	● Puerto abierto 
+s0503	Radio 
+s0504	Enlace establecido (sin tocar líneas · valor del driver) · primer paquete 
+s0505	) · primer paquete 
+s0506	 · codeplug leído como OpenGD77 (custom data 0x
+s0507	 
+s0508	 
+s0509	 s
+s0510	Leer codeplug 
+s0511	Aviso: solo se leyó 
+s0512	 KB de 800 KB, se cortó a mitad y se analizó lo recibido
+s0513	 
+s0514	 KB: no es OpenGD77 ni el bloque de canales original (cola de página 0x12). Pásame link.log y lo ajusto con las direcciones reales.
+s0515	 canales · página 0x
+s0516	 
+s0517	Leer contactos 
+s0518	Leer grupos RX 
+s0519	 escrito y verificado al releer
+s0520	 fallo al escribir: 
+s0521	La zona nueva usa la ranura 
+s0522	 · registro en 0x
+s0523	El contacto nuevo usa el n.º 
+s0524	 · registro en 0x
+s0525	Grupo RX nuevo usa el n.º 
+s0526	»?\n\nRanura 
+s0527	 ranura: el registro de 176 bytes se pone a 0xFF y su bit a 0, luego se relee.\nLos canales de la zona no se borran; la zona simplemente desaparece.
+s0528	 ranura: el registro de 80 bytes se pone a 0xFF y el contador a 0, luego se relee.\nLos canales que referenciaba no se ven afectados; solo desaparece el grupo.
+s0529	 
+s0530	Efemérides 
+s0531	 bytes)
+s0532	Lectura posterior: la radio ahora tiene 
+s0533	bitmap borrado = 
+s0534	 · registro FF = 
+s0535	Escrito 
+s0536	 
+s0537	  cambiaron de verdad, el resto era idéntico)
+s0538	 no se puede abrir (error 
+s0539	 respondió
+s0540	 sin respuesta
+s0541	 
+s0542	 · error del sistema 
+s0543	Puerto abierto · 
+s0544	 · baudios leídos 
+s0545	RX ← 
+s0546	TX → 
+s0547	Lista de firmware: catalog.json interno · 
+s0548	✔ Lista en línea: 
+s0549	  entradas, obtenidas 
+s0550	 fabricantes (
+s0551	 s)
+s0552	Descargando 
+s0553	 
+s0554	SHA-256 no coincide, se perdieron bytes. Obtenido 
+s0555	 mentre la lista dice 
+s0556	 bytes · SHA-256 
+s0557	 
+s0558	Copia 
+s0559	: área 
+s0560	 desde 
+s0561	Solo se leyó 
+s0562	 bytes; esta vez no se guarda
+s0563	Archivo 
+s0564	 bytes no es múltiplo de 4 KB, no se escribe
+s0565	 bloques
+s0566	 bloques · desde 0x
+s0567	 desde 
+s0568	 -> fallo de escritura rc=
+s0569	 -> excepción 
+s0570	== Inicio de sondeo 
+s0571	Puerto 
+s0572	A5 5A VERSION -> error: 
+s0573	Grabando 
+s0574	handshake del loader OK, escribiendo 
+s0575	 
+s0576	el paquete está vacío
+s0577	no es un paquete de canales (empieza por 
+s0578	la versión del paquete es 
+s0579	, esta app solo admite hasta 
+s0580	el paquete está vacío (sin canales/contactos/zonas)
+s0581	Digital
+s0582	 
+s0583	 no existe, se usa 
+s0584	
+s0585	» no existe en la familia destino, se deja vacío
+s0586	Falta la frecuencia RX/TX, se omite
+s0587	El paquete tiene 
+s0588	 canales, escribibles
+s0589	 canales omitidos, falta frecuencia)
+s0590	Hay 
+s0591	  nombres en chino:
+s0592	Los nombres de RadioFoundry solo admiten Latin-1 y su fuente no tiene glifos chinos: se verán como basura. Usa «Usar número CH»
+s0593	La fuente oficial de OpenDMR no tiene chino (las versiones como dm32-zh sí); si dudas, usa «Usar número CH»
+s0594	  canales: el submodo no existe en la familia destino, se rebajó a FM/DMR
+s0595	 canales referencian contactos que no están en la familia destino; el campo de contacto queda vacío
+s0596	 canales referencian grupos RX que no están en la familia destino; el campo de grupo RX queda vacío
+s0597	Los contactos de la familia destino no se han leído: todos quedarán vacíos (lee los contactos primero y luego importa)
+s0598	Familia destino
+s0599	La radio rechazó leer el área de canales (área CPS 1). Puede que este firmware no permita lecturas CPS.
+s0600	El nombre no puede estar vacío
+s0601	Frecuencia RX incorrecta (en MHz, p. ej. 145.500)
+s0602	Frecuencia TX incorrecta (en MHz, p. ej. 145.500)
+s0603	Tono RX incorrecto (p. ej. 103.5 o D023N; vacío = ninguno)
+s0604	Tono TX incorrecto (p. ej. 103.5 o D023N; vacío = ninguno)
+s0605	La radio rechazó la escritura (sector 0x
+s0606	Ganó la relectura falló: no se puede confirmar la escritura
+s0607	Discrepancia al releer: offset 0x
+s0608	  escrito 
+s0609	, se leyó 
+s0610	Llamada de grupo
+s0611	Llamada privada
+s0612	Llamada general
+s0613	El nombre no puede estar vacío
+s0614	El número debe ser numérico
+s0615	Rango del número 1–16776415
+s0616	La tabla de contactos se cortó en 0x
+s0617	  y se cortó
+s0618	Buscando hueco, la lectura se cortó en 0x
+s0619	Sector del contacto ilegible (0x
+s0620	La radio rechazó escribir el sector de contactos
+s0621	Discrepancia al releer: offset 
+s0622	No se puede leer el bitmap de zonas
+s0623	No se puede leer el sector 0x
+s0624	La radio rechazó escribir el sector 0x
+s0625	No se puede releer el tramo recién escrito
+s0626	No se puede leer la tabla de conteo de grupos RX (flash +0x8D620)
+s0627	Máximo de miembros 
+s0628	Los miembros son números de contacto 1–
+s0629	No se puede leer el área de contactos DTMF (ecu +0x2F88, leído solo 
+s0630	El código no puede estar vacío
+s0631	El código admite 16 dígitos como máximo (ahora 
+s0632	 dígitos)
+s0633	El código solo admite 0-9 A-D * # (el carácter 
+s0634	  es 
+s0635	Una zona admite 80 canales como máximo
+s0636	Los miembros son números de canal 1–1024
+s0637	No se puede leer el área de contactos DTMF
+s0638	No se puede leer la tabla de conteo de grupos RX
+s0639	No se encontraron las páginas settings(0x04) / ids(0x67): el área de datos no sigue el diseño original
+s0640	Este campo original solo admite ASCII (letras, números, espacios); el carácter 
+s0641	 es «
+s0642	Máximo 
+s0643	  caracteres (ahora 
+s0644	)
+s0645	Línea 1 de arranque:
+s0646	Línea 2 de arranque:
+s0647	DMR ID debe ser numérico
+s0648	Rango de DMR ID 1–16776415
+s0649	No hay registro de DMR ID en la página ids, así que no se añade: no sé cómo se rellenan sus otros bytes
+s0650	No se encuentra el registro de DMR ID existente
+s0651	Indicativo:
+s0652	Baja
+s0653	Media
+s0654	Alta
+s0655	Analógico
+s0656	Potencia
+s0657	  Lista de barrido
+s0658	  Grupo RX
+s0659	La potencia solo admite Baja/Media/Alta
+s0660	N.º de lista de barrido 0–31
+s0661	N.º de grupo RX 0–255
+s0662	Comando 0x
+s0663	  estado 
+s0664	  sin respuesta
+s0665	READ_MEM en 0x
+s0666	  devolvió contenido incorrecto (
+s0667	La radio devolvió 
+s0668	(área 
+s0669	, dirección 0x
+s0670	, se pidieron 
+s0671	 bytes): esta área o rango no se puede leer.
+s0672	CPS lectura 0x
+s0673	 Probar 
+s0674	  → llegaron 
+s0675	  bytes, con 
+s0676	  → solo 
+s0677	  bytes (se pedían 
+s0678	 ms → este ajuste no sirve
+s0679	Sector de preparación x1 (0x
+s0680	) devolvió '-', escritura rechazada
+s0681	) sin respuesta
+s0682	Enviar datos x2 (0x
+s0683	) devolvió '-'
+s0684	Preparar/datos/confirmar OK (solo se enviaron 
+s0685	  tramos)
+s0686	Confirmar x3 sin respuesta (se comprueba al releer)
+s0687	Confirmar x3 devolvió '-' (datos no escritos)
+s0688	ms: respuesta 
+s0689	ms sin ninguna respuesta
+s0690	; abortar 
+s0691	tidak ada balasan
+s0692	  error: 
+s0693	Sector de preparación x1 sin respuesta
+s0694	Preparar/datos/confirmar OK
+s0695	Confirmar x3 sin respuesta
+s0696	CRC del sector (0x
+s0697	) incompleto
+s0698	CRC del sector incompleto (0x
+s0699	, recibido 
+s0700	CPS escritura sin respuesta (comando 0x
+s0701	 bytes): este firmware no responde a ese comando
+s0702	Enviar datos x2 sin respuesta (
+s0703	  pasos recibidos 
+s0704	CRC del bloque de cabecera
+s0705	Se esperaba 02 o 04, recibido %02X
+s0706	Bloque n.º 
+s0707	, se esperaba 
+s0708	PTT y SK1 (la tecla lateral bajo PTT)
+s0709	Sin handshake todavía
+s0710	  pasos
+s0711	 s sin respuesta.
+s0712	Confirma que la radio está en modo actualización: apágala, mantén 
+s0713	 y enciende; LED verde y pantalla en negro significa que entró.
+s0714	: la radio respondió 
+s0715	el loader ya hizo handshake en este encendido (
+s0716	), se continúa sin volver a preguntar 0x52
+s0717	loader listo (
+s0718	Continuar falló: 
+s0719	, sondeando de nuevo
+s0720	Cancelado
+s0721	Probar líneas: 
+s0722	, preguntando al loader……
+s0723	el loader acepta estas líneas: 
+s0724	este conjunto no dio 06
+s0725	Conectado: 
+s0726	 (el 0x52 de este encendido ya se usó), se continúa
+s0727	 (pidiendo parámetros al loader)
+s0728	 (listo para recibir la imagen)
+s0729	Esperando al loader, esta ronda usa: 
+s0730	Loader alcanzado: la radio respondió 06
+s0731	 (el 0x52 ya se usó en este encendido)
+s0732	La radio ejecuta firmware (respondió 2D)
+s0733	Sin respuesta de la placa
+s0734	Devolvió bytes basura 
+s0735	Seguimos esperando: 
+s0736	  — sigue: corta la corriente, mantén PTT+SK1 y enciende
+s0737	Tiempo esperado 
+s0738	 s / 
+s0739	Espera detenida
+s0740	Esperando 
+s0741	 s y aún no entra en modo actualización. En orden:
+s0742	① Desconecta la corriente del todo (saca la batería si el mando no apaga) ② Mantén 
+s0743	 ③ enciende y suelta al segundo — LED verde y pantalla totalmente negra es la señal.
+s0744	Además, el loader solo contesta 0x52 una vez por encendido; si ya contestó y no terminó, corta la corriente y repite.
+s0745	La radio funciona normal: su protocolo respondió 2D ('-', rechazo), así que ejecuta firmware y no está en modo actualización.
+s0746	Urutannya: ① corta la corriente del todo ② mantén 
+s0747	 ③ enciende (LED verde, pantalla negra) y usa «Esperar loader».
+s0748	No llegó nada y ninguno de los cuatro sondeos conectó. Dos posibilidades:
+s0749	① No está en modo actualización: corta la corriente y mantén 
+s0750	 y enciende (LED verde, pantalla negra);
+s0751	② El 0x52 de este encendido ya contestó y los pasos siguientes no terminaron: corta la corriente y vuelve a entrar para preguntar de nuevo.
+s0752	Hay bytes basura en la línea (
+s0753	) y el 06 nunca llegó: probablemente la radio aún arranca o la línea es unidireccional.
+s0754	Paso 3 (modelo): la radio se identifica como «
+s0755	», no 
+s0756	Si esa cadena también empieza por BFUV32 es otra variante de la misma serie: dímelo y la añado a la tabla de modelos.
+s0757	Ya hubo handshake antes de este encendido (
+s0758	 loader listo: 
+s0759	Reanudar desde el estado anterior falló (
+s0760	), se pregunta de nuevo
+s0761	El 0x52 de este encendido ya se usó, se continúa en «
+s0762	», modelo 
+s0763	Paso 2 (parámetros): la radio respondió 
+s0764	, se esperaba 4D 01 09.
+s0765	 Modelo=
+s0766	 (no es una cadena de modelo DM-32UV)
+s0767	Paso 7: cabecera enviada, la radio borra el área de aplicación (hasta ~15 s)……
+s0768	 (borrando)
+s0769	Bloque 
+s0770	, reenviando (intento 
+s0771	)
+s0772	02 recibido 
+s0773	  en vez de 43
+s0774	Rechazado (NAK)
+s0775	Devolvió 
+s0776	Paso 8 bloque 
+s0777	  intentos fallidos (
+s0778	). El área de aplicación está borrada y la radio no arranca: entra otra vez en modo actualización y vuelve a grabar.
+s0779	La imagen está vacía
+s0780	Imagen 
+s0781	 bytes no cabe en 0x
+s0782	Los primeros 16 bytes de la imagen están vacíos: no es una aplicación
+s0783	 bytes, 
+s0784	el loader hizo handshake hace un momento (
+s0785	  s antes, 
+s0786	), no se reenvía 0x52 y se escribe directamente
+s0787	loader con handshake (
+s0788	El primer handshake falló (
+s0789	Sekarang menunggu loader: putus daya → tahan 
+s0790	 → enciende (LED verde, pantalla negra); espera hasta 30 s y sigue solo al entrar
+s0791	), empezando a escribir
+s0792	El bloque de cabecera no respondió: puede que la radio se haya apagado justo antes; reconecta el loader y reenvía la cabecera
+s0793	Cancelado (área de aplicación borrada; hay que regrabar para arrancar)
+s0794	Terminado, la radio se está reiniciando
+s0795	(ninguno)
+s0796	El área 9 no respondió
+s0797	Firmware familia OpenDMR\n  versión de estructura 
+s0798	, código de modelo 
+s0799	\n  versión: 
+s0800	\n  compilación: 
+s0801	\n  bits de funciones 0x%04X
+s0802	No se puede leer la cabecera del área de datos personalizada
+s0803	Área de datos personalizada (0x
+s0804	) no es una cabecera OpenGD77 (recibido 
+s0805	  long. 
+s0806	  ← bloque de satélites
+s0807	Familia OpenDMR: los satélites están en el área de datos personalizada en 0x
+s0808	 en la cadena de bloques, leído directo de flash con 'R 1', sin el comando 0x26 de A5 5A.\n
+s0809	  Esta cadena está vacía: este codeplug aún no tiene datos personalizados.\n
+s0810	  en la cadena 
+s0811	 bloques:\n
+s0812	Bloque de satélites en +0x
+s0813	, longitud 
+s0814	  bytes, hasta 
+s0815	  sats (cada entrada 
+s0816	 bytes).
+s0817	Aún no hay bloque de satélites: +0x
+s0818	 tiene espacio libre; el bloque se crea al escribir satélites.
+s0819	Sin bloque de satélites ni espacio libre: el área de datos personalizada está llena.
+s0820	No se puede leer la cabecera del codeplug
+s0821	Cabecera del codeplug no es OpenGD77 (recibido 
+s0822	), este diseño no coincide.
+s0823	Este codeplug no tiene bloque de satélites (type 3).
+s0824	  voz %.5f / %.5f
+s0825	El bloque de satélites está vacío.
+s0826	 radio tiene 
+s0827	 sats:\n
+s0828	), este diseño no coincide
+s0829	No hay satélites que escribir
+s0830	Máx. 25 sats por escritura, aquí hay 
+s0831	No se puede leer el área de datos personalizada (0x
+s0832	 desde, 12 KB)
+s0833	), no se escribe
+s0834	La cadena de bloques se sale de rango; no hay sitio para los satélites
+s0835	El bloque de satélites de la radio es 
+s0836	  bytes, no 
+s0837	; el formato no coincide, no se escribe
+s0838	El área de datos personalizada no admite el bloque de satélites (solo quedan 
+s0839	No se guardó el bloque antiguo de satélites, así que no se escribió:
+s0840	La radio rechazó el sector 0x
+s0841	 al escribir (
+s0842	Falló la relectura tras escribir
+s0843	Discrepancia al releer (offset en bloque 
+s0844	): no desconectes; pulsa otra vez «② Leer satélites actuales de la radio» para comprobar
+s0845	 
+s0846	 sats, bloque en 0x
+s0847	 tocados 
+s0848	  sectores de 4 KB, relectura idéntica byte a byte.
+s0849	No se puede leer el indicativo (0x00E0)
+s0850	No se puede leer el DMR ID (0x00E8)
+s0851	El indicativo admite 8 caracteres como máximo
+s0852	No se puede leer el sector 0x0000 (hay que traerlo tal cual antes de cambiar)
+s0853	Falló la relectura del sector 0x0000
+s0854	Discrepancia al releer: 0x
+s0855	  escrito 
+s0856	  leído 
+s0857	Modo fuera de rango
+s0858	Hay que rellenar las frecuencias RX y TX
+s0859	La potencia es un byte 0–255
+s0860	Squelch 0–21
+s0861	Timeout TX 0–3825 s (pasos de 15 s en el registro)
+s0862	El timeslot solo es 1 o 2
+s0863	N.º de contacto 0–65535
+s0864	N.º APRS 0–255
+s0865	Tono incorrecto (103.5 / D023N / vacío)
+s0866	DMR ID del canal debe ser 1–16776415
+s0867	Frecuencia RX incorrecta (en MHz)
+s0868	Frecuencia TX incorrecta (en MHz)
+s0869	El código de color debe ser 0–15
+s0870	Sector de este canal ilegible: 0x
+s0871	Sector que abarca este canal ilegible: 0x
+s0872	Falló la relectura
+s0873	Falló la relectura tras añadir; el bitmap no se tocó
+s0874	Relectura del alta: byte 
+s0875	  no coincide; el bitmap no se tocó (la entrada aún no existe)
+s0876	El registro se escribió, pero el bitmap de banco 0x
+s0877	) no se pudo leer, así que no se marcó
+s0878	El registro se escribió pero se rechazó el bitmap: la entrada aún no existe
+s0879	El bitmap releído no coincide: la entrada aún no existe
+s0880	Bitmap de banco ilegible (0x
+s0881	), esta entrada no se tocó
+s0882	La radio rechazó escribir el bitmap (0x
+s0883	), el registro no se tocó
+s0884	El bitmap releído no coincide; el registro no se tocó
+s0885	Falló la relectura de esta entrada tras borrar
+s0886	Tras borrar, relectura byte 
+s0887	  no es FF (
+s0888	); no vuelvas a usar este canal
+s0889	Radio aún no identificada
+s0890	No se leyeron canales en esta página
+s0891	Sin leer
+s0892	 canales (
+s0893	 desde)
+s0894	Sin leer nunca
+s0895	JSON 
+s0896	  carácter debería ser '
+s0897	En JSON, '
+s0898	' no coincide
+s0899	Cadena JSON sin cerrar
+s0900	  carácter no reconocido
+s0901	La raíz de la lista no es un objeto
+s0902	La lista no tiene array items
+s0903	La raíz de releases.json no es un objeto
+s0904	releases.json no tiene array releases
+s0905	 releases.json tidak punya 
+s0906	 image
+s0907	La raíz de site.json no es un objeto
+s0908	 site.json tidak punya 
+s0909	site.json no da ruta/tamaño/SHA-256 de la imagen
+s0910	La raíz de la lista de imágenes no es un objeto
+s0911	La lista de imágenes no tiene image.file / size / sha256
+s0912	OpenDMR: no se puede conectar a GitHub, se usa la copia interna (tras cambiar de red pulsa «Obtener en línea otra vez»)
+s0913	WaveX: no se puede conectar a GitHub, se usa la copia interna (tras cambiar de red pulsa «Obtener en línea otra vez»)
+s0914	 Lista en línea no obtenida (
+s0915	), se usa la copia interna por ahora
+s0916	Notas en chino abajo
+s0917	Compatible con OpenDMR
+s0918	Soporte OpenDMR
+s0919	Sitio oficial
+s0920	Invítame a un café
+s0921	No se puede conectar a GitHub (no se reintenta ahora). Cambia a datos móviles o proxy y pulsa «Obtener en línea otra vez»
+s0922	 La descarga se cortó, reintentando 
+s0923	Solo se descargaron 
+s0924	Falló la descarga: 
+s0925	Desempaquetar 
+s0926	 espera 
+s0927	Este zip tiene varios .bin (
+s0928	) y no se sabe cuál grabar.
+s0929	Mira en la página de descargas el archivo de tu modelo, o importa ese bin manualmente.
+s0930	No se encontró .bin en el zip
+s0931	Esta entrada no tiene URL de descarga
+s0932	Tamaño no coincide: la lista dice 
+s0933	  bytes, se descargaron 
+s0934	SHA-256 no coincide: la lista dice 
+s0935	…, real 
+s0936	Verificación correcta
+s0937	El SHA-256 de la página de publicación no coincide con el paquete: 
+s0938	El SHA-256 de la imagen extraída no coincide: 
+s0939	El SHA-256 de la página no coincide con la imagen extraída
+s0940	Desempaquetado completo
+s0941	  longitud de nombre no válida
+s0942	 TLE no tiene 69 bytes por línea
+s0943	La radio devolvió información de satélite desconocida (
+s0944	 Versión del protocolo de satélites del firmware 
+s0945	, requiere ≥5
+s0946	Protocolo de satélites v
+s0947	, capacidad 
+s0948	Gagal leer la lista de satélites
+s0949	Longitud de la lista de satélites incorrecta
+s0950	No se leyó la frecuencia
+s0951	RX %.5f / TX %.5f
+s0952	No hay ninguna marcada: nada que escribir
+s0953	El número de frecuencias no coincide con el de satélites
+s0954	El protocolo de satélites del firmware no cumple (requiere ≥5)
+s0955	Más de 4 sats requiere protocolo v6; esta es v
+s0956	La radio no puede guardar tantos (límite 
+s0957	Datos 
+s0958	  bytes, CRC32 
+s0959	La radio no dio identificador de transacción
+s0960	 bytes no fueron confirmados
+s0961	Confirmado, verificando por relectura……
+s0962	El número de satélites releído es incorrecto
+s0963	NORAD releído no coincide: n.º 
+s0964	El número de frecuencias releído es incorrecto
+s0965	Frecuencia releída no coincide: n.º 
+s0966	Verificado: lista y frecuencias coinciden
+s0967	Valor CRC-16/XMODEM 
+s0968	, se esperaba 31C3
+s0969	Formato del bloque de cabecera incorrecto: [
+s0970	la cabecera son 128 bytes: nombre + longitud decimal
+s0971	Longitud del marco o complemento del número de bloque incorrectos
+s0972	El marco son 1028 bytes; el bloque 256 desborda a 00 FF
+s0973	Escritos 
+s0974	 bytes no coinciden con la imagen original
+s0975	No se recibió el 04 de fin
+s0976	Error del lado de la radio: 
+s0977	Escritura completa de 300 KB: 
+s0978	  bloques, idéntico byte a byte
+s0979	Falló la escritura completa: 
+s0980	Falló la escritura completa de 300 KB: 
+s0981	Los bloques malos no pasaron por el reenvío
+s0982	Reenvío de bloque malo: NAK 
+s0983	  intentos y luego OK
+s0984	Falló el reenvío del bloque malo: 
+s0985	Falló el reenvío del bloque malo
+s0986	Informó éxito aunque la radio no respondió
+s0987	Debe fallar si la radio no responde
+s0988	Radio sin respuesta → indicar modo actualización
+s0989	El aviso sin respuesta no está claro
+s0990	No se detuvo al no coincidir el modelo
+s0991	Debe detenerse si el modelo no coincide
+s0992	Modelo distinto → parar y explicar
+s0993	Nombre demasiado largo: ahora 
+s0994	  bytes, límite 
+s0995	  bytes (este firmware dibuja en UTF-8: 3 bytes por carácter CJK, máx. 
+s0996	  caracteres CJK)
+s0997	  bytes (1 byte por letra latina, 2 por carácter CJK, máx. 
+s0998	0x52 respondido, parámetros sin pedir
+s0999	Parámetros respondidos, modelo sin pedir
+s1000	Modelo identificado, faltan dos pasos antes de recibir la imagen
+s1001	Paso 4 superado
+s1002	Paso 5 superado
+s1003	Listo, esperando la imagen
+s1004	Conexión
+s1005	Acerca de
+s1006	Versión
+s1007	Interfaz
+s1008	Diez paletas y materiales portados de APRSLocus
+s1009	Idioma
+s1010	Autor
+s1011	Serie con jSerialComm; el protocolo es idéntico byte a byte al de la app móvil y cada cambio de interfaz se comprobó con una relectura real.
+s1012	Una vez leído: edita RX/TX en Canales, añade efemérides en Satélites y guarda áreas completas en Copia.
+s1013	Ubicación / APRS
+s1014	Número de reporte APRS (0 = no usar)
+s1015	Talker Alias · TS1
+s1016	Talker Alias · TS2
+s1017	N.º de reporte 
+s1018	Talker Alias
+s1019	Apagado
+s1020	Texto
+s1021	APRS+texto
+s1022	El número de reporte APRS debe ser numérico (0–255, 0 = no usar)
+s1023	Frecuencia (RX / TX)
+s1024	Entrada del catálogo
+s1025	Enlace + tamaño + SHA-256
+s1026	Desde la web
+s1027	Vía de grabación
+s1028	Familia y base
+s1029	Ida y vuelta (nombre CJK / APRS / Alias)
+s1030	Simulación de escritura
+s1034	Entrar en modo actualización (apagar → SK1+PTT → encender)
+s1035	Con la radio encendida (ya trae loader)
+s1036	Grabador web (Chrome/Edge + cable)
+s1038	Esta familia no está en el catálogo
+s1039	Ni enlace ni página
+s1040	 · falta SHA-256
+s1041	No se puede codificar: 
+s1042	La frecuencia no vuelve igual
+s1043	El nombre no vuelve igual (
+s1044	El número APRS no vuelve igual (
+s1045	 , se esperaba 
+s1046	Talker Alias no vuelve igual (
+s1047	El modo no vuelve igual
+s1048	Longitud incorrecta: 
+s1049	Byte 
+s1050	 distinto
+s1051	No llegó la trama final
+s1052	Fallo al escribir: 
+s1053	Este firmware no tiene este campo
+s1054	Simulación de las siete
+s1055	Grabado + funciones propias
+s1056	6 pruebas × 7 familias, sin radio
+s1057	Ejecutar simulación
+s1058	Correctos 
+s1059	 · avisos 
+s1060	 · fallos 
+s1061	Solo capa de protocolo: catálogo, obtención, vía de grabado, familia del codeplug, ida y vuelta, escritura completa. Que la radio arranque requiere una grabación real.
+s1062	No se puede leer el bloque APRS (0x
+s1063	 )
+s1064	APRS solo tiene ranuras 1–8
+s1065	La radio no tiene estación APRS
+s1066	Estaciones APRS leídas: 
+s1067	
+s1068	No se pudieron leer las estaciones APRS: 
+s1069	+ Nueva
+s1070	Estación APRS
+s1071	Nombre
+s1072	SSID
+s1073	Ruta digipeater
+s1074	Símbolo
+s1075	Comentario
+s1076	Frecuencia baliza (MHz, vacío = canal)
+s1077	Posición fija
+s1078	300 baudios
+s1079	Enviar QSY
+s1080	Escuchar
+s1081	Ambigüedad de posición
+s1082	Latitud / Longitud
+s1083	Longitud
+s1084	Editar esta
+s1086	Releer codeplug
+s1087	Elige una estación
+s1088	Elige una a la izquierda; la derecha muestra indicativo, ruta, símbolo, comentario, frecuencia y posición. Editar y crear se hacen aquí. Solo el firmware OpenDMR tiene este bloque.
+s1089	Codeplug sin leer
+s1090	Nombre hasta 8 caracteres
+s1091	Comentario hasta 24 caracteres
+s1093	Frecuencia del canal
+s1094	Directo
+s1095	Sin coordenadas
+s1096	Opciones
+s1097	 (nombre ≤ 8, comentario ≤ 24)
+s1098	El nombre no puede estar vacío
+s1099	Tabla de símbolos
+s1100	DM32Mayhem (SarahRose)
+s1101	Los .bin existentes van a «Grabado manual»; las descargas van a Escritorio\DM32-PC\firmware\
+s1102	Árbol RadioFoundry
+s1103	96 KB · idéntico byte a byte
+s1104	 prueba
+s1105	Prueba de descarga
+s1106	Funciones propias
+s1112	Sin registro en el catálogo
+s1115	 correctos
+s1116	avisos 
+s1117	 comprobaciones
+s1118	Sin catálogo
+s1119	assets/firmware/catalog.json no está en el jar
+s1120	Cada línea es de protocolo o una prueba de descarga; que la radio arranque requiere una grabación real.
+s1121	Informe de simulación
+s1107	Estaciones APRS / almanaque / modos NXDN·P25·YSF editables
+s1108	Alias·SFR editable; NXDN/P25 solo lectura
+s1109	Nombres CJK GB→UTF-8 automático
+s1110	Canales NXDN: solo nombre y frecuencia
+s1111	1.4–1.8 descargables de la página
+s1113	Se compila en la web; la herramienta abre la página
+s1114	Codeplug en 0x700000; grabado vía web

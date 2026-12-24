@@ -1,0 +1,6 @@
+out/
+build/
+dist/
+*.class
+*.bak
+shot_*.png

@@ -1,0 +1,814 @@
+/*
+ * Decompiled with CFR 0.152.
+ */
+import com.dm32.toolbox.I18n;
+import com.dm32.toolbox.Codeplug;
+import com.dm32.toolbox.Cps;
+import com.dm32.toolbox.DebugLink;
+import com.dm32.toolbox.FlashError;
+import com.dm32.toolbox.OpenDmr;
+import com.dm32.toolbox.OpenFw;
+import com.dm32.toolbox.Radio;
+import com.dm32.toolbox.Satellite;
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.OpenOption;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import javax.swing.JOptionPane;
+import javax.swing.SwingUtilities;
+
+class Conn {
+    static volatile boolean running = false;
+
+    Conn() {
+    }
+
+    static void start() {
+        if (running) {
+            return;
+        }
+        if (!Ser.open || Ser.port == null) {
+            Ui.alert(I18n.t("s0010","先在「串口」页选一个口并打开"));
+            return;
+        }
+        running = true;
+        Radio.busy = true;
+        Radio.err = "";
+        Radio.pct = 0;
+        Radio.stage = I18n.t("s0011","探通道");
+        Radio.reset();
+        Ser.log(I18n.t("s0012","开始连电台：先探 0x52 慢通道（原厂固件只开这个，A5 5A 调试口是关着的）"));
+        Ui.paintState();
+        Thread thread = new Thread(() -> {
+            Ser.sniff = false;
+            Link link = new Link(Ser.port);
+            try {
+                List<OpenFw.Ch> list;
+                boolean[][] blArrayArray = new boolean[][]{{true, true}, {false, false}, {true, false}, {false, true}};
+                boolean bl = false;
+                String string = "";
+                Integer n3 = null;
+                try {
+                    n3 = Conn.probe52(link, null);
+                }
+                catch (Throwable throwable) {
+                    // empty catch block
+                }
+                if (n3 != null) {
+                    Ser.log(I18n.t("s0504","通道通了（没动信号线 · 驱动默认）· 头一包 ") + n3 + I18n.t("s0490"," 字节"));
+                    Radio.ver = I18n.t("s0013","原厂固件 · CPS 区 1");
+                    bl = true;
+                }
+                for (boolean[] cand : blArrayArray) {
+                    if (bl) break;
+                    Conn.dtr(cand[0], cand[1]);
+                    try {
+                        Thread.sleep(80L);
+                    }
+                    catch (InterruptedException interruptedException) {
+                        // empty catch block
+                    }
+                    Integer got = Conn.probe52(link, cand);
+                    if (got == null) continue;
+                    Ser.log(I18n.t("s0014","通道通了（DTR=") + cand[0] + " RTS=" + cand[1] + I18n.t("s0505","）· 头一包 ") + got + I18n.t("s0490"," 字节"));
+                    Radio.ver = I18n.t("s0013","原厂固件 · CPS 区 1");
+                    bl = true;
+                    break;
+                }
+                if (!bl) {
+                    for (boolean[] cand : blArrayArray) {
+                        Conn.dtr(cand[0], cand[1]);
+                        try {
+                            link.resetInput();
+                            String ver = new DebugLink(link, 1500).version();
+                            if (ver == null || ver.trim().isEmpty()) continue;
+                            Ser.log(I18n.t("s0015","A5 5A 调试口回话了（DTR=") + cand[0] + " RTS=" + cand[1] + "）：" + ver.trim());
+                            throw new FlashError(I18n.t("s0016","这台是开放固件（版本「") + ver.trim() + I18n.t("s0017","」），码表结构跟原厂不一样。\n这一版先只认原厂码表，开放固件那套是下一步。")).withTag("open");
+                        }
+                        catch (FlashError flashError) {
+                            if ("open".equals(flashError.tag) || String.valueOf(flashError.getMessage()).startsWith("这台是开放固件")) {
+                                throw flashError;
+                            }
+                            string = String.valueOf(flashError.getMessage());
+                        }
+                        catch (Throwable throwable) {
+                            string = String.valueOf(throwable.getMessage());
+                        }
+                    }
+                    throw new FlashError(I18n.t("s0018","两个通道都没通（最后一句：") + string + I18n.t("s0019","）。\n先按这三条查：①电台开着、停在主界面；②线插的是写频口不是耳机口；③原厂 CPS 软件已关掉（同一个口不能被两个程序同时开）。\n细节都在 link.log 里。"));
+                }
+                Radio.stage = I18n.t("s0020","识别固件");
+                Ui.paintState();
+                long t0 = System.currentTimeMillis();
+                long[] lArray = new long[]{0L};
+                String od = null;
+                try {
+                    od = OpenDmr.probe(link);
+                }
+                catch (Throwable throwable) {
+                    // empty catch block
+                }
+                if (od != null) {
+                    Radio.family = "OpenDMR";
+                    Radio.info = od;
+                    Radio.ver = Conn.pickVer(od);
+                    Radio.kind = 1;
+                    Radio.cd = OpenDmr.customBase(0);
+                    Ser.log(I18n.t("s0021","认出开放固件：") + Radio.versionText() + I18n.t("s0506"," · 码表按 OpenGD77 布局（custom data 0x") + Integer.toHexString(Radio.cd) + "）");
+                    Radio.stage = I18n.t("s0022","读信道");
+                    Ui.paintState();
+                    list = OpenFw.list(link, Radio.kind, 0, (n, n2) -> {
+                        long l = System.currentTimeMillis();
+                        if (l - lArray[0] < 150L) {
+                            return;
+                        }
+                        lArray[0] = l;
+                        Radio.pct = n2 <= 0 ? 0 : (int)(100L * (long)n / (long)n2);
+                        Radio.stage = I18n.t("s0507","读信道 ") + n + "/" + n2;
+                        Ui.paintState();
+                    });
+                    Radio.channels = list;
+                    Radio.ready = true;
+                    Radio.at = System.currentTimeMillis();
+                    Radio.pct = 100;
+                    Radio.stage = "";
+                    Ser.log(I18n.t("s0023","读信道完成：") + list.size() + I18n.t("s0508"," 条 · 用时 ") + (System.currentTimeMillis() - t0) / 1000L + I18n.t("s0509"," 秒"));
+                    // APRS 台站（0x1588，8 条 × 64）跟着同一次连接一起读，免得为了它再连一遍
+                    try {
+                        Radio.aprsRaw = OpenFw.readAprs(link);
+                        Radio.aprs = OpenFw.parseAprs(Radio.aprsRaw);
+                        Radio.aprsNote = Radio.aprs.isEmpty() ? I18n.t("s1065","电台里没建 APRS 台站") : "";
+                        Ser.log(I18n.t("s1066","读 APRS 台站：") + Radio.aprs.size() + I18n.t("s1067"," 条"));
+                    }
+                    catch (Throwable throwable) {
+                        Radio.aprsRaw = null;
+                        Radio.aprs = new ArrayList<>();
+                        Radio.aprsNote = String.valueOf(throwable.getMessage());
+                        Ser.log(I18n.t("s1068","APRS 台站没读出来：") + Radio.aprsNote.replace('\n', ' '));
+                    }
+                } else {
+                    Radio.family = I18n.t("s0024","原厂");
+                    Radio.stage = I18n.t("s0025","读码表");
+                    Ui.paintState();
+                    int n4 = 819200;
+                    byte[] byArray = Codeplug.readAll(link, (n, n2) -> {
+                        long l = System.currentTimeMillis();
+                        if (l - lArray[0] < 150L) {
+                            return;
+                        }
+                        lArray[0] = l;
+                        Radio.pct = n2 <= 0 ? 0 : (int)(100L * (long)n / (long)n2);
+                        Radio.stage = I18n.t("s0510","读码表 ") + n / 1024 + "/" + n2 / 1024 + " KB";
+                        Ui.paintState();
+                    });
+                    if (byArray.length < 819200) {
+                        Ser.log(I18n.t("s0511","注意：只读到 ") + byArray.length / 1024 + I18n.t("s0512"," KB（整段 800 KB），中途断了，按读到的那部分解析"));
+                    }
+                    Radio.stage = I18n.t("s0026","解析");
+                    Ui.paintState();
+                    Codeplug.Table table = Codeplug.parse(byArray);
+                    if (table == null) {
+                        throw new FlashError(I18n.t("s0513","读到 ") + byArray.length / 1024 + I18n.t("s0514"," KB，里面既不是 OpenGD77 布局，也没有原厂信道块（页尾 0x12）。把 link.log 给我，我按实测地址补一版。"));
+                    }
+                    Radio.table = table;
+                    Radio.channels = new ArrayList<OpenFw.Ch>();
+                    Radio.ready = true;
+                    Radio.at = System.currentTimeMillis();
+                    Radio.pct = 100;
+                    Radio.stage = "";
+                    Radio.flashKb = byArray.length / 1024;
+                    Ser.log(I18n.t("s0027","读码表完成（原厂）：") + table.channels.size() + I18n.t("s0515"," 条信道 · 页 0x") + Integer.toHexString(table.pageAddr) + I18n.t("s0516"," · 用时 ") + (System.currentTimeMillis() - t0) / 1000L + I18n.t("s0509"," 秒"));
+                }
+            }
+            catch (Throwable throwable) {
+                Radio.err = String.valueOf(throwable.getMessage());
+                Ser.log(I18n.t("s0028","失败：") + Radio.err.replace('\n', ' '));
+            }
+            finally {
+                Ser.sniff = true;
+                Radio.busy = false;
+                running = false;
+                SwingUtilities.invokeLater(Ui::refresh);
+            }
+        }, "dm32-link");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    static String pickVer(String string) {
+        for (String string2 : string.split("\n")) {
+            String string3 = string2.trim();
+            if (!string3.startsWith("版本：")) continue;
+            return string3.substring(3).trim();
+        }
+        return I18n.t("s0029","OpenDMR 系");
+    }
+
+    static void readZones() {
+        if (Radio.busy) {
+            return;
+        }
+        if (!Ser.ensureOpen()) {
+            Ui.alert(I18n.t("s0002","先在「串口」页打开写频线"));
+            return;
+        }
+        Radio.busy = true;
+        Radio.err = "";
+        Radio.stage = I18n.t("s0030","读区域");
+        Ui.paintState();
+        new Thread(() -> {
+            Ser.sniff = false;
+            try {
+                List<Cps.Zone> list = Cps.zones(new Link(Ser.port), Radio.base);
+                Radio.zones = list;
+                Ser.log(I18n.t("s0031","读区域完成：") + list.size() + I18n.t("s0463"," 个"));
+            }
+            catch (Throwable throwable) {
+                Radio.err = String.valueOf(throwable.getMessage());
+                Ser.log(I18n.t("s0032","读区域失败：") + Radio.err.replace('\n', ' '));
+            }
+            finally {
+                Ser.sniff = true;
+                Radio.busy = false;
+                Radio.stage = "";
+                SwingUtilities.invokeLater(Ui::refresh);
+            }
+        }, "dm32-zone").start();
+    }
+
+    static void readContacts() {
+        if (Radio.busy) {
+            return;
+        }
+        if (!Ser.ensureOpen()) {
+            Ui.alert(I18n.t("s0002","先在「串口」页打开写频线"));
+            return;
+        }
+        Radio.busy = true;
+        Radio.err = "";
+        Radio.stage = I18n.t("s0033","读联系人");
+        Ui.paintState();
+        new Thread(() -> {
+            Ser.sniff = false;
+            try {
+                List<Cps.Contact> list = Cps.contacts(new Link(Ser.port), Radio.base, (n, n2) -> {
+                    Radio.stage = I18n.t("s0517","读联系人 ") + n / 1024 + "/" + n2 / 1024 + " KB";
+                    Ui.paintState();
+                });
+                Radio.contacts = list;
+                Ser.log(I18n.t("s0034","读联系人完成：") + list.size() + I18n.t("s0463"," 个"));
+            }
+            catch (Throwable throwable) {
+                Radio.err = String.valueOf(throwable.getMessage());
+                Ser.log(I18n.t("s0035","读联系人失败：") + Radio.err.replace('\n', ' '));
+            }
+            finally {
+                Ser.sniff = true;
+                Radio.busy = false;
+                Radio.stage = "";
+                SwingUtilities.invokeLater(Ui::refresh);
+            }
+        }, "dm32-contact").start();
+    }
+
+    static void readRxLists() {
+        if (Radio.busy) {
+            return;
+        }
+        if (!Ser.ensureOpen()) {
+            Ui.alert(I18n.t("s0002","先在「串口」页打开写频线"));
+            return;
+        }
+        Radio.busy = true;
+        Radio.err = "";
+        Radio.stage = I18n.t("s0036","读接收组");
+        Ui.paintState();
+        new Thread(() -> {
+            Ser.sniff = false;
+            try {
+                List<Cps.RxList> list = Cps.rxLists(new Link(Ser.port), Radio.base, (n, n2) -> {
+                    Radio.stage = I18n.t("s0518","读接收组 ") + n + "/" + n2;
+                    Ui.paintState();
+                });
+                Radio.rxLists = list;
+                Ser.log(I18n.t("s0037","读接收组完成：") + list.size() + I18n.t("s0463"," 个"));
+            }
+            catch (Throwable throwable) {
+                Radio.err = String.valueOf(throwable.getMessage());
+                Ser.log(I18n.t("s0038","读接收组失败：") + Radio.err.replace('\n', ' '));
+            }
+            finally {
+                Ser.sniff = true;
+                Radio.busy = false;
+                Radio.stage = "";
+                SwingUtilities.invokeLater(Ui::refresh);
+            }
+        }, "dm32-rxl").start();
+    }
+
+    static void readDtmf() {
+        if (Radio.busy) {
+            return;
+        }
+        if (!Ser.ensureOpen()) {
+            Ui.alert(I18n.t("s0002","先在「串口」页打开写频线"));
+            return;
+        }
+        Radio.busy = true;
+        Radio.err = "";
+        Radio.stage = I18n.t("s0039","读 DTMF");
+        Ui.paintState();
+        new Thread(() -> {
+            Ser.sniff = false;
+            try {
+                List<Cps.Dtmf> list = Cps.dtmfContacts(new Link(Ser.port), Radio.base);
+                Radio.dtmf = list;
+                Ser.log(I18n.t("s0040","读 DTMF 完成：") + list.size() + I18n.t("s0455"," 条"));
+            }
+            catch (Throwable throwable) {
+                Radio.err = String.valueOf(throwable.getMessage());
+                Ser.log(I18n.t("s0041","读 DTMF 失败：") + Radio.err.replace('\n', ' '));
+            }
+            finally {
+                Ser.sniff = true;
+                Radio.busy = false;
+                Radio.stage = "";
+                SwingUtilities.invokeLater(Ui::refresh);
+            }
+        }, "dm32-dtmf").start();
+    }
+
+    static void saveDtmf(Cps.Dtmf dtmf, String string, String string2) {
+        String string3 = Cps.applyDtmf(dtmf, string, string2);
+        if (string3 != null) {
+            Ui.alert(string3);
+            return;
+        }
+        Conn.writeOne("DTMF「" + dtmf.name + "」", () -> Cps.writeDtmf(new Link(Ser.port), dtmf));
+    }
+
+    static void writeOne(String string, Job job) {
+        if (Radio.busy) {
+            Ui.alert(I18n.t("s0042","正忙，等这一步做完再点"));
+            return;
+        }
+        if (!Ser.ensureOpen()) {
+            Ui.alert(I18n.t("s0002","先在「串口」页打开写频线"));
+            return;
+        }
+        Radio.busy = true;
+        Radio.err = "";
+        Radio.stage = I18n.t("s0043","写入");
+        Ui.paintState();
+        new Thread(() -> {
+            Ser.sniff = false;
+            try {
+                job.run();
+                Ser.log("✔ " + string + I18n.t("s0519"," 已写入，回读核对过"));
+            }
+            catch (Throwable throwable) {
+                Radio.err = String.valueOf(throwable.getMessage());
+                Ser.log("✘ " + string + I18n.t("s0520"," 写失败：") + Radio.err.replace('\n', ' '));
+            }
+            finally {
+                Ser.sniff = true;
+                Radio.busy = false;
+                Radio.stage = "";
+                SwingUtilities.invokeLater(Ui::refresh);
+            }
+        }, "dm32-write1").start();
+    }
+
+    static void saveZone(Cps.Zone zone, String string, int[] nArray) {
+        String string2 = Cps.applyZone(zone, string, nArray);
+        if (string2 != null) {
+            Ui.alert(string2);
+            return;
+        }
+        boolean bl = zone.isNew;
+        Conn.writeOne(I18n.t("s0044","区域「") + zone.name + "」", () -> {
+            Link link = new Link(Ser.port);
+            if (bl) {
+                Cps.addZone(link, Radio.base, zone);
+            } else {
+                Cps.writeZone(link, zone);
+            }
+        });
+    }
+
+    static void saveContact(Cps.Contact contact, String string, String string2, int n, int n2) {
+        String string3 = Cps.applyContact(contact, string, string2, n, n2);
+        if (string3 != null) {
+            Ui.alert(string3);
+            return;
+        }
+        Conn.writeOne(I18n.t("s0045","联系人「") + contact.name + "」", () -> Cps.writeContactRecord(new Link(Ser.port), contact.addr, contact.raw));
+    }
+
+    static void saveRxList(Cps.RxList rxList, String string, int[] nArray) {
+        String string2 = Cps.applyRxList(rxList, string, nArray);
+        if (string2 != null) {
+            Ui.alert(string2);
+            return;
+        }
+        Conn.writeOne(I18n.t("s0046","接收组「") + rxList.name + "」", () -> Cps.writeRxList(new Link(Ser.port), Radio.base, rxList));
+    }
+
+    static void runProbe(String string, Probe probe) {
+        if (Radio.busy) {
+            Ui.alert(I18n.t("s0042","正忙，等这一步做完再点"));
+            return;
+        }
+        if (!Ser.ensureOpen()) {
+            Ui.alert(I18n.t("s0002","先在「串口」页打开写频线"));
+            return;
+        }
+        if (!Radio.ready) {
+            Ui.alert(I18n.t("s0047","先读一次码表：新条目要按当前固件族的基址落"));
+            return;
+        }
+        Radio.busy = true;
+        Radio.err = "";
+        Radio.stage = string;
+        Ui.paintState();
+        new Thread(() -> {
+            Ser.sniff = false;
+            Object[] objectArray = new Object[1];
+            String string2 = null;
+            try {
+                objectArray[0] = probe.run();
+            }
+            catch (Throwable throwable) {
+                string2 = String.valueOf(throwable.getMessage());
+            }
+            finally {
+                Ser.sniff = true;
+                Radio.busy = false;
+                Radio.stage = "";
+            }
+            String string3 = string2;
+            SwingUtilities.invokeLater(() -> {
+                Ui.refresh();
+                if (string3 != null) {
+                    Ser.log("✘ " + string + I18n.t("s0028","失败：") + string3.replace('\n', ' '));
+                    Ui.alert(string3);
+                    return;
+                }
+                if (objectArray[0] instanceof Cps.Zone) {
+                    Ui.editZone((Cps.Zone)objectArray[0]);
+                } else if (objectArray[0] instanceof Cps.Contact) {
+                    Ui.editContact((Cps.Contact)objectArray[0]);
+                } else if (objectArray[0] instanceof Cps.RxList) {
+                    Ui.editRxList((Cps.RxList)objectArray[0]);
+                }
+            });
+        }, "dm32-new").start();
+    }
+
+    static void newZone() {
+        Conn.runProbe(I18n.t("s0048","找空区域"), () -> {
+            int n = Cps.zoneFreeSlot(new Link(Ser.port), Radio.base);
+            if (n < 0) {
+                throw new FlashError(I18n.t("s0049","区域 68 格全满，先删一个再新建"));
+            }
+            Cps.Zone zone = new Cps.Zone();
+            zone.index = n;
+            zone.addr = Radio.base + 32816 + n * 176;
+            zone.raw = new byte[176];
+            Arrays.fill(zone.raw, (byte)-1);
+            zone.channels = new int[0];
+            zone.isNew = true;
+            Ser.log(I18n.t("s0521","新区域用第 ") + (n + 1) + I18n.t("s0522"," 格 · 记录在 0x") + Integer.toHexString(zone.addr));
+            return zone;
+        });
+    }
+
+    static void newContact() {
+        Conn.runProbe(I18n.t("s0050","找空联系人格"), () -> {
+            int n = Cps.contactFreeSlot(new Link(Ser.port), Radio.base);
+            if (n < 0) {
+                throw new FlashError(I18n.t("s0051","联系人表 1024 格全满，先删几个再新建"));
+            }
+            Cps.Contact contact = new Cps.Contact();
+            contact.index = n;
+            contact.addr = Radio.base + 685600 + n * 24;
+            contact.raw = new byte[24];
+            Arrays.fill(contact.raw, (byte)-1);
+            Ser.log(I18n.t("s0523","新联系人用第 ") + (n + 1) + I18n.t("s0524"," 号 · 记录在 0x") + Integer.toHexString(contact.addr));
+            return contact;
+        });
+    }
+
+    static void newRxList() {
+        Conn.runProbe(I18n.t("s0052","找空接收组格"), () -> {
+            int n = Cps.rxListFreeSlot(new Link(Ser.port), Radio.base);
+            if (n < 0) {
+                throw new FlashError(I18n.t("s0053","接收组 76 格全满，先删一个再新建"));
+            }
+            Cps.RxList rxList = new Cps.RxList();
+            rxList.index = n;
+            rxList.addr = Radio.base + 710304 + n * 80;
+            Arrays.fill(rxList.raw, (byte)-1);
+            rxList.contacts = new int[0];
+            rxList.count = 1;
+            Ser.log(I18n.t("s0525","新接收组用第 ") + (n + 1) + I18n.t("s0522"," 格 · 记录在 0x") + Integer.toHexString(rxList.addr));
+            return rxList;
+        });
+    }
+
+    static void deleteZone(Cps.Zone zone) {
+        Object object = zone.name == null || zone.name.trim().isEmpty() ? I18n.t("s0461","区域 ") + (zone.index + 1) : zone.name;
+        int n = JOptionPane.showConfirmDialog(App.INST, I18n.t("s0054","删掉区域「") + (String)object + I18n.t("s0526","」？\n\n第 ") + (zone.index + 1) + I18n.t("s0527"," 格的 176 字节记录整条写 0xFF，位图上这一位置 0，写完回读。\n区里挂的信道本身不会被删，只是电台里不再有这个区。"), I18n.t("s0055","确认删除"), 2);
+        if (n != 0) {
+            return;
+        }
+        Conn.writeOne(I18n.t("s0056","删除区域「") + (String)object + "」", () -> {
+            Cps.deleteZone(new Link(Ser.port), Radio.base, zone);
+            SwingUtilities.invokeLater(() -> {
+                Radio.zones.remove(zone);
+                Ui.refresh();
+            });
+        });
+    }
+
+    static void deleteRxList(Cps.RxList rxList) {
+        Object object = rxList.name == null || rxList.name.isEmpty() ? I18n.t("s0467","接收组 ") + (rxList.index + 1) : rxList.name;
+        int n = JOptionPane.showConfirmDialog(App.INST, I18n.t("s0057","删掉接收组「") + (String)object + I18n.t("s0526","」？\n\n第 ") + (rxList.index + 1) + I18n.t("s0528"," 格的 80 字节记录整条写 0xFF，计数写 0，写完回读。\n被它引用过的信道自己不受影响，只是这个组消失。"), I18n.t("s0055","确认删除"), 2);
+        if (n != 0) {
+            return;
+        }
+        Conn.writeOne(I18n.t("s0058","删除接收组「") + (String)object + "」", () -> {
+            Cps.deleteRxList(new Link(Ser.port), Radio.base, rxList);
+            SwingUtilities.invokeLater(() -> {
+                Radio.rxLists.remove(rxList);
+                Ui.refresh();
+            });
+        });
+    }
+
+    static void deleteContact(Cps.Contact contact) {
+        Object object = contact.name == null || contact.name.isEmpty() ? I18n.t("s0456","第 ") + (contact.index + 1) + I18n.t("s0455"," 条") : contact.name;
+        int n = JOptionPane.showConfirmDialog(App.INST, I18n.t("s0059","删掉联系人「") + (String)object + I18n.t("s0060","」？\n\n整条 24 字节写 0xFF、号码清 0，写完回读确认。删掉就得重填。"), I18n.t("s0055","确认删除"), 2);
+        if (n != 0) {
+            return;
+        }
+        Conn.writeOne(I18n.t("s0061","删除联系人「") + (String)object + "」", () -> {
+            Cps.deleteContactRecord(new Link(Ser.port), contact);
+            SwingUtilities.invokeLater(() -> {
+                Radio.contacts.remove(contact);
+                Ui.refresh();
+            });
+        });
+    }
+
+    static void deleteDtmf(Cps.Dtmf d) {
+        String nm = d.name == null || d.name.isEmpty() ? I18n.t("s0456","第 ") + (d.index + 1) + I18n.t("s0455"," 条") : d.name;
+        int n = JOptionPane.showConfirmDialog(App.INST, I18n.t("s0062","删掉 DTMF「") + nm + I18n.t("s0063","」？\n\n整条 32 字节写 0xFF，写完回读确认。"), I18n.t("s0055","确认删除"), 2);
+        if (n != 0) {
+            return;
+        }
+        Conn.writeOne(I18n.t("s0064","删除 DTMF「") + nm + "」", () -> {
+            Cps.deleteDtmf(new Link(Ser.port), d);
+            SwingUtilities.invokeLater(() -> {
+                Radio.dtmf.remove(d);
+                Ui.refresh();
+            });
+        });
+    }
+
+    static void readSats() {
+        if (Radio.busy) {
+            return;
+        }
+        if (!Ser.open || Ser.port == null) {
+            Ui.alert(I18n.t("s0002","先在「串口」页打开写频线"));
+            return;
+        }
+        Radio.busy = true;
+        Radio.err = "";
+        Radio.stage = I18n.t("s0065","读卫星");
+        Ui.paintState();
+        new Thread(() -> {
+            Ser.sniff = false;
+            try {
+                Link link = new Link(Ser.port);
+                if (!"OpenDMR".equals(Radio.family)) {
+                    String od = OpenDmr.probe(link);
+                    if (od == null) {
+                        throw new FlashError(I18n.t("s0066","这台不是 OpenDMR 系，卫星块的布局对不上"));
+                    }
+                    Radio.family = "OpenDMR";
+                    Radio.info = od;
+                    Radio.ver = Conn.pickVer(od);
+                    Radio.kind = 1;
+                    Radio.cd = OpenDmr.customBase(0);
+                }
+                List<Satellite.InRadio> sats = OpenDmr.satelliteList(link, Radio.cd, (n, n2) -> {
+                    Radio.stage = I18n.t("s0529","读卫星 ") + n + "/" + n2;
+                    Ui.paintState();
+                });
+                Radio.sats = sats;
+                Radio.satNote = sats.isEmpty() ? I18n.t("s0067","电台里没建卫星块") : "";
+                Ser.log(I18n.t("s0068","读卫星完成：") + sats.size() + I18n.t("s0454"," 颗"));
+            }
+            catch (Throwable throwable) {
+                Radio.err = String.valueOf(throwable.getMessage());
+                Ser.log(I18n.t("s0069","读卫星失败：") + Radio.err.replace('\n', ' '));
+            }
+            finally {
+                Ser.sniff = true;
+                Radio.busy = false;
+                Radio.stage = "";
+                SwingUtilities.invokeLater(Ui::refresh);
+            }
+        }, "dm32-sat").start();
+    }
+
+    static int[] freqFor(Satellite.Record record) {
+        for (Satellite.InRadio inRadio : Radio.sats) {
+            if (inRadio.catalogId <= 0 || inRadio.catalogId != record.catalogId || inRadio.rxHz <= 0) continue;
+            return new int[]{inRadio.rxHz, inRadio.txHz, inRadio.toneTenths};
+        }
+        return new int[]{145800000, 145800000, 0};
+    }
+
+    static void writeSats(List<Satellite.Record> list) {
+        Conn.writeOne(I18n.t("s0530","卫星星历 ") + list.size() + I18n.t("s0454"," 颗"), () -> {
+            Link link = new Link(Ser.port);
+            ArrayList<OpenDmr.SatIn> arrayList = new ArrayList<OpenDmr.SatIn>();
+            for (Satellite.Record record : list) {
+                OpenDmr.SatIn satIn = new OpenDmr.SatIn();
+                satIn.name = record.name;
+                satIn.line1 = record.line1;
+                satIn.line2 = record.line2;
+                int[] nArray = Conn.freqFor(record);
+                satIn.rxHz = nArray[0];
+                satIn.txHz = nArray[1];
+                satIn.toneTenths = nArray[2];
+                arrayList.add(satIn);
+            }
+            String string = OpenDmr.writeSatellites(link, Radio.cd, arrayList, (byArray, n) -> {
+                File file = new File(Back.dir(), I18n.t("s0070","卫星旧块_") + Back.stamp() + ".bin");
+                Files.write(file.toPath(), byArray, new OpenOption[0]);
+                Ser.log(I18n.t("s0071","写前存了旧星历块：") + file.getAbsolutePath() + "（" + byArray.length + I18n.t("s0531"," 字节）"));
+            });
+            Ser.log(string);
+            Radio.sats = OpenDmr.satelliteList(link, Radio.cd);
+            Ser.log(I18n.t("s0532","写完回读：电台现在 ") + Radio.sats.size() + I18n.t("s0454"," 颗"));
+        });
+    }
+
+    /** 写一条 APRS 台站：整块重读 → 只改这一条 64 字节 → 扇区级写回并核对。 */
+    static void writeAprs(int slot, OpenFw.Aprs a) {
+        Conn.writeOne(I18n.t("s1070","APRS 台站") + " " + slot, () -> {
+            Link link = new Link(Ser.port);
+            OpenFw.writeAprs(link, slot - 1, a);
+            Radio.aprsRaw = OpenFw.readAprs(link);
+            Radio.aprs = OpenFw.parseAprs(Radio.aprsRaw);
+            Ser.log(I18n.t("s1066","读 APRS 台站：") + Radio.aprs.size() + I18n.t("s1067"," 条"));
+        });
+    }
+
+    static void moveChannel(OpenFw.Ch ch, int n) {
+        int n2 = Radio.channels.indexOf(ch);
+        int n3 = n2 + n;
+        if (n2 < 0 || n3 < 0 || n3 >= Radio.channels.size()) {
+            return;
+        }
+        Collections.swap(Radio.channels, n2, n3);
+        Ui.applyOrder();
+    }
+
+    static void eraseChannel(OpenFw.Ch ch) {
+        Conn.writeOne(I18n.t("s0072","删信道「") + ch.name + "」", () -> {
+            int[] nArray = OpenFw.erase(new Link(Ser.port), ch);
+            Ser.log(I18n.t("s0533","位图清了 = ") + (nArray[0] == 1) + I18n.t("s0534"," · 记录写 FF = ") + (nArray[1] == 1));
+            SwingUtilities.invokeLater(() -> {
+                Radio.channels.remove(ch);
+                Ui.refresh();
+            });
+        });
+    }
+
+    static void writeChannels() {
+        if (Radio.busy) {
+            return;
+        }
+        if (!Ser.ensureOpen()) {
+            Ui.alert(I18n.t("s0002","先在「串口」页打开写频线"));
+            return;
+        }
+        Radio.busy = true;
+        Radio.err = "";
+        Radio.stage = I18n.t("s0073","写回信道");
+        Ui.paintState();
+        new Thread(() -> {
+            Ser.sniff = false;
+            try {
+                Link link = new Link(Ser.port);
+                int n = 0;
+                for (OpenFw.Ch ch : Radio.channels) {
+                    if (!ch.dirty) continue;
+                    ++n;
+                }
+                int n2 = 0;
+                int n3 = 0;
+                for (OpenFw.Ch ch : Radio.channels) {
+                    boolean bl;
+                    if (!ch.dirty) continue;
+                    if (ch.added) {
+                        OpenFw.add(link, ch);
+                        ch.added = false;
+                        bl = true;
+                    } else {
+                        bl = OpenFw.writeIfChanged(link, ch, ch.raw);
+                    }
+                    if (bl) {
+                        ++n3;
+                    }
+                    ch.dirty = false;
+                    Radio.pct = n <= 0 ? 0 : ++n2 * 100 / n;
+                    Radio.stage = I18n.t("s0535","写回 ") + n2 + "/" + n;
+                    Ui.paintState();
+                }
+                Ser.log(I18n.t("s0008","✔ 写回完成：") + n2 + I18n.t("s0536"," 条（其中 ") + n3 + I18n.t("s0537"," 条内容真的变了，其余本来就一样没动）"));
+            }
+            catch (Throwable throwable) {
+                Radio.err = String.valueOf(throwable.getMessage());
+                Ser.log(I18n.t("s0009","✘ 写回失败：") + Radio.err.replace('\n', ' '));
+            }
+            finally {
+                Ser.sniff = true;
+                Radio.busy = false;
+                Radio.stage = "";
+                SwingUtilities.invokeLater(Ui::refresh);
+            }
+        }, "dm32-write").start();
+    }
+
+    static void dtr(boolean bl, boolean bl2) {
+        try {
+            if (bl) {
+                Ser.port.setDTR();
+            } else {
+                Ser.port.clearDTR();
+            }
+        }
+        catch (Throwable throwable) {
+            // empty catch block
+        }
+        try {
+            if (bl2) {
+                Ser.port.setRTS();
+            } else {
+                Ser.port.clearRTS();
+            }
+        }
+        catch (Throwable throwable) {
+            // empty catch block
+        }
+        try {
+            Ser.log(I18n.t("s0074","信号线 → 要 DTR=") + bl + "/RTS=" + bl2 + I18n.t("s0075","，读回 DTR=") + Ser.port.getDTR() + "/RTS=" + Ser.port.getRTS());
+        }
+        catch (Throwable throwable) {
+            // empty catch block
+        }
+    }
+
+    static Integer probe52(Link link, boolean[] blArray) {
+        byte[] byArray;
+        try {
+            link.resetInput();
+            byArray = new DebugLink(link, 1500).cpsRead(9, 0, 64, 1, 900);
+            if (byArray != null && byArray.length > 0) {
+                return byArray.length;
+            }
+        }
+        catch (Throwable throwable) {
+            // empty catch block
+        }
+        try {
+            link.resetInput();
+            byArray = new DebugLink(link, 1500).cpsRead(1, 4096, 32, 1, 900);
+            if (byArray != null && byArray.length > 0) {
+                return byArray.length;
+            }
+        }
+        catch (Throwable throwable) {
+            // empty catch block
+        }
+        return null;
+    }
+
+    static interface Job {
+        public void run() throws Exception;
+    }
+
+    static interface Probe {
+        public Object run() throws Exception;
+    }
+}
+

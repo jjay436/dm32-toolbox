@@ -1,0 +1,1115 @@
+s0001	DM32 Toolbox · PC
+s0002	Open the programming cable on the Serial page first
+s0003	✔ Backup saved:
+s0004	✘ Backup failed:
+s0005	The file is empty
+s0006	Start address must be 4 KB aligned
+s0007	Radio refused to write sector 0x
+s0008	✔ Write-back done:
+s0009	✘ Write-back failed:
+s0010	Pick and open a port on the Serial page first
+s0011	Probing channels
+s0012	Connecting: probing the 0x52 slow channel first (stock firmware only opens this one; the A5 5A debug port stays closed)
+s0013	Stock firmware · CPS block 1
+s0014	Channel open (DTR=
+s0015	The A5 5A debug port answered (DTR=
+s0016	This radio runs open firmware (version "
+s0017	"), and its codeplug layout differs from stock.\nThis build only reads stock codeplugs; open-firmware support is next.
+s0018	Neither channel answered (last reply:
+s0019	).\nCheck these three: ① the radio is on and sitting on the main screen; ② the cable is in the programming jack, not the headphone jack; ③ stock CPS is closed (two programs cannot share one port).\nDetails are in link.log.
+s0020	Identify firmware
+s0021	Open firmware detected:
+s0022	Read channels
+s0023	Channels read:
+s0024	Stock
+s0025	Read codeplug
+s0026	Parse
+s0027	Codeplug read (stock):
+s0028	Failed:
+s0029	OpenDMR family
+s0030	Read zones
+s0031	Zones read:
+s0032	Zone read failed:
+s0033	Read contacts
+s0034	Contacts read:
+s0035	Contact read failed:
+s0036	Read RX groups
+s0037	RX groups read:
+s0038	RX group read failed:
+s0039	Read DTMF
+s0040	DTMF read:
+s0041	DTMF read failed:
+s0042	Busy — wait for the current step to finish
+s0043	Write
+s0044	Zone "
+s0045	Contact "
+s0046	RX group "
+s0047	Read the codeplug first: new entries must go at the current firmware family's base address
+s0048	Find a free zone
+s0049	All 68 zone slots are full — delete one before adding
+s0050	Find a free contact slot
+s0051	All 1024 contact slots are full — delete a few before adding
+s0052	Find a free RX group slot
+s0053	All 76 RX group slots are full — delete one before adding
+s0054	Delete zone "
+s0055	Confirm delete
+s0056	Delete zone "
+s0057	Delete RX group "
+s0058	Delete RX group "
+s0059	Delete contact "
+s0060	"?\n\nAll 24 bytes become 0xFF and the number is cleared, then it reads back to confirm. Once deleted you must retype it.
+s0061	Delete contact "
+s0062	Delete DTMF "
+s0063	"?\n\nAll 32 bytes become 0xFF, then it reads back to confirm.
+s0064	Delete DTMF "
+s0065	Read satellites
+s0066	This is not an OpenDMR-family radio, so the satellite block layout does not match
+s0067	No satellite block on the radio
+s0068	Satellites read:
+s0069	Satellite read failed:
+s0070	satellite_backup_
+s0071	Saved the old almanac block before writing:
+s0072	Delete channel "
+s0073	Write back channels
+s0074	Signal line → want DTR=
+s0075	, read back DTR=
+s0076	Auto-detect found no radio: check the cable, keep the radio on, close stock CPS; or hit "Auto-detect" on the Serial page to retry
+s0077	, click "Open port" now
+s0078	Wait for update mode
+s0079	Flashing: power the radio off, hold SK1 + PTT, power on, and wait for the solid green light (within 90 s)
+s0080	✔ Flash done — the radio will reboot itself
+s0081	✘ Flash failed:
+s0082	RadioFoundry (official installer page)
+s0083	OpenDMR (full release build)
+s0084	DM32 Chinese build (BI1BIF)
+s0085	Others
+s0086	assets/firmware/catalog.json is missing from the jar
+s0087	✘ Failed to read the firmware list:
+s0088	Querying the latest version of all seven (can take over a minute)…
+s0089	✘ Online refresh failed:
+s0090	(still using the built-in list)
+s0091	This vendor has no direct link (web build only) — generate the image on their page first
+s0092	Wrong size:
+s0093	✔ Checksum OK:
+s0094	✔ Saved:
+s0095	✘ Download failed:
+s0096	Serial write failed rc=
+s0097	Auto-detect: this computer has no non-Bluetooth serial port
+s0098	Auto-detect:
+s0099	), skipped
+s0100	No programming cable found: plug it in, keep the radio on, close stock CPS, then try again
+s0101	Auto-open port:
+s0102	Auto-open port failed:
+s0103	Open failed:
+s0104	(2 = device not found / driver not started; 5 = no permission; 32 = held by another program)
+s0105	The port looks fine in Device Manager but the system cannot open it: usually the CH340 driver did not load, or the cable has USB power only. Try another USB port, another cable, and reinstall the CH340 driver if it persists.
+s0106	This port is held by another program: close stock CPS, any serial terminal, or another DM32 window and retry.
+s0107	121 = timed out waiting for the device: this port is virtual (Bluetooth etc.), not a programming cable. Use the Prolific / CH340 port below.
+s0108	Ports visible to this computer:
+s0109	Signal lines: after opening (nothing touched, driver defaults) DTR=
+s0110	Failed to read signal lines:
+s0111	Read interrupted:
+s0112	Open error:
+s0113	Serial port closed
+s0114	Open the serial port first
+s0115	Send failed:
+s0116	(silent)
+s0117	(no reply)
+s0118	Open failed code=
+s0119	Open OK · 115200 8N1
+s0120	Idle listening 1.5s:
+s0121	52 block 9 @0 want 64B
+s0122	52 block 1 @0x1000 want 32B
+s0123	52 block 1 @0 want 16B
+s0124	57 (single byte)
+s0125	52 block 9 slow send (5 ms/byte)
+s0126	== Probe finished ==
+s0127	Default
+s0128	Ocean
+s0129	Forest
+s0130	Midnight
+s0131	Sunset
+s0132	Contrast
+s0133	Graphite
+s0134	Sakura
+s0135	Terminal
+s0136	Amber
+s0137	Channels
+s0138	Zones
+s0139	Contacts
+s0140	RX groups
+s0141	Read the codeplug first
+s0142	Nothing changed. Click a channel on the left, then "Edit this one" on the right to rename it or change frequencies.
+s0143	Confirm write-back
+s0144	Radio
+s0145	Not connected
+s0146	Recognized
+s0147	Awaiting handshake
+s0148	Pending
+s0149	Codeplug
+s0150	Not read
+s0151	Read
+s0152	Cable
+s0153	Open
+s0154	Closed
+s0155	Not open
+s0156	Codeplug is in hand
+s0157	Step 1: connect the radio and read the codeplug
+s0158	Last read:
+s0159	. Last failure:
+s0160	A5 5A frames + CRC16, identical to the mobile DebugLink. Once the codeplug is read, the satellite and backup pages become usable.
+s0161	Reading…
+s0162	Re-read codeplug
+s0163	Connect and read codeplug
+s0164	Available after reading
+s0165	Satellites
+s0166	Almanac & TLE
+s0167	Backup
+s0168	Channel area / custom
+s0169	Firmware
+s0170	Seven mirrors
+s0171	Reading, one moment…
+s0172	No channels yet<br>Click "Re-read codeplug" at the top right
+s0173	(unnamed)
+s0174	+ Add
+s0175	Select a channel
+s0176	No codeplug yet
+s0177	Click a channel on the left; the right pane shows its RX, TX, mode, color code/slot, power/squelch and slot index. Rename, retune and delete at the bottom of the right pane.
+s0178	Click "Re-read codeplug" at the top right to read from the radio. Rows marked * were edited but not written back.
+s0179	RX
+s0180	TX
+s0181	Mode
+s0182	Color code / slot
+s0183	Power / squelch
+s0184	Slot
+s0185	Hit "Edit this one"; changed rows get *; "Write back" only writes those rows.
+s0186	Edit this one
+s0187	Delete
+s0188	Reading…
+s0189	Writing…
+s0190	Write back
+s0191	Channels & contacts
+s0192	No zone table yet<br>Click "Read" above
+s0193	Read
+s0194	+ New
+s0195	Select a zone
+s0196	Click a zone on the left; the right pane lists its channel numbers. "Edit" renames it and changes members; "Delete" zeroes this 176-byte record and clears its bitmap bit.
+s0197	Members
+s0198	Empty zone
+s0199	A zone holds up to 80 channels; creating one picks the first free bitmap slot and sets the bit. Deleting zeroes the 176-byte record and clears the bit — you must rebuild it afterwards.
+s0200	Rename / members
+s0201	Delete this zone
+s0202	Name
+s0203	Members: channel numbers, comma separated (up to 80)
+s0204	Members take numbers only, separated by commas
+s0205	Reading (1024 entries · six passes)…
+s0206	No contact table yet<br>Click "Read" above
+s0207	Select a contact
+s0208	Click a contact on the left; the right pane shows callsign / ID / type / slot. "Edit" changes those fields, "Delete" writes 0xFF over all 24 bytes.
+s0209	Callsign / name
+s0210	ID (DMR ID)
+s0211	Type
+s0212	Slot
+s0213	24 bytes per entry; a first byte of 0xFF means an empty slot. Creating one takes the first empty slot. Deleting writes 0xFF over the whole entry.
+s0214	Unassigned
+s0215	Name / callsign
+s0216	ID (DMR ID, up to 8 digits)
+s0217	No RX group table yet<br>Click "Read" above
+s0218	Select an RX group
+s0219	Click a group on the left; the right pane lists its contact numbers. "Edit" renames it and changes members; "Delete" writes 0xFF and sets the count to 0.
+s0220	Empty group
+s0221	76 entries × 80 bytes, up to 32 contacts each. A channel's RX group number refers to this index; deleting writes 0xFF and zeroes the count.
+s0222	Delete this group
+s0223	Members: contact numbers, comma separated (up to 32)
+s0224	No DTMF table yet<br>Click "Read" above
+s0225	DTMF table
+s0226	Select a DTMF entry
+s0227	Click an entry on the left; the right pane shows name and digits. "Edit" changes both fields; "Delete" writes 0xFF over all 32 bytes.
+s0228	Digits
+s0229	(empty)
+s0230	63 entries × 32 bytes at ecu +0x2F88. Each = 16-byte name + up to 16 digits (0-9 A-D * #).
+s0231	Digits: 0-9 A-D * #, up to 16
+s0232	RX (MHz)
+s0233	TX (MHz)
+s0234	Color code 0–15
+s0235	Power 0–255
+s0236	Power must be a number
+s0237	Slots 1–1024 are all taken
+s0238	New channel
+s0239	"; click "Write back" to commit
+s0240	Almanac block
+s0241	Location
+s0242	Connect to the radio once first
+s0243	Located
+s0244	On radio
+s0245	Read satellites from the radio
+s0246	100 bytes each: name 8 + packed TLE1 12 + packed TLE2 28 + frequencies + APRS. OpenDMR uses OpenGD77's custom-data block chain, not the A5 5A 0x26 path.
+s0247	Almanac to write
+s0248	Parsed
+s0249	No TLE imported
+s0250	Empty
+s0251	To write
+s0252	Import .tle file
+s0253	Paste TLE text
+s0254	The old almanac block is saved to backup\ first; only 4 KB sectors whose content really changed get written, then verified byte by byte. Frequency defaults to the same NORAD satellite on the radio, otherwise 145.800.
+s0255	Satellite list
+s0256	<html><div style='text-align:center;width:300px'><b style='font-size:14px'>No satellite data yet</b><br><br>
+s0257	Click "Read satellites from the radio" on the left
+s0258	Voice
+s0259	Write list
+s0260	No TLE imported yet. Use "Import .tle file" or "Paste TLE text" on the left; parsed satellites are listed here and you tick the ones to write.
+s0261	Satellite almanac
+s0262	Order changed:
+s0263	"?\n\n· First clear that bit in the bank bitmap (verified by read-back)\n· Then write FF over all 56 bytes of this record (verified by read-back)\n· Deletion cannot be undone, but other channel numbers stay put
+s0264	Choose TLE file
+s0265	TLE / Text (*.tle, *.txt)
+s0266	Failed to read file:
+s0267	Paste TLE: name / line 1 / line 2, multiple sets allowed
+s0268	No TLE parsed. Use standard three-line sets: name / line 1 / line 2.
+s0269	Parse failed:
+s0270	Nothing selected
+s0271	Confirm almanac write
+s0272	What to back up
+s0273	Channel area
+s0274	0x00000–0x07FFF · 32 KB (channel table + bitmap + settings)
+s0275	Ready
+s0276	0x20000–0x22FFF · 12 KB (almanac block + settings blocks)
+s0277	Back up channel area (32 KB)
+s0278	Back up custom data (12 KB)
+s0279	Saved to Desktop\DM32-PC\backup\ with a timestamp in the name. Backup is read-only and changes nothing on the radio.
+s0280	Write back from backup
+s0281	No file selected
+s0282	Choose a .bin
+s0283	Choose the backup to restore
+s0284	Choose a file first
+s0285	Write to which address? (4 KB aligned, hex, e.g. 0x0 / 0x20000)
+s0286	Cannot parse address:
+s0287	Confirm writing "
+s0288	" to 0x
+s0289	?\n\nThis overwrites; back up first.
+s0290	Writes happen in whole 4 KB blocks only. Lengths that are not a multiple of 4 KB, or unaligned addresses, are rejected outright.
+s0291	How to restore
+s0292	① Back up first
+s0293	Back up the current content before writing so you can roll back
+s0294	② Pick the .bin and enter the address
+s0295	Channel area uses 0x0, custom data uses 0x20000
+s0296	③ Read it back afterwards
+s0297	Re-read the codeplug on the home page; if it does not match, restore the backup you just made
+s0298	Backup & restore
+s0299	Choose firmware
+s0300	Choose firmware .bin
+s0301	Firmware image (*.bin)
+s0302	App area 0x0300C000–0x03100000 (≈976 KB). Larger images are rejected.
+s0303	Verify after flashing
+s0304	The radio reboots by itself and the version changes. Go home, click "Connect and read codeplug"; if it reads back 77 channels and the version matches, you are done.
+s0305	Read codeplug after flashing
+s0306	Flash
+s0307	① Put the radio in update mode
+s0308	Power off → hold SK1 + PTT → power on → wait for solid green
+s0309	② Click start below
+s0310	The tool waits up to 90 seconds for the loader
+s0311	③ Never cut power
+s0312	Interrupting mid-flash requires the rescue path
+s0313	Flashing…
+s0314	Start flashing
+s0315	Choose a firmware .bin first
+s0316	Confirm flashing "
+s0317	"?\n\n① The tool waits for you to switch the radio into update mode (power off → hold SK1+PTT → power on)\n② Do not cut power or unplug during flashing
+s0318	Confirm flash
+s0319	The loader speaks the same YMODEM dialect as the mobile build: 128-byte header block → 1024-byte data blocks → EOT, with per-block CRC.
+s0320	Pick a firmware vendor
+s0321	List
+s0322	Unreadable:
+s0323	Failed
+s0324	Online
+s0325	Built-in
+s0326	Fetching online…
+s0327	Check latest versions online
+s0328	Images are not pre-downloaded: clicking a row downloads that one. Size and SHA-256 are verified first; a mismatch is discarded and never reaches the flash page.
+s0329	Notes
+s0330	What the seven are
+s0331	HK6B, OpenDMR, Chinese build, NXDN-P25, WaveX, Mayhem
+s0332	Your own file
+s0333	If you already have a .bin, pick it on the previous tab instead
+s0334	Archive location
+s0335	Desktop\DM32-PC\firmware\
+s0336	RadioFoundry and DM32Mayhem only flash from their web pages — no ready-made image; OpenDMR language packs also live on a web repo. The other six have direct links.
+s0337	All vendors
+s0338	Manual flash
+s0339	Version
+s0340	This vendor has no entries yet
+s0341	Web page
+s0342	Download
+s0343	Click a row to choose "Download and flash" or "Download only". Before flashing, power the radio off → hold SK1+PTT → power on and wait for the solid green light.
+s0344	This vendor's images
+s0345	Nothing downloaded locally yet
+s0346	Downloaded images are listed here and can be flashed directly
+s0347	Archive folder:
+s0348	Open page
+s0349	Download and flash
+s0350	Download only
+s0351	Cancel
+s0352	\n\nSize and SHA-256 are verified after download; a mismatch is discarded.
+s0353	Get this version
+s0354	This entry has no web page
+s0355	Cannot open the browser:
+s0356	\n\nURL:
+s0357	—— Offline self-test (no serial port) ——
+s0358	✘ The self-test itself crashed:
+s0359	✔ All 7 self-test items passed
+s0360	✘ Some self-test items failed, see the ✘ marks above
+s0361	\n\n—— All 7 passed; the tool itself is fine ——
+s0362	\n\n—— Some items failed; send me this block ——
+s0363	Self-test passed
+s0364	Self-test has failures
+s0365	Connection & serial
+s0366	Not recognized
+s0367	Open port and link
+s0368	Pick a port, open or close it, watch raw bytes here; the two status pills in the top bar also lead here.
+s0369	Appearance
+s0370	Current:
+s0371	 · Ten palettes ported item by item from APRSLocus; click to switch instantly.
+s0372	Display design
+s0373	Radius
+s0374	Follow
+s0375	Density
+s0376	Compact
+s0377	Normal
+s0378	Comfortable
+s0379	Font size
+s0380	Small
+s0381	Large
+s0382	Radius drives cards and buttons, density drives padding and row height, font size scales all text; all default to the theme.
+s0383	Offline self-test
+s0384	No serial port needed: a mock loader runs the whole write path (CRC, header block, data frames, bad-block retry, model check). All 7 passing means the writer and protocol layer are sound.
+s0385	Run the self-test
+s0386	Radio info
+s0387	Loaded
+s0388	Not connected yet. Go home and click "Connect and read codeplug".
+s0389	Log
+s0390	Export as .log
+s0391	Exported:
+s0392	Export failed:
+s0393	Every connect, read, write and error is logged line by line to Desktop DM32-PC\link.log.
+s0394	Not supported yet
+s0395	Boot logo / wallpaper need the 0x29 command, which current OpenDMR firmware closed (it answers 2D). Only RadioFoundry-family firmware can change it.
+s0396	Settings
+s0397	Home
+s0398	Port & link
+s0399	No serial port detected (cable plugged in?)
+s0400	(no serial port found)
+s0401	Open port
+s0402	Close
+s0403	Auto-detect
+s0404	Detecting…
+s0405	Auto-detect: probes every port with 0x52, takes a few seconds
+s0406	DM32 is 115200 8N1. Programming cables are usually PL2303 / CH340 on COM7 or COM3; close other serial tools before opening.
+s0407	Traffic log
+s0408	Send
+s0409	Sending AT + Enter usually gets an answer; an answer means the cable works. Codeplug transfers use automatic handshaking, no manual typing needed.
+s0410	 is not ported to the PC build yet</b><br><br>
+s0411	Porting order
+s0412	1 · Serial channel
+s0413	Port pick, open/close, raw bytes: done
+s0414	Try it
+s0415	2 · Handshake & identification
+s0416	Mirrors the mobile Loader probe frames
+s0417	Phase 2
+s0418	3 · Codeplug, flashing, satellites
+s0419	Protocol layer ported from Java
+s0420	Phase 3
+s0421	Toolbox · PC 0.21
+s0422	<html>v0.21 · BD7MSL</html>
+s0423	● Cable not connected
+s0424	Radio: waiting for handshake
+s0425	Radio not identified
+s0426	Reading…
+s0427	Connect radio
+s0428	Notice
+s0429	Last failure:
+s0430	Language
+s0431	Six languages ported item by item from APRSLocus; click to switch instantly.
+s0432	Material
+s0433	Off
+s0434	Glass
+s0435	Mica
+s0436	Full glass
+s0437	Fit
+s0438	Cover
+s0439	Contain
+s0440	Tile
+s0441	Opacity
+s0442	Low
+s0443	Mid
+s0444	High
+s0445	Background
+s0446	Choose image…
+s0447	Clear
+s0448	Material sets how much cards show through; pick a background image to see the frosted glass / mica effect.
+s0449	Write modified 
+s0450	 ch back to the radio?\n\nOnly these 
+s0451	 ch; nothing else is touched, then read back and verify.
+s0452	 channels
+s0453	Open 
+s0454	 sats
+s0455	 ch
+s0456	#
+s0457	  ·  Digital
+s0458	  ·  Analog
+s0459	  ·  Wide
+s0460	   ·   To add
+s0461	Zone 
+s0462	  ·  
+s0463	
+s0464	 ch (max 80)
+s0465	 ch  ·  0x
+s0466	Contact #
+s0467	RX group 
+s0468	 contacts
+s0469	 (max 32)
+s0470	Code 
+s0471	  ·  #
+s0472	DTMF #
+s0473	 ch · 0x
+s0474	Changed #
+s0475	 ch (not written to the radio yet):
+s0476	New entry pending write: #
+s0477	 「
+s0478	 · type 3 block
+s0479	 sats · picked 
+s0480	Writing the selected 
+s0481	 reordered; click “Write back to the radio” to apply
+s0482	Delete #
+s0483	 ch «
+s0484	Parsed 
+s0485	 TLEs, all picked by default
+s0486	Max 25 sats per write, picked 
+s0487	  — untick some first
+s0488	Write 
+s0489	 sats of ephemeris into the radio?\n\n· First save the radio's old ephemeris block into backup\\\n· Only the 4 KB sectors whose content really changed\n· Read back and compare byte by byte
+s0490	 bytes
+s0491	 entries · updated 
+s0492	 versions
+s0493	 · latest 
+s0494	 · built in the cloud, no prebuilt image
+s0495	 · full zip
+s0496	 The vendor ships no prebuilt image; it is generated on the web page.\n\nOpen that page now?\n
+s0497	简中
+s0498	繁中
+s0499	日本語
+s0500	Found 
+s0501	 serial ports
+s0502	● Port open 
+s0503	Radio 
+s0504	Link up (no line toggling · driver default) · first packet 
+s0505	) · first packet 
+s0506	 · codeplug parsed as OpenGD77 (custom data 0x
+s0507	Read 
+s0508	 channels · took 
+s0509	 s
+s0510	Read codeplug 
+s0511	Note: only read 
+s0512	 KB of 800 KB, link dropped mid-way, parsed what arrived
+s0513	Read 
+s0514	 KB: neither OpenGD77 layout nor the stock channel block (page tail 0x12). Send me link.log and I will map the real addresses.
+s0515	 channels · page 0x
+s0516	 · took 
+s0517	Read contacts 
+s0518	Read RX groups 
+s0519	 written, verified by read-back
+s0520	 write failed: 
+s0521	New zone takes slot 
+s0522	 · record at 0x
+s0523	New contact takes #
+s0524	 · record at 0x
+s0525	New RX group takes #
+s0526	”?\n\nSlot 
+s0527	 slot's 176-byte record is set to 0xFF and its bitmap bit to 0, then read back.\nChannels inside are not deleted; the zone just disappears.
+s0528	 slot's 80-byte record is set to 0xFF and its count to 0, then read back.\nChannels it referenced are unaffected; only the group disappears.
+s0529	Read 
+s0530	Ephemeris 
+s0531	 bytes)
+s0532	Read back: the radio now has 
+s0533	bitmap cleared = 
+s0534	 · record FF = 
+s0535	Wrote back 
+s0536	 ch (of which 
+s0537	 really changed, the rest were identical)
+s0538	 cannot open (error 
+s0539	 replied
+s0540	 no response
+s0541	 error 
+s0542	 · system error 
+s0543	Port open · 
+s0544	 · baud read back 
+s0545	RX ← 
+s0546	TX → 
+s0547	Firmware list: built-in catalog.json · 
+s0548	✔ Online list: 
+s0549	 entries, fetched 
+s0550	 vendors (
+s0551	 s)
+s0552	Downloading 
+s0553	 bytes, the list says 
+s0554	SHA-256 mismatch, bytes were lost. Got 
+s0555	, the list says 
+s0556	 bytes · SHA-256 
+s0557	Unpacked 
+s0558	Backup 
+s0559	: area 
+s0560	 from 
+s0561	Read only 
+s0562	 bytes, nothing was saved this time
+s0563	File 
+s0564	 bytes is not a multiple of 4 KB, refusing to write
+s0565	 blocks
+s0566	 blocks · from 0x
+s0567	 on 
+s0568	 -> write failed rc=
+s0569	 -> error 
+s0570	== Probe start 
+s0571	Port 
+s0572	A5 5A VERSION -> error: 
+s0573	Flashing 
+s0574	loader handshake OK, writing 
+s0575	✔ Auto-selected 
+s0576	the package is empty
+s0577	not a channel pack (starts with 
+s0578	pack version is 
+s0579	, this app only supports up to 
+s0580	pack is empty (no channels/contacts/zones)
+s0581	Digital
+s0582	 in
+s0583	 missing, using 
+s0584	
+s0585	” is not in the target family, cleared
+s0586	RX/TX frequency missing, skipped
+s0587	Pack has 
+s0588	 channels, writable
+s0589	 ch skipped, frequency missing)
+s0590	With 
+s0591	 names are in Chinese: 
+s0592	RadioFoundry names are Latin-1 only; its font has no Chinese glyphs, so they show as garbage — use “Use CH number” instead
+s0593	OpenDMR's stock font has no Chinese (localized builds like dm32-zh can show it); if unsure, use “Use CH number”
+s0594	 ch: sub-mode missing in the target family, fell back to FM/DMR
+s0595	 ch reference contacts that are missing in the target family; the contact field stays empty
+s0596	 ch reference RX groups missing in the target family; the RX group field stays empty
+s0597	Contacts not read from the target family yet: every contact must stay empty (read contacts once first, then import)
+s0598	Target family
+s0599	The radio refused to read the channel area (CPS area 1). This firmware may not expose CPS reads.
+s0600	Name cannot be empty
+s0601	Bad RX frequency (use MHz, e.g. 145.500)
+s0602	Bad TX frequency (use MHz, e.g. 145.500)
+s0603	Bad RX tone (e.g. 103.5 or D023N; leave empty for none)
+s0604	Bad TX tone (e.g. 103.5 or D023N; leave empty for none)
+s0605	The radio rejected the write (sector 0x
+s0606	Read-back failed, cannot confirm the write
+s0607	Read-back mismatch: offset 0x
+s0608	wrote 
+s0609	, read back 
+s0610	Group call
+s0611	Private call
+s0612	All call
+s0613	Name cannot be empty
+s0614	Number must be numeric
+s0615	Number range 1–16776415
+s0616	Contact table read stopped at 0x
+s0617	 and then dropped
+s0618	Reading for a free slot stopped at 0x
+s0619	Cannot read the contact's sector (0x
+s0620	The radio refused to write the contact sector
+s0621	Read-back mismatch: offset 
+s0622	Cannot read the zone bitmap
+s0623	Cannot read sector 0x
+s0624	The radio refused to write sector 0x
+s0625	Cannot read back the range just written
+s0626	Cannot read the RX group count table (flash +0x8D620)
+s0627	At most 
+s0628	Members must be contact numbers 1–
+s0629	Cannot read the DTMF contact area (ecu +0x2F88, read only 
+s0630	Code cannot be empty
+s0631	Code is at most 16 digits (now 
+s0632	 digits)
+s0633	Code allows only 0-9 A-D * # (digit 
+s0634	  is 
+s0635	A zone holds at most 80 channels
+s0636	Members must be channel numbers 1–1024
+s0637	Cannot read the DTMF contact area
+s0638	Cannot read the RX group count table
+s0639	Pages settings(0x04) / ids(0x67) not found: this radio's data area is not the stock layout
+s0640	The stock field is ASCII only (letters, digits, spaces); character 
+s0641	 is “
+s0642	At most 
+s0643	 characters (now 
+s0644	)
+s0645	Boot line 1:
+s0646	Boot line 2:
+s0647	DMR ID must be numeric
+s0648	DMR ID range 1–16776415
+s0649	There is no existing DMR ID record on the ids page, so skipping: I don't know how the other bytes of that record are filled
+s0650	Cannot find the existing DMR ID record
+s0651	Callsign:
+s0652	Low
+s0653	Mid
+s0654	High
+s0655	Analog
+s0656	Power
+s0657	  Scan list
+s0658	  RX group
+s0659	Power level is only Low/Mid/High
+s0660	Scan list 0–31
+s0661	RX group number 0–255
+s0662	Command 0x
+s0663	 status 
+s0664	 no response
+s0665	READ_MEM at 0x
+s0666	  returned bad content (
+s0667	Radio returned 
+s0668	 (area 
+s0669	, address 0x
+s0670	, wanted 
+s0671	 bytes): this area or range is not readable.
+s0672	CPS read 0x
+s0673	Try 
+s0674	  → got 
+s0675	 bytes, using 
+s0676	  → only 
+s0677	 bytes (wanted 
+s0678	 ms → this setting fails
+s0679	Prepare sector x1 (0x
+s0680	) returned '-', write refused
+s0681	) gave no answer
+s0682	Send data x2 (0x
+s0683	) returned '-'
+s0684	Prepare/data/commit all OK (sent only 
+s0685	 ranges)
+s0686	Commit x3 silent (verified by read-back)
+s0687	Commit x3 returned '-' (data not written)
+s0688	ms: got 
+s0689	ms with no reply at all
+s0690	; abort 
+s0691	no reply
+s0692	 error: 
+s0693	Prepare sector x1 silent
+s0694	Prepare/data/commit all OK
+s0695	Commit x3 silent
+s0696	Sector CRC (0x
+s0697	) incomplete
+s0698	Sector CRC incomplete (0x
+s0699	, got 
+s0700	CPS write got no response (command 0x
+s0701	 bytes): this firmware does not answer that command
+s0702	Send data x2 got no response (
+s0703	  steps got 
+s0704	Header block CRC
+s0705	Expected 02 or 04, got %02X
+s0706	Block no. 
+s0707	, expected 
+s0708	PTT and SK1 (the side key below PTT)
+s0709	Not handshaken yet
+s0710	 steps
+s0711	 s with no response.
+s0712	Make sure the radio is in update mode: power off, hold 
+s0713	, then power on; a green LED with a blank screen means it is in.
+s0714	: the radio replied 
+s0715	loader already handshook on this power-up (
+s0716	), continuing without asking 0x52 again
+s0717	loader ready (
+s0718	Continuing failed: 
+s0719	, probing again
+s0720	Cancelled
+s0721	Try signal lines: 
+s0722	, asking the loader……
+s0723	loader accepts these signal lines: 
+s0724	no 06 on this set
+s0725	Connected: 
+s0726	 (this power-up's 0x52 was already used), continuing
+s0727	 (asking loader parameters)
+s0728	 (ready to receive the image)
+s0729	Waiting for loader, this round uses: 
+s0730	Loader reached: the radio answered 06
+s0731	 (0x52 already used on this power-up)
+s0732	The radio is running firmware (answered 2D)
+s0733	No reply from the board
+s0734	Returned garbage bytes 
+s0735	Still waiting: 
+s0736	  — go on: cut power now, hold PTT+SK1, then power on
+s0737	Waited 
+s0738	 s / 
+s0739	Stopped waiting
+s0740	Waited 
+s0741	 s and still not in update mode. In order: 
+s0742	① Cut power completely (pull the battery if the knob won't) ② Hold 
+s0743	 ③ power on, release after 1 s — green LED and a fully black screen means it is in.
+s0744	Also, the loader answers 0x52 only once per power-up; if it already answered and the flow did not finish, just cut power and start again.
+s0745	The radio is running normally: its serial protocol answered 2D ('-', refused), so it is running firmware, not in update mode.
+s0746	In order: ① cut power completely ② hold 
+s0747	 ③ power on (green LED, black screen), then use “Wait for loader”.
+s0748	Nothing came back at all and none of the four probes connected. Two possibilities:
+s0749	① Not in update mode — cut power completely, hold 
+s0750	 then power on (green LED, black screen);
+s0751	② This power-up's 0x52 already answered and the later steps did not finish — cut power and re-enter to ask again.
+s0752	There is garbage on the line (
+s0753	) and 06 never came: most likely the radio is still booting, or the line is one-way only.
+s0754	Step 3 (model): the radio identifies as “
+s0755	”, not 
+s0756	If that string also starts with BFUV32 it is a different variant of the same series — tell me and I will add it to the model table.
+s0757	Handshook before this power-up (
+s0758	 loader ready: 
+s0759	Resuming from the old state failed (
+s0760	), asking again
+s0761	This power-up's 0x52 was already used, continuing from “
+s0762	”, model 
+s0763	Step 2 (parameters): the radio replied 
+s0764	, expected 4D 01 09.
+s0765	 Model=
+s0766	 (not a DM-32UV model string)
+s0767	Step 7: header sent, the radio is erasing the app area (up to ~15 s)……
+s0768	 (erasing)
+s0769	Block 
+s0770	 resending (attempt 
+s0771	)
+s0772	02 got 
+s0773	 instead of 43
+s0774	Rejected (NAK)
+s0775	Returned 
+s0776	Step 8 block 
+s0777	  attempts failed (
+s0778	). The app area is erased and the radio will not boot — re-enter update mode and flash again.
+s0779	Image is empty
+s0780	Image 
+s0781	 bytes does not fit into 0x
+s0782	The first 16 bytes of the image are blank; this is not an application
+s0783	 bytes, 
+s0784	loader handshook just now (
+s0785	  s ago, 
+s0786	), so 0x52 is not sent again; writing starts now
+s0787	loader handshaken (
+s0788	First handshake failed (
+s0789	Now waiting for the loader: cut power → hold 
+s0790	 → power on (green LED, black screen); wait up to 30 s, it continues automatically once in
+s0791	), starting to write
+s0792	No reply to the header block — the radio may have just lost power; reconnect the loader and send the header again
+s0793	Cancelled (app area erased; reflash to boot)
+s0794	Done, the radio is restarting
+s0795	(none)
+s0796	Area 9 did not answer
+s0797	OpenDMR-family firmware\n  structure version 
+s0798	, model code 
+s0799	\n  version: 
+s0800	\n  build: 
+s0801	\n  feature bits 0x%04X
+s0802	Cannot read the custom data area header
+s0803	Custom data area (0x
+s0804	) is not an OpenGD77 header (got 
+s0805	  len 
+s0806	  ← sat block
+s0807	OpenDMR family: satellites live in the custom data area at 0x
+s0808	 block chain, read straight from flash with 'R 1', not via the A5 5A 0x26 command.\n
+s0809	  This chain is empty: this codeplug has no custom data yet.\n
+s0810	  on the chain 
+s0811	 blocks:\n
+s0812	Sat block at +0x
+s0813	, length 
+s0814	 bytes, up to 
+s0815	  sats (one entry 
+s0816	 bytes).
+s0817	No sat block yet: +0x
+s0818	 has free space; the block is created when writing satellites.
+s0819	No sat block and no free space: the custom data area is full.
+s0820	Cannot read the codeplug header
+s0821	Codeplug header is not OpenGD77 (got 
+s0822	), this layout does not match.
+s0823	This codeplug has no sat block (type 3).
+s0824	  voice %.5f / %.5f
+s0825	The sat block is empty.
+s0826	The radio has 
+s0827	 sats:\n
+s0828	), this layout does not match
+s0829	No satellites to write
+s0830	At most 25 sats per write, here 
+s0831	Cannot read the custom data area (0x
+s0832	 on, 12 KB)
+s0833	), refusing to write
+s0834	Block chain out of range; no room for satellites
+s0835	The radio's sat block is 
+s0836	 bytes, not 
+s0837	; the format does not match, not writing
+s0838	The custom data area cannot hold the sat block (only 
+s0839	The old sat block was not saved, so nothing was written:
+s0840	The radio rejected sector 0x
+s0841	  write (
+s0842	Read-back after writing failed
+s0843	Read-back mismatch (block offset 
+s0844	): do not unplug; click “② Read the radio's current satellites” again to check
+s0845	Wrote 
+s0846	 sats, block at 0x
+s0847	 touched 
+s0848	 4 KB sectors, read-back identical byte by byte.
+s0849	Cannot read the callsign (0x00E0)
+s0850	Cannot read the DMR ID (0x00E8)
+s0851	Callsign is at most 8 characters
+s0852	Cannot read sector 0x0000 (it must be fetched as-is before changes)
+s0853	Read-back of sector 0x0000 failed
+s0854	Read-back mismatch: 0x
+s0855	 wrote 
+s0856	 read 
+s0857	Mode out of range
+s0858	Both RX and TX frequencies are required
+s0859	Power is a 0–255 byte
+s0860	Squelch 0–21
+s0861	TX timeout 0–3825 s (15 s steps in the record)
+s0862	Timeslot is only 1 or 2
+s0863	Contact number 0–65535
+s0864	APRS number 0–255
+s0865	Bad tone (103.5 / D023N / empty)
+s0866	Channel DMR ID must be 1–16776415
+s0867	Bad RX frequency (use MHz)
+s0868	Bad TX frequency (use MHz)
+s0869	Color code must be 0–15
+s0870	Cannot read the sector holding this channel: 0x
+s0871	Cannot read the sector this channel spans into: 0x
+s0872	Read-back failed
+s0873	Read-back of the new entry failed; the bitmap was not changed
+s0874	New entry read-back: byte 
+s0875	  mismatched; the bitmap was not changed (the entry does not exist yet)
+s0876	The record was written, but bank bitmap 0x
+s0877	) could not be read, so the bit was not set
+s0878	The record was written but the bitmap write was refused; the entry does not exist yet
+s0879	Bitmap read-back mismatch; the entry does not exist yet
+s0880	Bank bitmap unreadable (0x
+s0881	), nothing changed for this entry
+s0882	The radio refused the bitmap write (0x
+s0883	), the record was not changed
+s0884	Bitmap read-back mismatch; the record was not changed
+s0885	Read-back of this entry after delete failed
+s0886	After delete, read-back byte 
+s0887	  is not FF (
+s0888	); do not use this channel again
+s0889	Radio not identified yet
+s0890	No channels read on this page
+s0891	Not read yet
+s0892	  ch (
+s0893	 on)
+s0894	Never read
+s0895	JSON 
+s0896	  char should be '
+s0897	In JSON, '
+s0898	' does not match
+s0899	Unterminated JSON string
+s0900	  character not understood
+s0901	The list's root is not an object
+s0902	The list has no items array
+s0903	releases.json root is not an object
+s0904	releases.json has no releases array
+s0905	releases.json has no 
+s0906	 image
+s0907	site.json root is not an object
+s0908	site.json has no 
+s0909	site.json lacks image path/size/SHA-256
+s0910	Image list root is not an object
+s0911	Image list lacks image.file / size / sha256
+s0912	OpenDMR: cannot reach GitHub, using the built-in copy (after changing networks click “Fetch online again” for the latest)
+s0913	WaveX: cannot reach GitHub, using the built-in copy (after changing networks click “Fetch online again” for the latest)
+s0914	 Online list not fetched (
+s0915	), using the built-in copy for now
+s0916	Chinese notes below
+s0917	Supports OpenDMR
+s0918	OpenDMR support
+s0919	Official site
+s0920	Buy me a coffee
+s0921	GitHub unreachable (not retried immediately). Switch to mobile data or a proxy, then click “Fetch online again”
+s0922	Download broke mid-way, retrying 
+s0923	Only got 
+s0924	Download failed: 
+s0925	Unpack 
+s0926	 wait 
+s0927	This zip has several .bin files (
+s0928	), so it is unclear which one to flash.
+s0929	Check the download page for the file matching your model, or import that bin manually.
+s0930	No .bin found in the zip
+s0931	This entry has no download URL
+s0932	Size mismatch: list says 
+s0933	 bytes, got 
+s0934	SHA-256 mismatch: list says 
+s0935	…, actual 
+s0936	Checksum OK
+s0937	The release page SHA-256 does not match the whole package: 
+s0938	Extracted image SHA-256 mismatch: 
+s0939	The release page SHA-256 does not match the extracted image
+s0940	Unpack complete
+s0941	  name length invalid
+s0942	 TLE is not 69 bytes per line
+s0943	The radio returned unrecognized satellite info (
+s0944	Firmware satellite protocol version 
+s0945	, needs ≥5
+s0946	Satellite protocol v
+s0947	, capacity 
+s0948	Failed to read the satellite list
+s0949	Satellite list length is wrong
+s0950	Frequency not read
+s0951	RX %.5f / TX %.5f
+s0952	Nothing ticked, nothing to write
+s0953	Frequency entry count does not match satellite count
+s0954	Firmware satellite protocol too old (needs ≥5)
+s0955	More than 4 sats needs protocol v6; this one is v
+s0956	The radio cannot store that many (limit 
+s0957	Data 
+s0958	  bytes, CRC32 
+s0959	The radio gave no transaction id
+s0960	 bytes were not acknowledged
+s0961	Committed, verifying by read-back……
+s0962	Read-back satellite count is wrong
+s0963	Read-back NORAD mismatch: #
+s0964	Read-back frequency count is wrong
+s0965	Read-back frequency mismatch: #
+s0966	Verified: list and frequencies match
+s0967	CRC-16/XMODEM value 
+s0968	, expected 31C3
+s0969	Header block format wrong: [
+s0970	header is 128 bytes: file name + decimal length
+s0971	Data frame length/block-number complement is wrong
+s0972	Data frame is 1028 bytes; block 256 wraps to 00 FF
+s0973	Written 
+s0974	 bytes differ from the original image
+s0975	Never received the 04 end marker
+s0976	Radio-side error: 
+s0977	300 KB full-chip write: 
+s0978	 blocks, byte-identical 
+s0979	Full-chip write failed: 
+s0980	300 KB full-chip write failed: 
+s0981	Bad blocks did not take the resend path
+s0982	Bad-block resend: NAK 
+s0983	  attempts then succeeded
+s0984	Bad-block resend failed: 
+s0985	Bad-block resend failed
+s0986	Reported success even though the radio did not answer
+s0987	Must fail when the radio does not answer
+s0988	Radio silent → prompt for update mode
+s0989	Unclear prompt when there is no response
+s0990	Did not stop on model mismatch
+s0991	Must stop on model mismatch
+s0992	Model mismatch → stop and explain
+s0993	Name too long: currently 
+s0994	 bytes, limit 
+s0995	 bytes (this firmware renders UTF-8: 3 bytes per CJK glyph, at most 
+s0996	 CJK glyphs)
+s0997	 bytes (1 byte per Latin char, 2 per CJK char, at most 
+s0998	0x52 answered, parameters not asked yet
+s0999	Parameters answered, model not asked yet
+s1000	Model identified, two steps left before receiving the image
+s1001	Step 4 passed
+s1002	Step 5 passed
+s1003	Ready, waiting for the image
+s1004	Link
+s1005	About
+s1006	Version
+s1007	UI
+s1008	Ten palettes and materials ported from APRSLocus
+s1009	Language
+s1010	Author
+s1011	Serial I/O via jSerialComm; the programming protocol is byte-for-byte identical to the phone app, and every UI change was checked against a real read-back.
+s1012	Once read: edit RX/TX in Codeplug, top up ephemeris in Satellites, save whole areas in Backup.
+s1013	Location / APRS
+s1014	APRS report number (0 = off)
+s1015	Talker Alias · TS1
+s1016	Talker Alias · TS2
+s1017	Report no. 
+s1018	Talker Alias
+s1019	Off
+s1020	Text
+s1021	APRS+text
+s1022	APRS report number must be a number (0–255, 0 = off)
+s1023	Frequency (RX / TX)
+s1024	Catalog entry
+s1025	Direct link + size + SHA-256
+s1026	Fetched from web page
+s1027	Flash path
+s1028	Codeplug family & base
+s1029	Encode/decode round-trip (CJK name / APRS / Alias)
+s1030	Full-image write simulation
+s1034	Enter update mode (off → hold SK1+PTT → on)
+s1035	Flash with radio on (image has its own loader)
+s1036	Web flasher (Chrome/Edge + cable)
+s1038	This family is missing from the catalog
+s1039	Neither a direct link nor a page
+s1040	 · SHA-256 missing
+s1041	Cannot encode: 
+s1042	Frequency round-trip mismatch
+s1043	Name round-trip mismatch (
+s1044	APRS number round-trip mismatch (
+s1045	 , expected 
+s1046	Talker Alias round-trip mismatch (
+s1047	Mode round-trip mismatch
+s1048	Wrong length: 
+s1049	Byte 
+s1050	 differs
+s1051	No end frame received
+s1052	Write failed: 
+s1053	This firmware has no such field
+s1054	Seven-family simulation
+s1055	Flashing + each family's own features
+s1056	6 checks × 7 families, no radio needed
+s1057	Run the simulation
+s1058	Passed 
+s1059	 · warn 
+s1060	 · failed 
+s1061	Protocol level only: catalog, fetch path, flash channel, codeplug family, encode/decode round-trip, full-image write. Whether the radio actually boots still needs one real flash.
+s1062	APRS config block unreadable (0x
+s1063	 )
+s1064	APRS has slots 1–8 only
+s1065	No APRS station on the radio
+s1066	APRS stations read: 
+s1067	
+s1068	Could not read APRS stations: 
+s1069	+ New
+s1070	APRS station
+s1071	Name
+s1072	SSID
+s1073	Digipeat path
+s1074	Symbol
+s1075	Comment
+s1076	Beacon freq (MHz, empty = channel)
+s1077	Fixed position
+s1078	300 baud
+s1079	Send QSY
+s1080	Monitor
+s1081	Position ambiguity
+s1082	Latitude / Longitude
+s1083	Longitude
+s1084	Edit this one
+s1086	Re-read codeplug
+s1087	Pick a station
+s1088	Pick one on the left; the right pane shows its call, digipeat path, symbol, comment, beacon frequency and position. Edit and create both happen here. Only OpenDMR-family firmware has this block.
+s1089	Codeplug not read yet
+s1090	Name up to 8 characters
+s1091	Comment up to 24 characters
+s1093	Frequency from channel
+s1094	Direct
+s1095	No coordinates
+s1096	Flags
+s1097	 (name ≤ 8 chars, comment ≤ 24)
+s1098	Name cannot be empty
+s1099	Symbol table
+s1100	DM32Mayhem (SarahRose)
+s1101	Existing .bin goes to "Manual flash"; downloads land in Desktop\DM32-PC\firmware\
+s1102	RadioFoundry tree
+s1103	96 KB · byte-identical
+s1104	 test
+s1105	Fetch test
+s1106	Own features
+s1112	No fetch record in the catalog
+s1115	 passed
+s1116	warn 
+s1117	 checks
+s1118	No catalog
+s1119	assets/firmware/catalog.json is missing from the jar
+s1120	Each line is protocol-level or an offline fetch test; whether the radio really boots still needs one real flash.
+s1121	Simulation report
+s1107	APRS stations / satellite almanac / NXDN·P25·YSF modes all editable
+s1108	Alias·SFR editable; NXDN/P25 read-only
+s1109	CJK names auto-converted GB→UTF-8
+s1110	NXDN channels: name and frequency only
+s1111	1.4–1.8 all fetchable from the release page
+s1113	Compiled in the browser; the tool just opens the page
+s1114	Codeplug at 0x700000; flashing via web page

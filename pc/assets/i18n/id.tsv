@@ -1,0 +1,1115 @@
+s0001	DM32 Toolbox · PC
+s0002	Buka kabel pemrograman di halaman Serial dulu
+s0003	✔ Cadangan tersimpan:
+s0004	✘ Cadangan gagal:
+s0005	File kosong
+s0006	Alamat awal harus selaras 4 KB
+s0007	Radio menolak menulis sektor 0x
+s0008	✔ Tulis balik selesai:
+s0009	✘ Tulis balik gagal:
+s0010	Pilih dan buka port di halaman Serial dulu
+s0011	Menyelidiki kanal
+s0012	Menyambung radio: menyelidiki kanal lambat 0x52 dulu (firmware asli hanya membuka ini; port debug A5 5A tertutup)
+s0013	Firmware asli · Blok CPS 1
+s0014	Kanal tersambung (DTR=
+s0015	Port debug A5 5A menjawab (DTR=
+s0016	Ini firmware terbuka (versi "
+s0017	"), struktur codeplug-nya beda dari asli.\nVersi ini baru mendukung codeplug asli; firmware terbuka menyusul.
+s0018	Kedua kanal tidak merespons (balasan terakhir:
+s0019	).\nPeriksa tiga hal: ① radio menyala dan di layar utama; ② kabel di jack pemrograman, bukan jack headphone; ③ CPS asli sudah ditutup (satu port tidak bisa dipakai dua program).\nDetail ada di link.log.
+s0020	Kenali firmware
+s0021	Firmware terbuka terdeteksi:
+s0022	Baca kanal
+s0023	Kanal terbaca:
+s0024	Asli
+s0025	Baca codeplug
+s0026	Uraikan
+s0027	Codeplug terbaca (asli):
+s0028	Gagal:
+s0029	Keluarga OpenDMR
+s0030	Baca zona
+s0031	Zona terbaca:
+s0032	Gagal baca zona:
+s0033	Baca kontak
+s0034	Kontak terbaca:
+s0035	Gagal baca kontak:
+s0036	Baca grup RX
+s0037	Grup RX terbaca:
+s0038	Gagal baca grup RX:
+s0039	Baca DTMF
+s0040	DTMF terbaca:
+s0041	Gagal baca DTMF:
+s0042	Sibuk — tunggu langkah ini selesai
+s0043	Tulis
+s0044	Zona "
+s0045	Kontak "
+s0046	Grup RX "
+s0047	Baca codeplug dulu: entri baru harus ditaruh di alamat dasar keluarga firmware saat ini
+s0048	Cari zona kosong
+s0049	68 slot zona penuh — hapus satu sebelum menambah
+s0050	Cari slot kontak kosong
+s0051	1024 slot kontak penuh — hapus beberapa sebelum menambah
+s0052	Cari slot grup RX kosong
+s0053	76 slot grup RX penuh — hapus satu sebelum menambah
+s0054	Hapus zona "
+s0055	Konfirmasi hapus
+s0056	Hapus zona "
+s0057	Hapus grup RX "
+s0058	Hapus grup RX "
+s0059	Hapus kontak "
+s0060	"?\n\nSemua 24 byte ditulis 0xFF dan nomor dikosongkan, lalu dibaca ulang untuk konfirmasi. Setelah dihapus harus diisi ulang.
+s0061	Hapus kontak "
+s0062	Hapus DTMF "
+s0063	"?\n\nSemua 32 byte ditulis 0xFF, lalu dibaca ulang untuk konfirmasi.
+s0064	Hapus DTMF "
+s0065	Baca satelit
+s0066	Ini bukan radio keluarga OpenDMR, tata letak blok satelit tidak cocok
+s0067	Tidak ada blok satelit di radio
+s0068	Satelit terbaca:
+s0069	Gagal baca satelit:
+s0070	satelit_lama_
+s0071	Blok almanak lama disimpan sebelum menulis:
+s0072	Hapus kanal "
+s0073	Tulis balik kanal
+s0074	Jalur sinyal → minta DTR=
+s0075	, terbaca DTR=
+s0076	Deteksi otomatis tidak menemukan radio: periksa kabel, radio menyala, CPS asli ditutup; atau tekan "Deteksi otomatis" di halaman Serial untuk mencoba lagi
+s0077	, tekan "Buka port" sekarang
+s0078	Menunggu mode pembaruan
+s0079	Menulis firmware: matikan radio, tahan SK1 + PTT lalu nyalakan, tunggu lampu hijau tetap (dalam 90 detik)
+s0080	✔ Selesai menulis — radio akan restart sendiri
+s0081	✘ Gagal menulis:
+s0082	RadioFoundry (halaman pemasang resmi)
+s0083	OpenDMR (rilis penuh)
+s0084	Versi China DM32 (BI1BIF)
+s0085	Lainnya
+s0086	assets/firmware/catalog.json tidak ada di dalam jar
+s0087	✘ Gagal membaca daftar firmware:
+s0088	Menanyakan versi terbaru ketujuh vendor (bisa lebih dari satu menit)…
+s0089	✘ Gagal menyegarkan daring:
+s0090	(tetap memakai daftar bawaan)
+s0091	Vendor ini tidak punya tautan langsung (hanya web) — buat image di halaman mereka dulu
+s0092	Ukuran tidak cocok:
+s0093	✔ Verifikasi lolos:
+s0094	✔ Tersimpan:
+s0095	✘ Unduhan gagal:
+s0096	Gagal menulis serial rc=
+s0097	Deteksi otomatis: komputer ini tidak punya port serial non-Bluetooth
+s0098	Deteksi otomatis:
+s0099	), dilewati
+s0100	Kabel pemrograman tidak ditemukan: colok kabel, radio menyala, CPS asli ditutup, lalu coba lagi
+s0101	Buka port otomatis:
+s0102	Gagal buka port otomatis:
+s0103	Gagal buka:
+s0104	(2 = perangkat tidak ditemukan / driver belum jalan; 5 = tanpa izin; 32 = dipakai program lain)
+s0105	Port terlihat normal di Device Manager tapi sistem tidak bisa membukanya: biasanya driver CH340 gagal dimuat, atau kabel hanya dapat daya USB. Coba port USB lain, kabel lain, dan pasang ulang driver CH340.
+s0106	Port ini dipakai program lain: tutup CPS asli, terminal serial, atau jendela DM32 lain lalu coba lagi.
+s0107	121 = waktu tunggu jawaban perangkat habis: port ini virtual (Bluetooth dll.), bukan kabel pemrograman. Pakai port Prolific / CH340 di bawah.
+s0108	Port yang terlihat di komputer ini:
+s0109	Jalur sinyal: setelah dibuka (tanpa diubah, default driver) DTR=
+s0110	Gagal baca jalur sinyal:
+s0111	Baca terputus:
+s0112	Error buka:
+s0113	Port serial sudah ditutup
+s0114	Buka port serial dulu
+s0115	Gagal kirim:
+s0116	(hening)
+s0117	(tanpa balasan)
+s0118	Gagal buka kode=
+s0119	Buka OK · 115200 8N1
+s0120	Mendengarkan diam 1,5 dtk:
+s0121	52 blok 9 @0 minta 64B
+s0122	52 blok 1 @0x1000 minta 32B
+s0123	52 blok 1 @0 minta 16B
+s0124	57 (satu byte)
+s0125	52 blok 9 kirim lambat (5 ms/byte)
+s0126	== Penyidikan selesai ==
+s0127	Bawaan
+s0128	Samudra
+s0129	Hutan
+s0130	Malam
+s0131	Senja
+s0132	Kontras
+s0133	Grafit
+s0134	Sakura
+s0135	Terminal
+s0136	Ambar
+s0137	Kanal
+s0138	Zona
+s0139	Kontak
+s0140	Grup RX
+s0141	Baca codeplug dulu
+s0142	Tidak ada perubahan. Klik kanal di kiri, lalu "Ubah ini" di kanan untuk ganti nama atau frekuensi.
+s0143	Konfirmasi tulis balik
+s0144	Radio
+s0145	Belum tersambung
+s0146	Dikenali
+s0147	Menunggu handshake
+s0148	Tertunda
+s0149	Codeplug
+s0150	Belum dibaca
+s0151	Terbaca
+s0152	Kabel
+s0153	Terbuka
+s0154	Tertutup
+s0155	Belum dibuka
+s0156	Codeplug sudah di tangan
+s0157	Langkah 1: sambungkan radio dan baca codeplug
+s0158	Terakhir dibaca:
+s0159	. Kegagalan terakhir:
+s0160	Frame A5 5A + CRC16, sama dengan DebugLink versi ponsel. Setelah codeplug terbaca, halaman satelit dan cadangan bisa dipakai.
+s0161	Membaca…
+s0162	Baca ulang codeplug
+s0163	Sambungkan dan baca codeplug
+s0164	Tersedia setelah dibaca
+s0165	Satelit
+s0166	Almanak & TLE
+s0167	Cadangan
+s0168	Area kanal / custom
+s0169	Firmware
+s0170	Tujuh mirror
+s0171	Membaca, tunggu sebentar…
+s0172	Belum ada kanal<br>Tekan "Baca ulang codeplug" di kanan atas
+s0173	(tanpa nama)
+s0174	+ Tambah
+s0175	Pilih kanal
+s0176	Belum ada codeplug
+s0177	Klik kanal di kiri; panel kanan menampilkan RX, TX, mode, color code/slot, daya/squelch dan indeks slot. Ganti nama, ubah frekuensi dan hapus di bagian bawah panel kanan.
+s0178	Tekan "Baca ulang codeplug" di kanan atas untuk membaca dari radio. Baris bertanda * sudah diubah tapi belum ditulis balik.
+s0179	RX
+s0180	TX
+s0181	Mode
+s0182	Color code / slot
+s0183	Daya / squelch
+s0184	Slot
+s0185	Tekan "Ubah ini"; baris berubah bertanda *; hanya itu yang ditulis.
+s0186	Ubah ini
+s0187	Hapus
+s0188	Membaca…
+s0189	Menulis…
+s0190	Tulis balik
+s0191	Kanal & kontak
+s0192	Belum ada tabel zona<br>Tekan "Baca" di atas
+s0193	Baca
+s0194	+ Baru
+s0195	Pilih zona
+s0196	Klik zona di kiri; panel kanan menampilkan nomor kanalnya. "Ubah" mengganti nama dan anggota; "Hapus" mengosongkan rekaman 176 byte ini dan membersihkan bit peta.
+s0197	Anggota
+s0198	Zona kosong
+s0199	Satu zona maksimal 80 kanal; saat membuat dipilih slot peta kosong pertama lalu ditandai. Menghapus mengosongkan rekaman 176 byte dan bit-nya — harus dibuat ulang.
+s0200	Ganti nama / anggota
+s0201	Hapus zona ini
+s0202	Nama
+s0203	Anggota: nomor kanal, dipisah koma (maks. 80)
+s0204	Anggota hanya angka, dipisah koma
+s0205	Membaca (1024 entri · enam lintasan)…
+s0206	Belum ada tabel kontak<br>Tekan "Baca" di atas
+s0207	Pilih kontak
+s0208	Klik kontak di kiri; panel kanan menampilkan callsign / nomor / tipe / slot. "Ubah" mengganti kolom itu, "Hapus" menulis 0xFF pada 24 byte.
+s0209	Callsign / nama
+s0210	Nomor (DMR ID)
+s0211	Tipe
+s0212	Slot
+s0213	24 byte per entri; byte pertama 0xFF berarti slot kosong. Saat membuat dipakai slot kosong pertama. Menghapus menulis 0xFF pada seluruh entri.
+s0214	Tidak ditentukan
+s0215	Nama / callsign
+s0216	Nomor (DMR ID, maks. 8 digit)
+s0217	Belum ada tabel grup RX<br>Tekan "Baca" di atas
+s0218	Pilih grup RX
+s0219	Klik grup di kiri; panel kanan menampilkan nomor kontaknya. "Ubah" mengganti nama dan anggota; "Hapus" menulis 0xFF dan menghitung 0.
+s0220	Grup kosong
+s0221	76 entri × 80 byte, maksimal 32 kontak per entri. "Nomor grup RX" di kanal merujuk indeks ini; menghapus menulis 0xFF dan menghitung 0.
+s0222	Hapus grup ini
+s0223	Anggota: nomor kontak, dipisah koma (maks. 32)
+s0224	Belum ada tabel DTMF<br>Tekan "Baca" di atas
+s0225	Tabel DTMF
+s0226	Pilih entri DTMF
+s0227	Klik entri di kiri; panel kanan menampilkan nama dan digit. "Ubah" mengganti keduanya; "Hapus" menulis 0xFF pada 32 byte.
+s0228	Digit
+s0229	(kosong)
+s0230	63 entri × 32 byte di ecu +0x2F88. Satu entri = nama 16 byte + maksimal 16 digit (0-9 A-D * #).
+s0231	Digit: 0-9 A-D * #, maks. 16
+s0232	RX (MHz)
+s0233	TX (MHz)
+s0234	Color code 0–15
+s0235	Daya 0–255
+s0236	Daya harus angka
+s0237	Slot 1–1024 semuanya terpakai
+s0238	Kanal baru
+s0239	"; tekan "Tulis balik" untuk menyimpan
+s0240	Blok almanak
+s0241	Lokasi
+s0242	Sambungkan radio sekali dulu
+s0243	Terlokasi
+s0244	Di radio
+s0245	Baca satelit di radio
+s0246	100 byte per satelit: nama 8 + TLE1 padat 12 + TLE2 padat 28 + frekuensi + APRS. OpenDMR memakai rantai blok custom data OpenGD77, bukan jalur 0x26 A5 5A.
+s0247	Almanak menunggu tulis
+s0248	Terurai
+s0249	Belum impor TLE
+s0250	Kosong
+s0251	Menunggu tulis
+s0252	Impor file .tle
+s0253	Tempel teks TLE
+s0254	Blok almanak lama disimpan ke backup\ dulu; hanya sektor 4 KB yang isinya benar-benar berubah yang ditulis, lalu diverifikasi byte per byte. Frekuensi diambil dari satelit NORAD sama di radio, kalau tidak ada pakai 145.800.
+s0255	Daftar satelit
+s0256	<html><div style='text-align:center;width:300px'><b style='font-size:14px'>Belum ada data satelit</b><br><br>
+s0257	Tekan "Baca satelit di radio" di kiri
+s0258	Suara
+s0259	Daftar tulis
+s0260	Belum impor TLE. Pakai "Impor file .tle" atau "Tempel teks TLE" di kiri; satelit yang terurai muncul di sini dan centang yang mau ditulis.
+s0261	Almanak satelit
+s0262	Urutan diubah:
+s0263	"?\n\n· Dulu nolkan bit itu di peta bank (diverifikasi dengan baca ulang)\n· Lalu tulis FF pada 56 byte rekaman ini (diverifikasi dengan baca ulang)\n· Penghapusan tidak bisa dibatalkan, tapi nomor kanal lain tidak berubah
+s0264	Pilih file TLE
+s0265	TLE / Teks (*.tle, *.txt)
+s0266	Gagal baca file:
+s0267	Tempel TLE: nama / baris 1 / baris 2, boleh beberapa set
+s0268	Tidak ada TLE yang terurai. Pakai set tiga baris standar: nama / baris 1 / baris 2.
+s0269	Gagal urai:
+s0270	Tidak ada yang dicentang
+s0271	Konfirmasi tulis almanak
+s0272	Area yang dicadangkan
+s0273	Area kanal
+s0274	0x00000–0x07FFF · 32 KB (tabel kanal + peta + pengaturan)
+s0275	Siap
+s0276	0x20000–0x22FFF · 12 KB (blok almanak + blok pengaturan)
+s0277	Cadangkan area kanal (32 KB)
+s0278	Cadangkan custom data (12 KB)
+s0279	Disimpan ke Desktop\DM32-PC\backup\ dengan cap waktu di nama file. Pencadangan hanya membaca, tidak mengubah satu byte pun di radio.
+s0280	Tulis dari cadangan
+s0281	Belum pilih file
+s0282	Pilih .bin
+s0283	Pilih cadangan yang mau dipulihkan
+s0284	Pilih file dulu
+s0285	Tulis ke alamat mana? (selaras 4 KB, hex, mis. 0x0 / 0x20000)
+s0286	Alamat tidak dikenali:
+s0287	Konfirmasi menulis "
+s0288	" ke 0x
+s0289	?\n\nIni menimpa; sebaiknya cadangkan dulu.
+s0290	Hanya menulis per blok 4 KB penuh. Panjang bukan kelipatan 4 KB atau alamat tidak selaras langsung ditolak.
+s0291	Cara memulihkan
+s0292	① Cadangkan dulu
+s0293	Cadangkan isi sekarang sebelum menulis agar bisa kembali kalau gagal
+s0294	② Pilih .bin dan isi alamat
+s0295	Area kanal pakai 0x0, custom data pakai 0x20000
+s0296	③ Baca setelah menulis
+s0297	Kembali ke beranda dan baca ulang codeplug; kalau tidak cocok, tulis balik cadangan tadi
+s0298	Cadangan & pemulihan
+s0299	Pilih firmware
+s0300	Pilih firmware .bin
+s0301	Image firmware (*.bin)
+s0302	Area aplikasi 0x0300C000–0x03100000 (≈976 KB). Image lebih besar langsung ditolak.
+s0303	Verifikasi setelah menulis
+s0304	Radio restart sendiri dan versi berubah. Ke beranda, tekan "Sambungkan dan baca codeplug"; kalau 77 kanal terbaca dan versi cocok, berhasil.
+s0305	Baca codeplug setelah menulis
+s0306	Tulis
+s0307	① Masukkan radio ke mode pembaruan
+s0308	Matikan → tahan SK1 + PTT → nyalakan → tunggu lampu hijau tetap
+s0309	② Tekan mulai di bawah
+s0310	Program menunggu loader sampai 90 detik
+s0311	③ Jangan putus daya
+s0312	Kalau terputus di tengah, harus lewat jalur penyelamatan
+s0313	Menulis…
+s0314	Mulai tulis
+s0315	Pilih firmware .bin dulu
+s0316	Konfirmasi menulis "
+s0317	"?\n\n① Program menunggu Anda memasukkan radio ke mode pembaruan (matikan → tahan SK1+PTT → nyalakan)\n② Jangan putus daya atau cabut kabel saat menulis
+s0318	Konfirmasi tulis
+s0319	Loader memakai dialek YMODEM sama dengan versi ponsel: blok header 128 byte → blok data 1024 byte → EOT, dengan CRC per blok.
+s0320	Pilih vendor firmware
+s0321	Daftar
+s0322	Tidak terbaca:
+s0323	Gagal
+s0324	Daring
+s0325	Bawaan
+s0326	Mengambil daring…
+s0327	Cek versi terbaru daring
+s0328	Image tidak diunduh lebih dulu: klik baris untuk mengunduh yang itu. Ukuran dan SHA-256 diverifikasi; kalau tidak cocok dibuang dan tidak masuk halaman tulis.
+s0329	Catatan
+s0330	Apa itu ketujuh vendor
+s0331	HK6B, OpenDMR, versi China, NXDN-P25, WaveX, Mayhem
+s0332	File sendiri
+s0333	Kalau sudah punya .bin, pilih di tab sebelumnya
+s0334	Lokasi arsip
+s0335	Desktop\DM32-PC\firmware\
+s0336	RadioFoundry dan DM32Mayhem hanya menulis dari halaman web, tanpa image siap pakai; paket bahasa OpenDMR juga di repo web. Enam lainnya punya tautan langsung.
+s0337	Firmware tiap vendor
+s0338	Tulis manual
+s0339	Versi
+s0340	Vendor ini belum ada entri
+s0341	Web
+s0342	Unduh
+s0343	Klik baris untuk memilih "Unduh dan tulis" atau "Hanya unduh". Sebelum menulis, matikan radio → tahan SK1+PTT → nyalakan dan tunggu lampu hijau tetap.
+s0344	Image vendor ini
+s0345	Belum ada unduhan lokal
+s0346	Image yang sudah diunduh muncul di sini dan bisa langsung ditulis
+s0347	Folder arsip:
+s0348	Buka halaman
+s0349	Unduh dan tulis
+s0350	Hanya unduh
+s0351	Batal
+s0352	\n\nSetelah unduh, ukuran dan SHA-256 diverifikasi; kalau tidak cocok dibuang.
+s0353	Ambil versi ini
+s0354	Entri ini tidak punya alamat web
+s0355	Tidak bisa membuka browser:
+s0356	\n\nURL:
+s0357	—— Uji mandiri offline (tanpa port serial) ——
+s0358	✘ Uji mandiri sendiri gagal:
+s0359	✔ Ketujuh uji mandiri lolos
+s0360	✘ Ada uji mandiri gagal, lihat tanda ✘ di atas
+s0361	\n\n—— Ketujuh lolos, alatnya sendiri tidak bermasalah ——
+s0362	\n\n—— Ada yang gagal, kirim blok ini ke saya ——
+s0363	Uji mandiri lolos
+s0364	Uji mandiri ada yang gagal
+s0365	Sambungan & serial
+s0366	Tidak dikenali
+s0367	Buka port dan tautan
+s0368	Pilih port, buka tutup, lihat byte mentah di halaman ini; dua pil status di bilah atas juga menuju ke sini.
+s0369	Tampilan
+s0370	Sekarang:
+s0371	 · Sepuluh palet disalin satu per satu dari APRSLocus; klik untuk langsung berganti.
+s0372	Desain tampilan
+s0373	Sudut
+s0374	Ikut tema
+s0375	Kerapatan
+s0376	Padat
+s0377	Normal
+s0378	Longgar
+s0379	Ukuran huruf
+s0380	Kecil
+s0381	Besar
+s0382	Sudut mengatur kartu dan tombol, kerapatan mengatur padding dan tinggi baris, ukuran huruf mengatur semua teks; bawaannya ikut tema.
+s0383	Uji mandiri offline
+s0384	Tanpa port serial: loader tiruan menjalankan seluruh alur tulis (CRC, blok header, frame data, kirim ulang blok rusak, cek model). Ketujuh lolos berarti penulis dan lapisan protokol sehat.
+s0385	Jalankan uji mandiri
+s0386	Info radio
+s0387	Terbaca
+s0388	Belum pernah tersambung. Ke beranda dan tekan "Sambungkan dan baca codeplug".
+s0389	Log
+s0390	Ekspor ke .log
+s0391	Selesai ekspor:\n
+s0392	Gagal ekspor:
+s0393	Setiap sambung, baca, tulis dan error dicatat baris per baris di Desktop DM32-PC\link.log.
+s0394	Belum didukung
+s0395	Logo boot / wallpaper perlu perintah 0x29, yang sudah ditutup firmware OpenDMR sekarang (menjawab 2D). Hanya firmware keluarga RadioFoundry yang bisa mengubahnya.
+s0396	Pengaturan
+s0397	Beranda
+s0398	Port & tautan
+s0399	Port serial tidak dikenali (kabel sudah dicolok?)
+s0400	(port serial tidak ditemukan)
+s0401	Buka port
+s0402	Tutup
+s0403	Deteksi otomatis
+s0404	Mendeteksi…
+s0405	Deteksi otomatis: menanyakan 0x52 ke tiap port, butuh beberapa detik
+s0406	DM32 memakai 115200 8N1. Kabel biasanya PL2303 / CH340 di COM7 atau COM3; tutup alat serial lain sebelum membuka.
+s0407	Log lalu lintas
+s0408	Kirim
+s0409	Mengirim AT + Enter biasanya dibalas radio; kalau ada balasan berarti kabel jalan. Codeplug memakai handshake otomatis, tidak perlu ketik manual.
+s0410	 belum diporting ke versi PC</b><br><br>
+s0411	Urutan porting
+s0412	1 · Kanal serial
+s0413	Pilih port, buka/tutup, byte mentah: selesai
+s0414	Coba
+s0415	2 · Handshake & pengenalan
+s0416	Sama dengan frame penyidikan Loader versi ponsel
+s0417	Tahap 2
+s0418	3 · Codeplug, tulis, satelit
+s0419	Lapisan protokol diporting dari Java
+s0420	Tahap 3
+s0421	Toolbox · PC 0.21
+s0422	<html>v0.21 · BD7MSL</html>
+s0423	● Kabel belum tersambung
+s0424	Radio: menunggu handshake
+s0425	Radio belum dikenali
+s0426	Membaca…
+s0427	Sambungkan radio
+s0428	Info
+s0429	Kegagalan terakhir:
+s0430	Bahasa
+s0431	Enam bahasa disalin dari APRSLocus; klik untuk langsung berganti.
+s0432	Material
+s0433	Tanpa
+s0434	Kaca
+s0435	Mika
+s0436	Kaca penuh
+s0437	Tata letak
+s0438	Penuhi
+s0439	Muat
+s0440	Ubin
+s0441	Opasitas
+s0442	Rendah
+s0443	Sedang
+s0444	Tinggi
+s0445	Latar
+s0446	Pilih gambar…
+s0447	Hapus
+s0448	Material menentukan seberapa tembus kartu; pilih gambar latar agar efek kaca / mika terlihat.
+s0449	Tulis yang diubah 
+s0450	 kanal kembali ke radio?\n\nHanya 
+s0451	 kanal; sisanya tidak disentuh, lalu dibaca ulang untuk dicek.
+s0452	 kanal
+s0453	Terbuka 
+s0454	 sat
+s0455	 
+s0456	#
+s0457	  ·  Digital
+s0458	  ·  Analog
+s0459	  ·  Lebar
+s0460	   ·   Akan ditambah
+s0461	Zona 
+s0462	  ·  
+s0463	
+s0464	 kanal (maks 80)
+s0465	 kanal  ·  0x
+s0466	Kontak #
+s0467	Grup RX 
+s0468	 kontak
+s0469	 (maks 32)
+s0470	Kode 
+s0471	  ·  #
+s0472	DTMF #
+s0473	 kanal · 0x
+s0474	Diubah #
+s0475	 kanal (belum ditulis ke radio):
+s0476	Entri baru menunggu ditulis: #
+s0477	 #
+s0478	 · blok type 3
+s0479	 sat · dipilih 
+s0480	 Menulis 
+s0481	 diurutkan ulang; klik “Tulis kembali ke radio” agar berlaku
+s0482	Hapus #
+s0483	 kanal «
+s0484	Terurai 
+s0485	 TLE, semua dipilih
+s0486	 Maks 25 sat per tulis, dipilih 
+s0487	  — kurangi dulu
+s0488	Tulis 
+s0489	 sat efemeris ke radio?\n\n· Simpan dulu blok efemeris lama ke backup\\\n· Hanya sektor 4 KB yang isinya benar-benar berubah\n· Baca ulang dan bandingkan byte demi byte
+s0490	 byte
+s0491	 entri · diperbarui 
+s0492	 versi
+s0493	 · terbaru 
+s0494	 · dibangun di cloud, tanpa image siap pakai
+s0495	 · zip lengkap
+s0496	 Vendor tidak menyediakan image siap pakai; dibuat di halaman web.\n\nBuka halaman itu sekarang?\n
+s0497	简中
+s0498	繁中
+s0499	日本語
+s0500	 Terdeteksi 
+s0501	 port serial
+s0502	● Port terbuka 
+s0503	Radio 
+s0504	Link tersambung (tanpa ubah jalur · bawaan driver) · paket pertama 
+s0505	) · paket pertama 
+s0506	 · codeplug dibaca sebagai OpenGD77 (custom data 0x
+s0507	Baca 
+s0508	 kanal · butuh 
+s0509	 detik
+s0510	Baca codeplug 
+s0511	Catatan: hanya terbaca 
+s0512	 KB dari 800 KB, terputus di tengah, dianalisis seadanya
+s0513	Terbaca 
+s0514	 KB: bukan layout OpenGD77 dan bukan blok kanal bawaan (ekor halaman 0x12). Kirim link.log, saya sesuaikan alamat nyatanya.
+s0515	 kanal · halaman 0x
+s0516	 · butuh 
+s0517	Baca kontak 
+s0518	Baca grup RX 
+s0519	 ditulis dan dicek ulang
+s0520	gagal menulis: 
+s0521	Zona baru memakai slot 
+s0522	 · rekaman di 0x
+s0523	Kontak baru memakai #
+s0524	 · rekaman di 0x
+s0525	Grup RX baru memakai #
+s0526	”?\n\nSlot 
+s0527	 slot: rekaman 176 byte diisi 0xFF dan bit bitmap jadi 0, lalu dibaca ulang.\nKanal di dalamnya tidak dihapus; zonanya saja yang hilang.
+s0528	 slot: rekaman 80 byte diisi 0xFF dan jumlahnya 0, lalu dibaca ulang.\nKanal yang dirujuk tidak terpengaruh; hanya grupnya yang hilang.
+s0529	Baca 
+s0530	Efemeris 
+s0531	 byte)
+s0532	Baca ulang: radio sekarang 
+s0533	bitmap dibersihkan = 
+s0534	 · rekaman FF = 
+s0535	 Ditulis kembali 
+s0536	 kanal (dari itu 
+s0537	  benar-benar berubah, sisanya sama)
+s0538	gagal dibuka (kode error 
+s0539	 menjawab
+s0540	 tidak merespons
+s0541	 error 
+s0542	 · error sistem 
+s0543	Port terbuka · 
+s0544	 · baud terbaca 
+s0545	RX ← 
+s0546	TX → 
+s0547	Daftar firmware: catalog.json bawaan · 
+s0548	✔ Daftar online: 
+s0549	  entri, terambil 
+s0550	 vendor (
+s0551	 dtk)
+s0552	Mengunduh 
+s0553	 byte; daftar menyebut 
+s0554	SHA-256 tidak cocok, byte hilang. Didapat 
+s0555	 daftar 
+s0556	 byte · SHA-256 
+s0557	Diekstrak 
+s0558	Cadangan 
+s0559	: area 
+s0560	 dari 
+s0561	Hanya terbaca 
+s0562	 byte; kali ini tidak disimpan
+s0563	Berkas 
+s0564	 byte bukan kelipatan 4 KB, tidak ditulis
+s0565	 blok
+s0566	 blok · dari 0x
+s0567	 mulai 
+s0568	 -> gagal tulis rc=
+s0569	 -> error 
+s0570	== Mulai probe 
+s0571	Port 
+s0572	A5 5A VERSION -> error: 
+s0573	Menulis 
+s0574	handshake loader OK, menulis 
+s0575	✔ Otomatis dipilih 
+s0576	paket kosong
+s0577	ini bukan paket kanal (awalnya 
+s0578	versi paket 
+s0579	, aplikasi ini hanya mendukung sampai 
+s0580	paket kosong (tanpa kanal/kontak/zona)
+s0581	Digital
+s0582	 di
+s0583	 tidak ada, pakai 
+s0584	 ditulis
+s0585	” tidak ada di famili tujuan, dikosongkan
+s0586	Frekuensi RX/TX tidak ada, dilewati
+s0587	Paket berisi 
+s0588	 kanal, bisa ditulis
+s0589	 kanal dilewati, frekuensi kosong)
+s0590	Ada 
+s0591	  nama berbahasa Mandarin:
+s0592	RadioFoundry hanya mendukung Latin-1 dan fontnya tanpa glyph Mandarin, jadi tampil rusak. Pakai “Ganti ke nomor CH”
+s0593	Font resmi OpenDMR tanpa Mandarin (build seperti dm32-zh bisa); kalau ragu, pakai “Ganti ke nomor CH”
+s0594	 kanal: sub-mode tidak ada di famili tujuan, diturunkan ke FM/DMR
+s0595	 kanal merujuk kontak yang tidak ada di famili tujuan; kolom kontak dibiarkan kosong
+s0596	 kanal merujuk grup RX yang tidak ada di famili tujuan; kolom grup RX dibiarkan kosong
+s0597	Kontak famili tujuan belum dibaca: semua kontak akan kosong (baca kontak dulu, lalu impor)
+s0598	Famili tujuan
+s0599	Radio menolak membaca area kanal (area CPS 1). Firmware ini mungkin tidak mengaktifkan baca CPS.
+s0600	Nama tidak boleh kosong
+s0601	Frekuensi RX salah (pakai MHz, mis. 145.500)
+s0602	Frekuensi TX salah (pakai MHz, mis. 145.500)
+s0603	Tone RX salah (mis. 103.5 atau D023N; kosong = tidak ada)
+s0604	Tone TX salah (mis. 103.5 atau D023N; kosong = tidak ada)
+s0605	Radio menolak penulisan (sektor 0x
+s0606	Baca ulang gagal, tidak bisa memastikan penulisan
+s0607	Baca ulang tidak cocok: offset 0x
+s0608	  ditulis 
+s0609	, terbaca 
+s0610	Panggilan grup
+s0611	Panggilan pribadi
+s0612	Panggilan semua
+s0613	Nama tidak boleh kosong
+s0614	Nomor harus angka
+s0615	Rentang nomor 1–16776415
+s0616	Tabel kontak terputus di 0x
+s0617	  lalu terputus
+s0618	Saat cari slot kosong, terbaca sampai 0x
+s0619	Sektor kontak tidak terbaca (0x
+s0620	Radio menolak menulis sektor kontak
+s0621	Baca ulang tidak cocok: offset 
+s0622	Bitmap zona tidak terbaca
+s0623	Sektor 0x tidak terbaca
+s0624	Radio menolak menulis sektor 0x
+s0625	Rentang yang baru ditulis tidak terbaca ulang
+s0626	Tabel jumlah grup RX tidak terbaca (flash +0x8D620)
+s0627	Maksimal anggota 
+s0628	Anggota harus nomor “Kontak” 1–
+s0629	Area kontak DTMF tidak terbaca (ecu +0x2F88, hanya terbaca 
+s0630	Kode tidak boleh kosong
+s0631	Kode maksimal 16 digit (sekarang 
+s0632	 digit)
+s0633	Kode hanya boleh 0-9 A-D * # (digit 
+s0634	  adalah 
+s0635	Satu zona maksimal 80 kanal
+s0636	Anggota harus nomor kanal 1–1024
+s0637	Area kontak DTMF tidak terbaca
+s0638	Tabel jumlah grup RX tidak terbaca
+s0639	Halaman settings(0x04) / ids(0x67) tidak ditemukan: area data bukan layout bawaan
+s0640	Kolom bawaan hanya ASCII (huruf, angka, spasi); karakter 
+s0641	 ke- adalah “
+s0642	Maksimal 
+s0643	  karakter (sekarang 
+s0644	)
+s0645	Baris 1 saat nyala: 
+s0646	Baris 2 saat nyala: 
+s0647	DMR ID harus angka
+s0648	Rentang DMR ID 1–16776415
+s0649	Tidak ada rekaman DMR ID di halaman ids, jadi tidak ditambah: saya tidak tahu byte lain rekaman itu diisi apa
+s0650	Rekaman DMR ID lama tidak ditemukan
+s0651	Call sign: 
+s0652	Rendah
+s0653	Sedang
+s0654	Tinggi
+s0655	Analog
+s0656	Power
+s0657	  Daftar scan
+s0658	  Grup RX
+s0659	Daya hanya Rendah/Sedang/Tinggi
+s0660	Nomor daftar scan 0–31
+s0661	Nomor grup RX 0–255
+s0662	Perintah 0x
+s0663	  status 
+s0664	  tidak merespons
+s0665	READ_MEM di 0x
+s0666	  mengembalikan isi salah (
+s0667	Radio membalas 
+s0668	(area 
+s0669	, alamat 0x
+s0670	, minta 
+s0671	 byte): area atau rentang ini tidak bisa dibaca.
+s0672	CPS baca 0x
+s0673	Coba 
+s0674	  → dapat 
+s0675	  byte, pakai 
+s0676	  → hanya 
+s0677	  byte (perlu 
+s0678	 ms → setelan ini gagal
+s0679	Siapkan sektor x1 (0x
+s0680	) membalas '-', tulis ditolak
+s0681	) tidak menjawab
+s0682	Kirim data x2 (0x
+s0683	) membalas '-'
+s0684	Siap/kirim/commit semua OK (hanya kirim 
+s0685	  rentang)
+s0686	Commit x3 tanpa jawaban (dicek lewat baca ulang)
+s0687	Commit x3 membalas '-' (data tidak tersimpan)
+s0688	ms: balasan 
+s0689	ms tanpa balasan sama sekali
+s0690	; batal 
+s0691	tidak ada balasan
+s0692	  error: 
+s0693	Siapkan sektor x1 tanpa jawaban
+s0694	Siap/kirim/commit semua OK
+s0695	Commit x3 tanpa jawaban
+s0696	CRC sektor (0x
+s0697	) tidak lengkap
+s0698	CRC sektor tidak lengkap (0x
+s0699	, diterima 
+s0700	CPS tulis tanpa jawaban (perintah 0x
+s0701	 byte): firmware ini tidak menjawab perintah itu
+s0702	Kirim data x2 tanpa jawaban (
+s0703	  langkah diterima 
+s0704	CRC blok kepala
+s0705	Harap 02 atau 04, diterima %02X
+s0706	Nomor blok 
+s0707	, seharusnya 
+s0708	PTT dan SK1 (tombol samping di bawah PTT)
+s0709	Belum handshake
+s0710	  langkah
+s0711	 detik tanpa jawaban.
+s0712	Pastikan radio dalam mode update: matikan, tahan 
+s0713	, lalu nyalakan; LED hijau dan layar gelap berarti sudah masuk.
+s0714	: radio membalas 
+s0715	loader sudah handshake pada power-up ini (
+s0716	), lanjut tanpa menanyakan 0x52 lagi
+s0717	loader siap (
+s0718	Lanjut gagal: 
+s0719	, memindai ulang
+s0720	Dibatalkan
+s0721	Coba jalur sinyal: 
+s0722	, menanyakan loader……
+s0723	loader menerima jalur ini: 
+s0724	 set ini tidak membalas 06
+s0725	Tersambung: 
+s0726	 (0x52 power-up ini sudah dipakai), lanjut
+s0727	 (menanyakan parameter loader)
+s0728	 (siap menerima image)
+s0729	Menunggu loader, putaran ini pakai: 
+s0730	Loader tercapai: radio membalas 06
+s0731	 (0x52 sudah dipakai pada power-up ini)
+s0732	Radio menjalankan firmware (balas 2D)
+s0733	Papan tidak menjawab
+s0734	Membalas byte acak 
+s0735	Masih menunggu: 
+s0736	  — lanjut: matikan daya, tahan PTT+SK1 lalu nyalakan
+s0737	Menunggu 
+s0738	 detik / 
+s0739	Berhenti menunggu
+s0740	Menunggu 
+s0741	 detik dan belum masuk mode update. Urutannya:
+s0742	① Putus daya sepenuhnya (lepas baterai bila knop tidak mematikan) ② Tahan 
+s0743	 ③ nyalakan, lepas setelah 1 detik — LED hijau dan layar gelap berarti berhasil.
+s0744	Loader hanya menjawab 0x52 sekali per power-up; kalau sudah menjawab dan belum selesai, matikan daya lalu ulangi.
+s0745	Radio berjalan normal: protokol serial membalas 2D ('-', ditolak), jadi sedang menjalankan firmware, bukan mode update.
+s0746	Urutannya: ① putus daya sepenuhnya ② tahan 
+s0747	 ③ nyalakan (LED hijau, layar gelap), lalu pakai “Tunggu loader”.
+s0748	Tidak ada balasan dan keempat probe tidak tersambung. Dua kemungkinan:
+s0749	① Tidak dalam mode update: putus daya sepenuhnya, tahan 
+s0750	 lalu nyalakan (LED hijau, layar gelap);
+s0751	② 0x52 power-up ini sudah menjawab dan langkah berikutnya tidak selesai: matikan daya lalu masuk lagi untuk bertanya ulang.
+s0752	Ada byte acak di jalur (
+s0753	) dan 06 tak pernah datang: kemungkinan radio masih booting atau jalur hanya satu arah.
+s0754	Langkah 3 (model): radio menyebut diri “
+s0755	”, bukan 
+s0756	Kalau string itu juga diawali BFUV32, itu varian lain seri yang sama — beri tahu saya, akan saya tambahkan ke tabel model.
+s0757	Sudah handshake sebelum power-up ini (
+s0758	 loader siap: 
+s0759	Lanjut dari status lama gagal (
+s0760	), menanyakan ulang
+s0761	0x52 power-up ini sudah dipakai, lanjut di “
+s0762	”, model 
+s0763	Langkah 2 (parameter): radio membalas 
+s0764	, seharusnya 4D 01 09.
+s0765	 Model=
+s0766	 (bukan string model DM-32UV)
+s0767	Langkah 7: blok kepala terkirim, radio menghapus area aplikasi (maks ~15 detik)……
+s0768	 (menghapus)
+s0769	Blok 
+s0770	 ulangi kirim (ke-
+s0771	 kali)
+s0772	02 diterima 
+s0773	  bukan 43
+s0774	Ditolak (NAK)
+s0775	Membalas 
+s0776	Langkah 8 blok 
+s0777	  kali gagal (
+s0778	). Area aplikasi sudah dihapus dan radio tidak menyala: masuk lagi ke mode update lalu tulis ulang.
+s0779	Image kosong
+s0780	Image 
+s0781	 byte tidak muat di 0x
+s0782	16 byte pertama image kosong; ini bukan aplikasi
+s0783	 byte, 
+s0784	loader baru saja handshake (
+s0785	  detik lalu, 
+s0786	), 0x52 tidak dikirim ulang, langsung menulis
+s0787	loader sudah handshake (
+s0788	Handshake pertama gagal (
+s0789	Sekarang menunggu loader: putus daya → tahan 
+s0790	 → nyalakan (LED hijau, layar gelap); tunggu hingga 30 detik, lalu lanjut otomatis
+s0791	), mulai menulis
+s0792	Blok kepala tidak dijawab: mungkin radio baru kehilangan daya; sambungkan ulang loader lalu kirim blok kepala lagi
+s0793	Dibatalkan (area aplikasi terhapus; tulis ulang agar menyala)
+s0794	Selesai, radio sedang restart
+s0795	(tidak ada)
+s0796	Area 9 tidak menjawab
+s0797	Firmware keluarga OpenDMR\n  versi struktur 
+s0798	, kode model 
+s0799	\n  versi: 
+s0800	\n  build: 
+s0801	\n  bit fitur 0x%04X
+s0802	Header area data kustom tidak terbaca
+s0803	Area data kustom (0x
+s0804	) bukan header OpenGD77 (terbaca 
+s0805	  panjang 
+s0806	  ← blok satelit
+s0807	Keluarga OpenDMR: satelit ada di area data kustom 0x
+s0808	 dalam rantai blok, dibaca langsung dari flash dengan 'R 1', bukan perintah 0x26 A5 5A.\n
+s0809	  Rantai ini kosong: codeplug ini belum punya data kustom.\n
+s0810	  di rantai 
+s0811	 blok:\n
+s0812	Blok satelit di +0x
+s0813	, panjang 
+s0814	  byte, maksimal 
+s0815	  sat (satu entri 
+s0816	 byte).
+s0817	Belum ada blok satelit: +0x
+s0818	 masih ada ruang; blok dibuat saat menulis satelit.
+s0819	Blok satelit tidak ada dan tidak ada ruang: area data kustom penuh.
+s0820	Header codeplug tidak terbaca
+s0821	Header codeplug bukan OpenGD77 (terbaca 
+s0822	), layout ini tidak cocok.
+s0823	Codeplug ini tidak punya blok satelit (type 3).
+s0824	  suara %.5f / %.5f
+s0825	Blok satelit kosong.
+s0826	Radio berisi 
+s0827	 sat:\n
+s0828	), layout ini tidak cocok
+s0829	Tidak ada satelit untuk ditulis
+s0830	 Maks 25 sat per tulis, di sini ada 
+s0831	Area data kustom tidak terbaca (0x
+s0832	 mulai, 12 KB)
+s0833	), tidak ditulis
+s0834	Rantai blok di luar rentang; tidak ada tempat untuk satelit
+s0835	Blok satelit di radio adalah 
+s0836	  byte, bukan 
+s0837	; format tidak cocok, tidak ditulis
+s0838	Area data kustom tidak cukup untuk blok satelit (sisa 
+s0839	Blok satelit lama gagal disimpan, jadi tidak ditulis:
+s0840	Radio menolak sektor 0x
+s0841	 saat menulis (
+s0842	Baca ulang setelah menulis gagal
+s0843	Baca ulang tidak cocok (offset blok 
+s0844	): jangan cabut; klik “② Baca satelit radio saat ini” lagi untuk memeriksa
+s0845	Menulis 
+s0846	 sat, blok di 0x
+s0847	 menyentuh 
+s0848	 sektor 4 KB, baca ulang identik byte demi byte.
+s0849	Call sign (0x00E0) tidak terbaca
+s0850	DMR ID (0x00E8) tidak terbaca
+s0851	Call sign maksimal 8 karakter
+s0852	Sektor 0x0000 tidak terbaca (harus diambil apa adanya sebelum diubah)
+s0853	Baca ulang sektor 0x0000 gagal
+s0854	Baca ulang tidak cocok: 0x
+s0855	  ditulis 
+s0856	  terbaca 
+s0857	Mode di luar rentang
+s0858	Frekuensi RX dan TX wajib diisi
+s0859	Power adalah byte 0–255
+s0860	Squelch 0–21
+s0861	Timeout TX 0–3825 detik (langkah 15 detik di rekaman)
+s0862	Timeslot hanya 1 atau 2
+s0863	Nomor kontak 0–65535
+s0864	Nomor APRS 0–255
+s0865	Tone salah (103.5 / D023N / kosong)
+s0866	DMR ID kanal harus 1–16776415
+s0867	Frekuensi RX salah (pakai MHz)
+s0868	Frekuensi TX salah (pakai MHz)
+s0869	Color code harus 0–15
+s0870	Sektor kanal ini tidak terbaca: 0x
+s0871	Sektor yang dilewati kanal ini tidak terbaca: 0x
+s0872	Baca ulang gagal
+s0873	Baca ulang entri baru gagal; bitmap tidak diubah
+s0874	Baca ulang entri baru: byte 
+s0875	  tidak cocok; bitmap tidak diubah (entri belum ada)
+s0876	Rekaman sudah ditulis, tapi bitmap bank 0x
+s0877	) tidak terbaca, jadi bit tidak diset
+s0878	Rekaman sudah ditulis tapi penulisan bitmap ditolak; entri belum ada
+s0879	Baca ulang bitmap tidak cocok; entri belum ada
+s0880	Bitmap bank tidak terbaca (0x
+s0881	), entri ini tidak diubah
+s0882	Radio menolak penulisan bitmap (0x
+s0883	), rekaman tidak diubah
+s0884	Baca ulang bitmap tidak cocok; rekaman tidak diubah
+s0885	Baca ulang entri ini setelah hapus gagal
+s0886	Setelah hapus, baca ulang byte 
+s0887	  bukan FF (
+s0888	); jangan pakai kanal ini lagi
+s0889	Radio belum dikenali
+s0890	Belum ada kanal terbaca di halaman ini
+s0891	Belum dibaca
+s0892	 kanal (
+s0893	 mulai)
+s0894	Belum pernah dibaca
+s0895	JSON 
+s0896	  karakter harus '
+s0897	Di JSON, '
+s0898	' tidak cocok
+s0899	String JSON tidak ditutup
+s0900	  karakter tidak dikenali
+s0901	Root daftar bukan objek
+s0902	Daftar tidak punya array items
+s0903	Root releases.json bukan objek
+s0904	releases.json tidak punya array releases
+s0905	releases.json tidak punya 
+s0906	 image
+s0907	Root site.json bukan objek
+s0908	site.json tidak punya 
+s0909	site.json tidak memberi path/ukuran/SHA-256 image
+s0910	Root daftar image bukan objek
+s0911	Daftar image tidak punya image.file / size / sha256
+s0912	OpenDMR: GitHub tidak terjangkau, memakai salinan bawaan (setelah ganti jaringan klik “Ambil online lagi”)
+s0913	WaveX: GitHub tidak terjangkau, memakai salinan bawaan (setelah ganti jaringan klik “Ambil online lagi”)
+s0914	 Daftar online gagal diambil (
+s0915	), sementara pakai salinan bawaan
+s0916	Catatan Mandarin di bawah
+s0917	Mendukung OpenDMR
+s0918	Dukungan OpenDMR
+s0919	Situs resmi
+s0920	Traktir saya kopi
+s0921	GitHub tidak terjangkau (tidak dicoba ulang sekarang). Ganti ke data seluler atau proxy lalu klik “Ambil online lagi”
+s0922	 Unduhan terputus, mencoba lagi 
+s0923	Hanya terunduh 
+s0924	Unduhan gagal: 
+s0925	Ekstrak 
+s0926	 tunggu 
+s0927	Zip ini berisi beberapa .bin (
+s0928	), tidak jelas mana yang harus ditulis.
+s0929	Cek halaman unduhan untuk model Anda, atau impor bin itu secara manual.
+s0930	Tidak ada .bin di dalam zip
+s0931	Entri ini tidak punya URL unduhan
+s0932	Ukuran tidak cocok: daftar 
+s0933	  byte, terunduh 
+s0934	SHA-256 tidak cocok: daftar 
+s0935	…, aktual 
+s0936	Verifikasi lolos
+s0937	SHA-256 halaman rilis tidak cocok dengan paket:
+s0938	SHA-256 image hasil ekstrak tidak cocok:
+s0939	SHA-256 halaman rilis tidak cocok dengan image hasil ekstrak
+s0940	Ekstrak selesai
+s0941	  panjang nama tidak valid
+s0942	 TLE bukan 69 byte per baris
+s0943	Radio membalas info satelit tak dikenal (
+s0944	 Versi protokol satelit firmware 
+s0945	, perlu ≥5
+s0946	Protokol satelit v
+s0947	, kapasitas 
+s0948	Gagal membaca daftar satelit
+s0949	Panjang daftar satelit salah
+s0950	Frekuensi tidak terbaca
+s0951	RX %.5f / TX %.5f
+s0952	Tidak ada yang dicentang: tidak ada yang ditulis
+s0953	Jumlah entri frekuensi tidak sama dengan jumlah satelit
+s0954	Protokol satelit firmware tidak memenuhi (perlu ≥5)
+s0955	Lebih dari 4 sat perlu protokol v6; ini v
+s0956	Radio tidak bisa menyimpan sebanyak itu (batas 
+s0957	Data 
+s0958	  byte, CRC32 
+s0959	Radio tidak memberi ID transaksi
+s0960	 byte tidak dikonfirmasi
+s0961	Sudah commit, verifikasi baca ulang……
+s0962	Jumlah satelit hasil baca ulang salah
+s0963	NORAD baca ulang tidak cocok: #
+s0964	Jumlah entri frekuensi hasil baca ulang salah
+s0965	Frekuensi baca ulang tidak cocok: #
+s0966	Terverifikasi: daftar dan frekuensi cocok
+s0967	Nilai CRC-16/XMODEM 
+s0968	, seharusnya 31C3
+s0969	Format blok kepala salah: [
+s0970	blok kepala 128 byte: nama berkas + panjang desimal
+s0971	Panjang frame atau komplemen nomor blok salah
+s0972	Frame data 1028 byte; blok 256 membungkus ke 00 FF
+s0973	 Ditulis 
+s0974	 byte berbeda dari image asli
+s0975	04 penutup tidak diterima
+s0976	Error di sisi radio: 
+s0977	Tulis penuh 300 KB: 
+s0978	  blok, identik byte demi byte
+s0979	Gagal tulis penuh: 
+s0980	Gagal tulis penuh 300 KB: 
+s0981	Blok rusak tidak lewat jalur kirim ulang
+s0982	Kirim ulang blok rusak: NAK 
+s0983	  kali lalu berhasil
+s0984	Gagal kirim ulang blok rusak: 
+s0985	Gagal kirim ulang blok rusak
+s0986	Melaporkan sukses padahal radio tidak menjawab
+s0987	Harus gagal bila radio tidak menjawab
+s0988	Radio tidak menjawab → sarankan mode update
+s0989	Petunjuk saat tidak ada jawaban kurang jelas
+s0990	Tidak berhenti saat model tidak cocok
+s0991	Harus berhenti bila model tidak cocok
+s0992	Model tidak cocok → berhenti dan jelaskan
+s0993	Nama terlalu panjang: sekarang 
+s0994	  byte, batas 
+s0995	  byte (firmware ini menggambar UTF-8: 3 byte per aksara CJK, maks 
+s0996	  aksara CJK)
+s0997	  byte (1 byte huruf Latin, 2 byte CJK, maks 
+s0998	0x52 dijawab, parameter belum ditanya
+s0999	Parameter dijawab, model belum ditanya
+s1000	Model dikenali, tinggal dua langkah sebelum menerima image
+s1001	Langkah 4 lolos
+s1002	Langkah 5 lolos
+s1003	Siap, menunggu image
+s1004	Koneksi
+s1005	Tentang
+s1006	Versi
+s1007	Antarmuka
+s1008	Sepuluh palet dan material dari APRSLocus
+s1009	Bahasa
+s1010	Penulis
+s1011	Serial via jSerialComm; protokol tulis sama persis byte demi byte dengan aplikasi ponsel, dan setiap perubahan UI dicek lewat baca ulang nyata.
+s1012	Setelah dibaca: ubah RX/TX di Codeplug, tambah efemeris di Satelit, simpan per area di Cadangan.
+s1013	Lokasi / APRS
+s1014	Nomor laporan APRS (0 = mati)
+s1015	Talker Alias · TS1
+s1016	Talker Alias · TS2
+s1017	No. laporan 
+s1018	Talker Alias
+s1019	Mati
+s1020	Teks
+s1021	APRS+teks
+s1022	Nomor laporan APRS harus angka (0–255, 0 = mati)
+s1023	Frekuensi (RX / TX)
+s1024	Entri katalog
+s1025	Tautan + ukuran + SHA-256
+s1026	Dari halaman web
+s1027	Jalur tulis
+s1028	Keluarga & basis
+s1029	Bolak-balik (nama CJK / APRS / Alias)
+s1030	Simulasi tulis penuh
+s1034	Masuk mode update (mati → tahan SK1+PTT → nyala)
+s1035	Radio menyala (sudah ada loader)
+s1036	Flasher web (Chrome/Edge + kabel)
+s1038	Keluarga ini tidak ada di katalog
+s1039	Tidak ada tautan maupun halaman
+s1040	 · SHA-256 tidak ada
+s1041	Tidak bisa encode: 
+s1042	Frekuensi tidak sama
+s1043	Nama tidak sama (
+s1044	Nomor APRS tidak sama (
+s1045	 , seharusnya 
+s1046	Talker Alias tidak sama (
+s1047	Mode tidak sama
+s1048	Panjang salah: 
+s1049	Byte 
+s1050	 berbeda
+s1051	Tidak ada frame akhir
+s1052	Gagal menulis: 
+s1053	Firmware ini tidak punya field ini
+s1054	Simulasi tujuh keluarga
+s1055	Tulis + fitur masing-masing
+s1056	6 cek × 7 keluarga, tanpa radio
+s1057	Jalankan simulasi
+s1058	Lulus 
+s1059	 · perhatian 
+s1060	 · gagal 
+s1061	Hanya lapisan protokol: katalog, jalur ambil, jalur tulis, keluarga codeplug, bolak-balik, tulis penuh. Radio benar-benar menyala tetap perlu uji nyata.
+s1062	Blok konfigurasi APRS tak terbaca (0x
+s1063	)
+s1064	APRS hanya slot 1–8
+s1065	Radio belum punya stasiun APRS
+s1066	Stasiun APRS dibaca: 
+s1067	
+s1068	Gagal membaca stasiun APRS: 
+s1069	+ Baru
+s1070	Stasiun APRS
+s1071	Nama
+s1072	SSID
+s1073	Jalur digipeater
+s1074	Simbol
+s1075	Komentar
+s1076	Frekuensi beacon (MHz, kosong = kanal)
+s1077	Posisi tetap
+s1078	300 baud
+s1079	Kirim QSY
+s1080	Pantau
+s1081	Ambiguitas posisi
+s1082	Lintang / Bujur
+s1083	Bujur
+s1084	Ubah ini
+s1086	Baca ulang codeplug
+s1087	Pilih stasiun
+s1088	Pilih satu di kiri; panel kanan menampilkan callsign, jalur, simbol, komentar, frekuensi beacon dan posisi. Ubah dan buat di sini. Hanya firmware OpenDMR yang punya blok ini.
+s1089	Codeplug belum dibaca
+s1090	Nama maksimal 8 karakter
+s1091	Komentar maksimal 24 karakter
+s1093	Frekuensi ikut kanal
+s1094	Langsung
+s1095	Tanpa koordinat
+s1096	Opsi
+s1097	 (nama ≤ 8, komentar ≤ 24)
+s1098	Nama tidak boleh kosong
+s1099	Tabel simbol
+s1100	DM32Mayhem (SarahRose)
+s1101	.bin yang ada masuk ke "Tulis manual"; unduhan tersimpan di Desktop\DM32-PC\firmware\
+s1102	Pohon RadioFoundry
+s1103	96 KB · identik byte
+s1104	 uji
+s1105	Uji unduh
+s1106	Fitur khusus
+s1112	Tidak ada catatan unduh
+s1115	 lulus
+s1116	perhatian 
+s1117	 pemeriksaan
+s1118	Tanpa katalog
+s1119	assets/firmware/catalog.json tidak ada di jar
+s1120	Tiap baris hanya protokol atau uji unduh; radio benar-benar menyala tetap perlu uji nyata.
+s1121	Laporan simulasi
+s1107	Stasiun APRS / almanak / mode NXDN·P25·YSF bisa diubah
+s1108	Alias·SFR bisa diubah; NXDN/P25 hanya lihat
+s1109	Nama CJK GB→UTF-8 otomatis
+s1110	Kanal NXDN: hanya nama dan frekuensi
+s1111	1.4–1.8 bisa diunduh dari halaman rilis
+s1113	Dikompilasi di web; alat hanya membuka halaman
+s1114	Codeplug 0x700000; tulis lewat web
