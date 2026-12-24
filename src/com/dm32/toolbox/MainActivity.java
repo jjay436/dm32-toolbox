@@ -2374,6 +2374,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             say("出错：" + t);
         } finally {
             lineGive();
+            if (!HOME_JOB.equals(why)) scheduleHome();   // 读完 4 秒没人再点，就把电台放回信道页
         }
     }
 
@@ -2386,6 +2387,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
      * 但把话说明白：这条没排上。
      */
     @Override public void bgLine(String why, Runnable r) {
+        homeToken++;                       // 又有人点了：把「4 秒后收尾」作废，让这条活自己收尾
         if (!lineTake(why)) {
             toastLong("线上正忙，这条没排上；等它做完再点一次");
             return;
@@ -3022,7 +3024,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 + "· 'C' 5 关掉 CPS 屏——固件要静默 2 秒才真的关，所以这里会等够再放手；\n"
                 + "· 'C' 6 0 让它存设置并重启（OpenDMR / RadioFoundry 及各家 fork 都认这条）。\n"
                 + "还是没有反应：按一下电台任意键，或者关机再开。信道数据早就存好了，这一步只影响屏幕。");
-        CheckBox auto = check("写完自动让电台回正常界面（默认开）", autoRebootOn());
+        CheckBox auto = check("读写完自动让电台回正常界面（默认开）", autoRebootOn());
         auto.setPadding(0, dp(8), 0, 0);
         auto.setOnCheckedChangeListener((b, on) -> setAutoReboot(on));
         c.addView(auto);
@@ -4583,6 +4585,53 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         }
     }
 
+    // ------------------------------------------------------ 读完也让电台回正常页
+    // 读一次（识别 / 读信道 / 读卫星 / 一键全读）之后，电台会停在「PC 连接」那一屏等人按键。
+    // 这里按 CPS 的正序把它放回去：'C' 5 关屏 + 静默 2 秒，屏一关电台自己回信道页。
+    // 不重启 —— 读一次就重启一次太吵，写完好坏另有一套（releaseRadio）。
+
+    static final String HOME_JOB = "收尾·回正常界面";
+    volatile int homeToken;
+
+    /** 一条活干完后延迟 4 秒收尾：这期间没人再点，才把电台放回去（连着点几下只收一次）。 */
+    void scheduleHome() {
+        if (!autoRebootOn() || radioMode == null) return;
+        final int tok = ++homeToken;
+        getWindow().getDecorView().postDelayed(() -> {
+            if (tok != homeToken) return;                       // 又有人点了，交给那条活去收尾
+            if (lineOwner != null) { scheduleHome(); return; }   // 线上还有活，往后挪
+            bgLine(HOME_JOB, this::homeRadio);
+        }, 4000);
+    }
+
+    /** 关 CPS 屏、让电台自己回信道页；串口关掉就完事。 */
+    void homeRadio() {
+        String fam = radioMode == null ? "" : radioMode;
+        if (fam.contains("WaveX")) {
+            say("WaveX 是另一套 AB CD 帧，这版不发退出命令：按一下电台任意键就回信道页。");
+            Evt.log(logDir(), "radio.home", "fam", fam, "ok", false, "why", "WaveX 无退出命令");
+            return;
+        }
+        long t0 = System.currentTimeMillis();
+        Port p = cable();
+        if (p == null) {
+            Evt.log(logDir(), "radio.home", "ok", false, "err", "串口打不开");
+            return;
+        }
+        try {
+            DebugLink dl = new DebugLink(p, 1200);
+            dl.cpsClose();
+            Thread.sleep(2300);          // 屏要静默 2 秒才真的关（cps_screen.c 的 CLOSE_DELAY_MS）
+            closePort();
+            Thread.sleep(400);
+            Evt.log(logDir(), "radio.home", "fam", fam, "ms", System.currentTimeMillis() - t0, "ok", true);
+            say("读完把电台放回去了：已发关屏，电台自己回到信道界面。");
+        } catch (Throwable t) {
+            Evt.log(logDir(), "radio.home", "ok", false, "err", String.valueOf(t));
+            closePort();
+        }
+    }
+
     /** 一次读写码表收尾：先让电台自己重启（能重启的固件族占了绝大多数），再放开串口。 */
     void releaseRadio() {
         needRadioRestart = true;
@@ -5936,7 +5985,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 "那说明这一版固件没读 0xEC0000（不同 fork 的落点可能不一样）。\n\n"
                 + "· 先点 ① 看这一块现在是不是「H6FN」：是，说明位置对，只是固件没启用；不是，说明这个 fork 换了地址；\n"
                 + "· 把 ① 的输出发我，我按它的固件镜像去找读字库那段代码，再定地址；\n"
-                + "· 写坏了不要紧：勾「写完自动让电台回正常界面」照样能开机，回来用 ② 重写或者用存下的那份回滚。");
+                + "· 写坏了不要紧：勾「读写完自动让电台回正常界面」照样能开机，回来用 ② 重写或者用存下的那份回滚。");
         body.addView(c2);
     }
 
