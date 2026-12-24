@@ -3867,6 +3867,11 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         glp.topMargin = dp(12);
         main.addView(go);
 
+        // 2.27.0：选好了才发现想换一家——以前只能回首页再来一遍，这里给一个就地换的入口
+        if (ready) {
+            addRow(main, "换一份固件", "就地另挑一份，不用回首页", this::pickFirmwareSheet);
+        }
+
         // 底稿状态：没存的两项标红，点一下就进备份页（不用自己去找）
         boolean bp = progOk(), bf = flashOk();
         String progTxt = bp ? hhmm(bkProgAt) + " ✓"
@@ -4947,22 +4952,24 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     return;
                 }
                 askCanBoot(() -> {
-                boolean um = radioMode != null && radioMode.contains("更新模式") || flashDead;
+                if (!flashDead) {                  // 2.27.0：说了能开机就不再问第二遍，直接读信息开刷
+                    autoOnlineThenFlash(name);
+                    return;
+                }
+                boolean um = true;
                 // 在线升级靠的是「电台现在跑的那份固件」里的写入器：实测只有 OpenDMR 系带。
                 // 用户说这台开不了机（或不确定）时一律不走在线：那会儿电台根本没在跑固件。
                 boolean srcOnline = radioMode != null && radioMode.contains("OpenDMR");
                 final boolean online = !um && srcOnline;
                 String msg;
                 if (um) {
-                    msg = flashDead
-                            ? "这台开不了机，就走更新模式（片内 boot ROM）——这条路跟 flash 里存着什么无关，是唯一的救砖通道。\n\n"
+                    msg = "这台开不了机，就走更新模式（片内 boot ROM）——这条路跟 flash 里存着什么无关，是唯一的救砖通道。\n\n"
                               + "开始之前：把电台关到底（旋钮没反应就拔电池再装回去），确认它是断电状态。\n\n"
                               + "点「开始」以后 App 才开始听，然后你：\n"
                               + "① 按住 PTT + SK1　② 开机　③ 绿 LED 亮、屏幕全黑就松手\n"
                               + "接上就自动开写，约 1 分钟。\n\n"
                               + "招呼只在上电那一下发一次，所以顺序必须是「App 先听、电台上电」。\n"
-                              + "写的时候别拔线、别断电。"
-                            : "走更新模式：整片写入应用区，约 1 分钟。\n\n写的时候别拔线、别断电，也别关机。";
+                              + "写的时候别拔线、别断电。";
                 } else if (online) {
                     msg = "走在线升级：电台开着就行，不用关机、不用按键。\n\n"
                             + "· 只写和现在不一样的扇区，约 1 分钟\n"
@@ -4990,6 +4997,42 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                         })
                         .show();
                 });
+            });
+        });
+    }
+
+    /**
+     * 2.27.0：用户选了「能正常开机」时不再弹第二层确认框。
+     * 先重新读一遍电台信息（型号 + 现在装的），认出来是 OpenDMR 就直接走在线升级开刷；
+     * 认出来别的（或没认出来）就走更新模式，由 doFlash 去听。
+     */
+    void autoOnlineThenFlash(String name) {
+        if (lockBusy) {
+            say("还有活儿在跑，等它完了再点");
+            toastLong("还有活儿在跑，等一下");
+            return;
+        }
+        say("说了能正常开机：先读一遍电台信息，认出来就直接刷「" + name + "」，不再问第二遍");
+        bgLine("读写电台", () -> {
+            String why = null;
+            try {
+                identify(null);
+            } catch (Throwable t) {
+                why = em(t);
+            }
+            final String bad = why;
+            runOnUiThread(() -> {
+                if (bad != null) say("读电台信息没成：" + bad + "（按已知情况接着走）");
+                boolean online = radioMode != null && radioMode.contains("OpenDMR");
+                if (online) {
+                    say("电台在跑 OpenDMR：走在线升级，电台开着就行，不用按键");
+                    toastLong("电台认出来了，在线升级开刷");
+                    doOnlineFlash();
+                } else {
+                    say("这台不在在线升级那条（" + (radioMode == null ? "还没认出族" : radioMode) + "）：改走更新模式");
+                    toastLong("这台走更新模式，开始听电台");
+                    doFlash();
+                }
             });
         });
     }
