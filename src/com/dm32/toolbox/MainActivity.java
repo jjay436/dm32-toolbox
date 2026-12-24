@@ -2247,6 +2247,12 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 wait = Math.max(0, 250 - (System.currentTimeMillis() - lastUi));
             }
         }
+        // 2.32.1：onCreate 前半段 logView 还是 null（loadKind 之类会先 say 一句），
+        // 这里不拦就是开机 NPE 闪退。日志本身已经进了 logBuf 与队列，界面起来后第一次刷新会补上。
+        if (logView == null) {
+            synchronized (logLock) { logPending = false; }
+            return;
+        }
         if (!needPost) return;
         final long w = wait;
         logView.postDelayed(() -> {
@@ -14671,7 +14677,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         else Text.setNameKind(nameCodecOfFirmware());
         resyncNameFlags();
         String tag = "名字编码：" + Text.nameKindText() + " · " + nameCodecNote();
-        if (before != Text.nameKind() || !tag.equals(lastCodecTag)) {
+        if (famKind() >= 0 && (before != Text.nameKind() || !tag.equals(lastCodecTag))) {
             lastCodecTag = tag;
             say(tag);
         }
