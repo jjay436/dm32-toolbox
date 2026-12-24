@@ -14610,6 +14610,11 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     + " 个（新建 " + pl[0] + "）、接收组 " + impPack.rl.size() + " 个（新建 " + pl[1]
                     + "）、区域 " + impPack.zn.size() + " 个（新建 " + pl[2] + "）；同名的不重复建，信道上的联系人 / 接收组按名字对上新编号";
         }
+        int pend = pendingNameFixes();
+        if (pend > 0) {
+            msg += "\n· 另有 " + pend + " 条联系人 / 接收组 / 区域 / DTMF 的名字存的还是旧编码，这次一起按 "
+                    + Text.nameKindText() + " 重编译写回（不写的话电台屏幕上还是乱码）";
+        }
         if (canForce) {
             msg += "\n· 强制全写：不看差异，" + ofList.size()
                     + " 条每条都擦一次、写一次再回读（约 4 分钟，只在怀疑电台里那几条坏了时用）";
@@ -14808,6 +14813,11 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         lockOpen("写入信道", "把信道表写回电台", "只写真的变了的扇区；每条写完回读比对。中途别拔线。");
         bgLine("写信道", () -> {
             try {
+                // 2.32.2：写信道之前，先把联系人 / 接收组 / 区域 / DTMF 里名字编码和这台固件不一致的，
+                // 按「名字字符串 + 这台固件的编码」重编译写回去。以前只写信道，台上那几条 UTF-8 名字
+                // 永远没人动，用户就会觉得「读了也写了，屏幕还是乱码」。
+                int nf = fixNamesOnRadio(p);
+                if (nf > 0) say("顺手把 " + nf + " 条名字按 " + Text.nameKindText() + " 重编译写回了电台");
                 final int n = ofList.size();
                 // 2.20.72：整表重写 = 不看 dirty，把每一条都按当前族重新编码、写到当前基址。
                 // 换过族（HK6B → OpenDMR）时整表都没改过，只写 dirty 会出现「真写进去 0 条」。
@@ -17584,6 +17594,47 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 .setMessage(sb.toString())
                 .setPositiveButton("知道了", null)
                 .show();
+    }
+
+    /**
+     * 2.32.2：把四张表里名字编码不一致的那几条，按「名字字符串 + 这台固件的编码」重编译后写回电台。
+     * 没有弹窗、不打断写入流程，给「写入电台」当场带上用；返回改好的条数。
+     * 每条写之前把它所在的 4 KB 扇区存一份，写完全扇区回读比对（Cps.writeRecord 内部就比对）。
+     */
+    int fixNamesOnRadio(Port p) {
+        final java.util.List<Integer> addrs = new java.util.ArrayList<>();
+        final java.util.List<byte[]> raws = new java.util.ArrayList<>();
+        final java.util.List<String> names = new java.util.ArrayList<>();
+        if (ctList != null) for (Cps.Contact c : ctList) if (c.recode) { addrs.add(c.addr); raws.add(c.raw); names.add(c.name); }
+        if (znList != null) for (Cps.Zone z : znList) if (z.recode) { addrs.add(z.addr); raws.add(z.raw); names.add(z.name); }
+        if (rlList != null) for (Cps.RxList l : rlList) if (l.recode) { addrs.add(l.addr); raws.add(l.raw); names.add(l.name); }
+        if (dtList != null) for (Cps.Dtmf d : dtList) if (d.recode) { addrs.add(d.addr); raws.add(d.raw); names.add(d.name); }
+        if (addrs.isEmpty()) return 0;
+        int ok = 0, lastSector = -1;
+        try {
+            for (int i = 0; i < addrs.size(); i++) {
+                int addr = addrs.get(i);
+                int sector = addr & ~0xFFF;
+                if (sector != lastSector) {
+                    if (!saveSector(p, addr)) return ok;
+                    lastSector = sector;
+                }
+                byte[] rec = raws.get(i).clone();
+                byte[] nm = Text.encodeNameFit(names.get(i), 16);
+                for (int k = 0; k < 16; k++) rec[k] = k < nm.length ? nm[k] : (byte) 0xFF;
+                Cps.writeRecord(p, addr, rec);
+                raws.set(i, rec);
+                ok++;
+            }
+        } catch (FlashError e) {
+            say("名字重编译写到 " + ok + "/" + addrs.size() + " 条时出错：" + e.getMessage());
+            return ok;
+        }
+        if (ctList != null) for (Cps.Contact c : ctList) c.recode = false;
+        if (znList != null) for (Cps.Zone z : znList) z.recode = false;
+        if (rlList != null) for (Cps.RxList l : rlList) l.recode = false;
+        if (dtList != null) for (Cps.Dtmf d : dtList) d.recode = false;
+        return ok;
     }
 
     /**
