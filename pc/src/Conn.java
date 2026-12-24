@@ -345,6 +345,135 @@ class Conn {
         }, "dm32-dtmf").start();
     }
 
+    /**
+     * 0.26 码表页唯一那颗「读电台」：信道 + APRS + 联系人 + 接收组 + 区域 + DTMF 一次读完，
+     * 读的过程按 6 段报进度，读完让电台退出 PC 连接屏自己回信道页。
+     * 以前六张表各有各的「读」，要读齐得来来回点六次、还要等六次。
+     */
+    static void readAll() {
+        if (Radio.busy) {
+            Ui.alert(I18n.t("s0042","正忙，等这一步做完再点"));
+            return;
+        }
+        if (!Ser.ensureOpen()) {
+            Ui.alert(I18n.t("s0002","先在「串口」页打开写频线"));
+            return;
+        }
+        Radio.busy = true;
+        Radio.err = "";
+        Radio.stage = I18n.t("s1480","读电台");
+        Ui.paintState();
+        new Thread(() -> {
+            Ser.sniff = false;
+            long t0 = System.currentTimeMillis();
+            int ok = 0;
+            StringBuilder bad = new StringBuilder();
+            try {
+                Link link = new Link(Ser.port);
+                if (!Radio.identified() || Radio.kind != OpenFw.KIND_OPENDMR) {
+                    Radio.stage = I18n.t("s0020","识别固件");
+                    Ui.paintState();
+                    String od = null;
+                    try { od = OpenDmr.probe(link); } catch (Throwable ignore) {}
+                    if (od == null) {
+                        throw new FlashError(I18n.t("s1481","这台不像是 OpenDMR 系。原厂固件请在首页点「连接并读码表」。"));
+                    }
+                    Radio.family = "OpenDMR";
+                    Radio.info = od;
+                    Radio.ver = Conn.pickVer(od);
+                    Radio.kind = 1;
+                    Radio.cd = OpenDmr.customBase(0);
+                    Radio.applyNameKind();
+                    Ser.log(I18n.t("s0021","认出开放固件：") + Radio.versionText());
+                }
+                // ① 信道
+                Radio.stage = I18n.t("s1482","1/6 读信道");
+                Ui.paintState();
+                Radio.channels = OpenFw.list(link, Radio.kind, 0, (a, b) -> {
+                    Radio.stage = I18n.t("s0507","读信道 ") + a + "/" + b;
+                    Ui.paintState();
+                });
+                Radio.ready = true;
+                ok++;
+                Ser.log(I18n.t("s0023","读信道完成：") + Radio.channels.size() + I18n.t("s0508"," 条"));
+                // ② APRS
+                Radio.stage = I18n.t("s1483","2/6 读 APRS 台站");
+                Ui.paintState();
+                try {
+                    Radio.aprsRaw = OpenFw.readAprs(link);
+                    Radio.aprs = OpenFw.parseAprs(Radio.aprsRaw);
+                    Radio.aprsNote = Radio.aprs.isEmpty() ? I18n.t("s1065","电台里没建 APRS 台站") : "";
+                    ok++;
+                } catch (Throwable t) {
+                    Radio.aprs = new ArrayList<>();
+                    Radio.aprsNote = String.valueOf(t.getMessage());
+                    bad.append("APRS ").append(Radio.aprsNote.replace('\n', ' ')).append("；");
+                }
+                // ③ 联系人
+                Radio.stage = I18n.t("s1484","3/6 读联系人");
+                Ui.paintState();
+                try {
+                    Radio.contacts = Cps.contacts(link, Radio.base, (a, b) -> {
+                        Radio.stage = I18n.t("s0517","读联系人 ") + a / 1024 + "/" + b / 1024 + " KB";
+                        Ui.paintState();
+                    });
+                    ok++;
+                } catch (Throwable t) {
+                    bad.append("联系人 ").append(String.valueOf(t.getMessage()).replace('\n', ' ')).append("；");
+                }
+                // ④ 接收组
+                Radio.stage = I18n.t("s1485","4/6 读接收组");
+                Ui.paintState();
+                try {
+                    Radio.rxLists = Cps.rxLists(link, Radio.base, (a, b) -> {
+                        Radio.stage = I18n.t("s0518","读接收组 ") + a + "/" + b;
+                        Ui.paintState();
+                    });
+                    ok++;
+                } catch (Throwable t) {
+                    bad.append("接收组 ").append(String.valueOf(t.getMessage()).replace('\n', ' ')).append("；");
+                }
+                // ⑤ 区域
+                Radio.stage = I18n.t("s1486","5/6 读区域");
+                Ui.paintState();
+                try {
+                    Radio.zones = Cps.zones(link, Radio.base);
+                    ok++;
+                } catch (Throwable t) {
+                    bad.append("区域 ").append(String.valueOf(t.getMessage()).replace('\n', ' ')).append("；");
+                }
+                // ⑥ DTMF
+                Radio.stage = I18n.t("s1487","6/6 读 DTMF");
+                Ui.paintState();
+                try {
+                    Radio.dtmf = Cps.dtmfContacts(link, Radio.base);
+                    ok++;
+                } catch (Throwable t) {
+                    bad.append("DTMF ").append(String.valueOf(t.getMessage()).replace('\n', ' ')).append("；");
+                }
+                Radio.at = System.currentTimeMillis();
+                Radio.pct = 100;
+                Ser.log(I18n.t("s1488","✔ 读电台完成：") + ok + I18n.t("s1489","/6 张表 · 用时 ")
+                        + (System.currentTimeMillis() - t0) / 1000L + I18n.t("s0509"," 秒")
+                        + (bad.length() == 0 ? "" : I18n.t("s1490"," · 没读成的：") + bad));
+                // 读完让电台自己退出「PC 连接」屏回信道页（跟手机版一个口径）
+                try {
+                    new DebugLink(link, 2000).cpsRestart();
+                } catch (Throwable ignore) {}
+            }
+            catch (Throwable throwable) {
+                Radio.err = String.valueOf(throwable.getMessage());
+                Ser.log(I18n.t("s1491","✘ 读电台失败：") + Radio.err.replace('\n', ' '));
+            }
+            finally {
+                Ser.sniff = true;
+                Radio.busy = false;
+                Radio.stage = "";
+                SwingUtilities.invokeLater(Ui::refresh);
+            }
+        }, "dm32-readall").start();
+    }
+
     static void saveDtmf(Cps.Dtmf dtmf, String string, String string2) {
         String string3 = Cps.applyDtmf(dtmf, string, string2);
         if (string3 != null) {
@@ -661,6 +790,20 @@ class Conn {
                 Ser.log(I18n.t("s0071","写前存了旧星历块：") + file.getAbsolutePath() + "（" + byArray.length + I18n.t("s0531"," 字节）"));
             });
             Ser.log(string);
+            Radio.sats = OpenDmr.satelliteList(link, Radio.cd);
+            Ser.log(I18n.t("s0532","写完回读：电台现在 ") + Radio.sats.size() + I18n.t("s0454"," 颗"));
+        });
+    }
+
+    /** 0.26 卫星页「写这一颗」：只改这一颗的收/发/亚音/APRS 频率，名字和星历一个字节不动。 */
+    static void writeSatFreq(int index, int rxHz, int txHz, int toneTenths, int aprsRxHz, int aprsTxHz) {
+        Conn.writeOne(I18n.t("s1492","第 ") + (index + 1) + I18n.t("s1493"," 颗卫星的频率"), () -> {
+            Link link = new Link(Ser.port);
+            if (!"OpenDMR".equals(Radio.family)) {
+                throw new FlashError(I18n.t("s0066","这台不是 OpenDMR 系，卫星块的布局对不上"));
+            }
+            String s = OpenDmr.patchSatFreq(link, Radio.cd, index, rxHz, txHz, toneTenths, aprsRxHz, aprsTxHz);
+            Ser.log(s);
             Radio.sats = OpenDmr.satelliteList(link, Radio.cd);
             Ser.log(I18n.t("s0532","写完回读：电台现在 ") + Radio.sats.size() + I18n.t("s0454"," 颗"));
         });

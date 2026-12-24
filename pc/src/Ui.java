@@ -78,6 +78,8 @@ import javax.swing.filechooser.FileNameExtensionFilter;
 
 class Ui {
     static String page = "home";
+    /** 0.26：码表页六张表共用同一个 page（"cps"），这一行决定现在显示哪一张表。 */
+    static String cpsTab = "cps";
     static List<Satellite.Record> satTle = new ArrayList<Satellite.Record>();
     static Set<Integer> satSel = new HashSet<Integer>();
     static Pill pillCable;
@@ -245,8 +247,13 @@ class Ui {
         return Ui.isSplitPage(Ui.page);
     }
 
+    /** 选中项 / 列表滚动位置的键：码表页里六张表各记各的，切页签不会互相踩。 */
+    static String slot() {
+        return Ui.isCpsPage(Ui.page) ? "cp:" + Ui.cpsTab : Ui.page;
+    }
+
     static String sel() {
-        String s = Ui.splitSel.get(Ui.page);
+        String s = Ui.splitSel.get(Ui.slot());
         return s == null ? "" : s;
     }
 
@@ -255,7 +262,7 @@ class Ui {
     }
 
     static void pick(String key) {
-        Ui.splitSel.put(Ui.page, key);
+        Ui.splitSel.put(Ui.slot(), key);
         Ui.refresh();
     }
 
@@ -355,11 +362,11 @@ class Ui {
         sp.setAlignmentX(0.0f);
         sp.setPreferredSize(new Dimension(100, 420));
         sp.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
-        final Integer keep = Ui.splitScroll.get(Ui.page);
+        final Integer keep = Ui.splitScroll.get(Ui.slot());
         if (keep != null && keep.intValue() > 0) {
             SwingUtilities.invokeLater(() -> sp.getVerticalScrollBar().setValue(keep.intValue()));
         }
-        sp.getVerticalScrollBar().addAdjustmentListener(ev -> Ui.splitScroll.put(Ui.page, ev.getValue()));
+        sp.getVerticalScrollBar().addAdjustmentListener(ev -> Ui.splitScroll.put(Ui.slot(), ev.getValue()));
         card.add(sp);
         return card;
     }
@@ -390,8 +397,8 @@ class Ui {
             Btn b = new Btn(t[1] + (cnt > 0 ? "  " + cnt : ""), on ? Theme.acc() : Theme.inner(), on ? Color.WHITE : Theme.txt(), false);
             b.setAlignmentY(0.5f);
             b.addActionListener(actionEvent -> {
-                Ui.page = t[0];
-                Ui.splitScroll.clear();
+                Ui.cpsTab = t[0];
+                Ui.page = "cps";
                 Ui.refresh();
             });
             p.add(b);
@@ -523,10 +530,13 @@ class Ui {
             Ui.alert(I18n.t("s0142","没有改动。点左边某一条信道，在右栏点「改这一条」改名、改收发频率。"));
             return;
         }
-        int r = JOptionPane.showConfirmDialog(App.INST, I18n.t("s0449","把改过的 ") + n + I18n.t("s0450"," 条写回电台？\n\n只写这 ") + n + I18n.t("s0451"," 条，其余一个字节都不动，写完回读比对。")
-                + "\n\n" + I18n.t("s1468","写之前会先把名字按这台固件的编码（") + Text.nameKindText()
-                + I18n.t("s1469","）整表重编译一遍：信道 / 联系人 / 接收组 / 区域 / DTMF 里写法不一样的名字一起改掉。"),
-                I18n.t("s0143","确认写回"), 2);
+        int r = JOptionPane.showConfirmDialog(App.INST,
+                I18n.t("s1524","把码表写回电台？") + "\n\n"
+                + I18n.t("s1525","· 信道：只写改过的 ") + n + I18n.t("s1526"," 条，其余一个字节都不动")
+                + "\n" + I18n.t("s1527","· 名字：写之前先按这台固件的编码（") + Text.nameKindText()
+                + I18n.t("s1528","）把六张表整表重编译一遍，写法不一样的一起改掉")
+                + "\n" + I18n.t("s1529","· 写完回读逐表比对，对不上当场报"),
+                I18n.t("s1530","写入电台"), 2);
         if (r == 0) {
             Conn.writeChannels();
         }
@@ -856,10 +866,11 @@ class Ui {
                 return Ui.fwListPage();
             }
             case "cps": {
-                return Ui.channelsPage();
+                return Ui.codeplugPage();
             }
             case "aprs": {
-                return Ui.aprsPage();
+                Ui.cpsTab = "aprs";
+                return Ui.codeplugPage();
             }
             case "sim": {
                 return App.DEV ? Ui.simPage() : Ui.firmwarePage();
@@ -874,16 +885,20 @@ class Ui {
                 return Ui.advPage();
             }
             case "zones": {
-                return Ui.zonesPage();
+                Ui.cpsTab = "zones";
+                return Ui.codeplugPage();
             }
             case "contacts": {
-                return Ui.contactsPage();
+                Ui.cpsTab = "contacts";
+                return Ui.codeplugPage();
             }
             case "rxl": {
-                return Ui.rxlPage();
+                Ui.cpsTab = "rxl";
+                return Ui.codeplugPage();
             }
             case "dtmf": {
-                return Ui.dtmfPage();
+                Ui.cpsTab = "dtmf";
+                return Ui.codeplugPage();
             }
         }
         return Ui.home();
@@ -956,10 +971,27 @@ class Ui {
         return col;
     }
 
-    static JComponent channelsPage() {
+    /** 码表页那颗「读取电台」：认得出来就一次读六张表，认不出来先整段识别再读。 */
+    static void readByFam() {
+        if (Radio.busy) {
+            return;
+        }
+        if (!Ser.ensureOpen()) {
+            page = "serial";
+            Ui.refresh();
+            return;
+        }
+        if (Radio.identified() && Radio.kind == OpenFw.KIND_OPENDMR) {
+            Conn.readAll();
+            return;
+        }
+        Ui.readCodeplug();
+    }
+
+    static JComponent channelsBody() {
         JPanel rows = Ui.listCol();
         if (Radio.channels.isEmpty()) {
-            rows.add(Ui.mdEmpty(Radio.busy ? I18n.t("s0171","正在读，稍等…") : I18n.t("s0172","还没有信道<br>点右上「重读码表」")));
+            rows.add(Ui.mdEmpty(Radio.busy ? I18n.t("s0171","正在读，稍等…") : I18n.t("s0172","还没有信道<br>点上面「读取电台」")));
         } else {
             int n = 0;
             for (OpenFw.Ch ch : Radio.channels) {
@@ -992,7 +1024,7 @@ class Ui {
             detail = Ui.cardPill(Radio.ready ? I18n.t("s0175","选一条信道") : I18n.t("s0176","还没读码表"), null, null);
             Ui.addNote(detail, Radio.ready
                     ? I18n.t("s0177","左边点一条，右栏列出它的接收、发射、模式、色码时隙、功率静噪和槽位；改名、改频率、删除都在右栏底部做。")
-                    : I18n.t("s0178","点右上「重读码表」连电台读一遍。带 * 的行是改过还没写回去的。"), 520);
+                    : I18n.t("s0178","点上面「读取电台」连电台读一遍。带 * 的行是改过还没写回去的。"), 520);
             detail.add(Box.createVerticalGlue());
         } else {
             detail = Ui.cardPill(selCh.name.isEmpty() ? I18n.t("s0173","（未命名）") : selCh.name + (selCh.dirty ? "  *" : ""),
@@ -1008,7 +1040,7 @@ class Ui {
             Ui.kvRow(detail, "APRS", selCh.aprs > 0 ? I18n.t("s1017","上报号 ") + selCh.aprs : I18n.t("s1019","关"));
             Ui.kvRow(detail, "Talker Alias", selCh.aliasTs1 < 0 ? I18n.t("s1053", "这家固件没这个字段")
                     : "TS1 " + an[Math.max(0, Math.min(selCh.aliasTs1, 3))] + "   ·   TS2 " + an[Math.max(0, Math.min(selCh.aliasTs2, 3))]);
-            Ui.addNote(detail, I18n.t("s0185","改完点「改这一条」，改过的行带 *；点右上「写回电台」只写带 * 的几条。"), 640);
+            Ui.addNote(detail, I18n.t("s0185","改完点「改这一条」，改过的行带 *；点上面「写入电台」只写带 * 的几条。"), 640);
             Btn bEdit = Ui.mdBtn(I18n.t("s0186","改这一条"), Theme.acc(), Color.WHITE, 104);
             bEdit.addActionListener(actionEvent -> Ui.editChannel(selCh));
             Btn bUp = Ui.mdBtn("↑", Theme.inner(), Theme.txt(), 46);
@@ -1024,26 +1056,106 @@ class Ui {
         rightCol.add(detail);
         rightCol.add(Box.createVerticalGlue());
 
-        Btn bRead = Ui.mdBtn(Radio.busy ? I18n.t("s0188","读…") : I18n.t("s0162","重读码表"), Theme.inner(), Theme.txt(), 92);
-        bRead.setEnabled(!Radio.busy);
-        bRead.addActionListener(actionEvent -> Ui.readCodeplug());
-        Btn bWrite = Ui.mdBtn(Radio.busy ? I18n.t("s0189","正在写…") : I18n.t("s0190","写回电台"), Theme.inner(), Theme.red(), 104);
-        bWrite.setEnabled(!Radio.busy);
-        bWrite.addActionListener(actionEvent -> Ui.writeBack());
+        return Ui.splitBody(left, rightCol);
+    }
+
+    // ================= 码表页（0.26）：一页一条动线 =================
+    // 读/写并排 → 六张表一排页签 → 点哪张在下面就改哪张。
+    // 以前六张表各有自己的页头和「读」，读齐要来回点六次；现在只有一个「读电台」和一个「写入电台」。
+    static JComponent codeplugPage() {
+        JPanel top = Ui.listCol();
         JPanel headRight = new JPanel(new FlowLayout(2, 8, 4));
         headRight.setOpaque(false);
-        Btn bCsv = Ui.mdBtn(I18n.t("s1355","CSV 包"), Theme.inner(), Theme.txt(), 76);
-        bCsv.setEnabled(!Radio.busy);
-        bCsv.addActionListener(actionEvent -> Ui.csvPackDialog());
-        Btn bName = Ui.mdBtn(I18n.t("s1459","名字编码"), Theme.inner(), Theme.txt(), 88);
-        bName.setEnabled(!Radio.busy && Radio.identified());
-        bName.addActionListener(actionEvent -> Ui.nameFixDialog());
-        headRight.add(bRead);
-        headRight.add(bCsv);
-        headRight.add(bName);
-        headRight.add(bWrite);
+        headRight.add(new Pill(Radio.ready ? I18n.t("s1494","读于 ") + Radio.atText() : I18n.t("s0150","未读"),
+                Radio.ready ? Theme.ok() : Theme.sub2()));
+        Btn bMore = Ui.mdBtn(I18n.t("s1495","⋯ 更多"), Theme.inner(), Theme.txt(), 76);
+        bMore.setEnabled(!Radio.busy);
+        bMore.addActionListener(actionEvent -> Ui.codeplugMore());
+        headRight.add(bMore);
+        top.add(Ui.pageHead(I18n.t("s0149","码表"), headRight));
+        top.add(Box.createVerticalStrut(10));
 
-        return Ui.splitShell(I18n.t("s0191","信道与联系人"), "cps", headRight, Ui.splitBody(left, rightCol));
+        // 读 / 写并排：同一个强调色、同一高度，只有「能不能点」区分（跟卫星页那一对同一个口径）
+        Btn bRead = new Btn(Radio.busy ? I18n.t("s0161","正在读…") : I18n.t("s1505","读取电台"), Theme.acc(), Color.WHITE, false);
+        bRead.setEnabled(!Radio.busy);
+        bRead.setPreferredSize(new Dimension(10, 40));
+        bRead.addActionListener(actionEvent -> Ui.readByFam());
+        int dirtyCh = 0;
+        for (OpenFw.Ch ch : Radio.channels) {
+            if (ch.dirty) ++dirtyCh;
+        }
+        Btn bWrite = new Btn(Radio.busy ? I18n.t("s0189","正在写…")
+                : (dirtyCh > 0 ? I18n.t("s0190","写入电台") + "  " + dirtyCh : I18n.t("s0190","写入电台")),
+                Theme.acc(), Color.WHITE, false);
+        bWrite.setEnabled(!Radio.busy && Radio.ready);
+        bWrite.setPreferredSize(new Dimension(10, 40));
+        bWrite.addActionListener(actionEvent -> Ui.writeBack());
+        JPanel rw = new JPanel(new GridLayout(1, 2, 8, 0));
+        rw.setOpaque(false);
+        rw.setAlignmentX(0.0f);
+        rw.setPreferredSize(new Dimension(100, 40));
+        rw.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+        rw.add(bRead);
+        rw.add(bWrite);
+        top.add(rw);
+
+        JLabel cap = new JLabel(I18n.t("s1496","读＝六张表一次读完（信道 / 联系人 / 接收组 / 区域 / DTMF / APRS）；"
+                + "写＝信道改动先存 App，点这一下才进电台，写前按这台固件重编译名字"));
+        cap.setFont(F.of(0, 11));
+        cap.setForeground(Theme.sub2());
+        cap.setAlignmentX(0.0f);
+        cap.setBorder(new EmptyBorder(6, 2, 0, 0));
+        top.add(cap);
+        top.add(Box.createVerticalStrut(10));
+        top.add(Ui.mdTabs(Ui.cpsTab));
+
+        JComponent body;
+        switch (Ui.cpsTab) {
+            case "zones": body = Ui.zonesBody(); break;
+            case "contacts": body = Ui.contactsBody(); break;
+            case "rxl": body = Ui.rxlBody(); break;
+            case "dtmf": body = Ui.dtmfBody(); break;
+            case "aprs": body = Ui.aprsBody(); break;
+            default: body = Ui.channelsBody();
+        }
+        JPanel wrap = new JPanel(new BorderLayout(0, 12));
+        wrap.setOpaque(false);
+        wrap.setAlignmentX(0.0f);
+        wrap.add(top, BorderLayout.NORTH);
+        wrap.add(body, BorderLayout.CENTER);
+        return wrap;
+    }
+
+    /** 码表页右上「⋯ 更多」：低频入口都收在这里，主区只留读 / 写两颗。 */
+    static void codeplugMore() {
+        String[] opts = new String[]{I18n.t("s1497","只重读这一张表"), I18n.t("s1355","CSV 包"), I18n.t("s1459","名字编码")};
+        int n = JOptionPane.showOptionDialog(App.INST,
+                I18n.t("s1498","这一张表的工具") + "\n\n" + I18n.t("s1499","这一台的字库编码：") + Text.nameKindText()
+                        + (Radio.nameFixNote.isEmpty() ? "" : "\n" + I18n.t("s1500","上次重编译：") + Radio.nameFixNote),
+                I18n.t("s1495","⋯ 更多"), -1, 3, null, opts, opts[0]);
+        if (n == 0) {
+            Ui.reReadTab();
+        } else if (n == 1) {
+            Ui.csvPackDialog();
+        } else if (n == 2) {
+            Ui.nameFixDialog();
+        }
+    }
+
+    /** 只把当前这一张表重读一遍（整页「读电台」中途某张表失败时用）。 */
+    static void reReadTab() {
+        if (!Radio.ready) {
+            Ui.readCodeplug();
+            return;
+        }
+        switch (Ui.cpsTab) {
+            case "zones": Conn.readZones(); break;
+            case "contacts": Conn.readContacts(); break;
+            case "rxl": Conn.readRxLists(); break;
+            case "dtmf": Conn.readDtmf(); break;
+            case "aprs": Conn.readAll(); break;
+            default: Conn.readAll();
+        }
     }
 
     // ================= 仿真报告（七家 × 八项，不插电台）=================
@@ -1121,7 +1233,7 @@ class Ui {
     }
 
     // ================= APRS 台站（码表页里的一个页签，不单独成页）=================
-    static JComponent aprsPage() {
+    static JComponent aprsBody() {
         JPanel rows = Ui.listCol();
         List<String[]> list = Radio.aprs;
         if (list.isEmpty()) {
@@ -1154,7 +1266,7 @@ class Ui {
             detail = Ui.cardPill(Radio.ready ? I18n.t("s1087","选一条台站") : I18n.t("s1089","还没读码表"), null, null);
             Ui.addNote(detail, Radio.ready
                     ? I18n.t("s1088","左边点一条，右栏列出它的呼号、中继路径、符号、注释、信标频率和定位；改和新建都在这里做。这一块只在 OpenDMR 系固件上有。")
-                    : I18n.t("s0178","点右上「重读码表」连电台读一遍。带 * 的行是改过还没写回去的。"), 520);
+                    : I18n.t("s0178","点上面「读取电台」连电台读一遍。带 * 的行是改过还没写回去的。"), 520);
             detail.add(Box.createVerticalGlue());
         } else {
             detail = Ui.cardPill(sel[1] + "-" + sel[2], I18n.t("s1070","APRS 台站") + " " + sel[0], Theme.acc());
@@ -1181,7 +1293,7 @@ class Ui {
         rightCol.add(detail);
         rightCol.add(Box.createVerticalGlue());
 
-        return Ui.splitShell(I18n.t("s0191","信道与联系人"), "aprs", Ui.splitBody(left, rightCol));
+        return Ui.splitBody(left, rightCol);
     }
 
     /** 1..8 里第一个没建的槽。 */
@@ -1324,7 +1436,7 @@ class Ui {
         return nArray;
     }
 
-    static JComponent zonesPage() {
+    static JComponent zonesBody() {
         JPanel rows = Ui.listCol();
         if (Radio.zones.isEmpty()) {
             rows.add(Ui.mdEmpty(Radio.busy ? I18n.t("s0161","正在读…") : I18n.t("s0192","还没读区域表<br>点上面「读」")));
@@ -1335,14 +1447,11 @@ class Ui {
                 rows.add(Box.createVerticalStrut(4));
             }
         }
-        Btn read = Ui.mdBtn(Radio.busy ? I18n.t("s0188","读…") : I18n.t("s0193","读"), Theme.inner(), Theme.txt(), 60);
-        read.setEnabled(!Radio.busy);
-        read.addActionListener(actionEvent -> Conn.readZones());
         Btn add = Ui.mdBtn(I18n.t("s0194","＋ 新建"), Theme.acc(), Color.WHITE, 84);
         add.setEnabled(!Radio.busy && Radio.ready);
         add.addActionListener(actionEvent -> Conn.newZone());
         JPanel left = Ui.listPane(I18n.t("s0138","区域"), Radio.zones.isEmpty() ? I18n.t("s0150","未读") : Radio.zones.size() + I18n.t("s0463"," 个"),
-                Radio.zones.isEmpty() ? Theme.sub2() : Theme.ok(), Ui.toolsRow(read, add), rows);
+                Radio.zones.isEmpty() ? Theme.sub2() : Theme.ok(), Ui.toolsRow(add), rows);
 
         Cps.Zone hit = null;
         for (Cps.Zone z : Radio.zones) {
@@ -1369,7 +1478,7 @@ class Ui {
             bDel.addActionListener(actionEvent -> Conn.deleteZone(selZ));
             Ui.detailActs(detail, bEdit, bDel);
         }
-        return Ui.splitShell(I18n.t("s0138","区域"), "zones", Ui.splitBody(left, detail));
+        return Ui.splitBody(left, detail);
     }
 
     static void editZone(Cps.Zone zone) {
@@ -1394,7 +1503,7 @@ class Ui {
 
 
 
-    static JComponent contactsPage() {
+    static JComponent contactsBody() {
         JPanel rows = Ui.listCol();
         if (Radio.contacts.isEmpty()) {
             rows.add(Ui.mdEmpty(Radio.busy ? I18n.t("s0205","正在读（1024 条 · 六趟）…") : I18n.t("s0206","还没读联系人表<br>点上面「读」")));
@@ -1405,14 +1514,11 @@ class Ui {
                 rows.add(Box.createVerticalStrut(4));
             }
         }
-        Btn read = Ui.mdBtn(Radio.busy ? I18n.t("s0188","读…") : I18n.t("s0193","读"), Theme.inner(), Theme.txt(), 60);
-        read.setEnabled(!Radio.busy);
-        read.addActionListener(actionEvent -> Conn.readContacts());
         Btn add = Ui.mdBtn(I18n.t("s0194","＋ 新建"), Theme.acc(), Color.WHITE, 84);
         add.setEnabled(!Radio.busy && Radio.ready);
         add.addActionListener(actionEvent -> Conn.newContact());
         JPanel left = Ui.listPane(I18n.t("s0139","联系人"), Radio.contacts.isEmpty() ? I18n.t("s0150","未读") : Radio.contacts.size() + I18n.t("s0463"," 个"),
-                Radio.contacts.isEmpty() ? Theme.sub2() : Theme.ok(), Ui.toolsRow(read, add), rows);
+                Radio.contacts.isEmpty() ? Theme.sub2() : Theme.ok(), Ui.toolsRow(add), rows);
 
         Cps.Contact hit = null;
         for (Cps.Contact c : Radio.contacts) {
@@ -1440,7 +1546,7 @@ class Ui {
             bDel.addActionListener(actionEvent -> Conn.deleteContact(selC));
             Ui.detailActs(detail, bEdit, bDel);
         }
-        return Ui.splitShell(I18n.t("s0139","联系人"), "contacts", Ui.splitBody(left, detail));
+        return Ui.splitBody(left, detail);
     }
 
     static void editContact(Cps.Contact contact) {
@@ -1466,7 +1572,7 @@ class Ui {
         Conn.saveContact(contact, jTextField.getText(), jTextField2.getText(), jComboBox.getSelectedIndex(), jComboBox2.getSelectedIndex());
     }
 
-    static JComponent rxlPage() {
+    static JComponent rxlBody() {
         JPanel rows = Ui.listCol();
         if (Radio.rxLists.isEmpty()) {
             rows.add(Ui.mdEmpty(Radio.busy ? I18n.t("s0161","正在读…") : I18n.t("s0217","还没读接收组表<br>点上面「读」")));
@@ -1477,14 +1583,11 @@ class Ui {
                 rows.add(Box.createVerticalStrut(4));
             }
         }
-        Btn read = Ui.mdBtn(Radio.busy ? I18n.t("s0188","读…") : I18n.t("s0193","读"), Theme.inner(), Theme.txt(), 60);
-        read.setEnabled(!Radio.busy);
-        read.addActionListener(actionEvent -> Conn.readRxLists());
         Btn add = Ui.mdBtn(I18n.t("s0194","＋ 新建"), Theme.acc(), Color.WHITE, 84);
         add.setEnabled(!Radio.busy && Radio.ready);
         add.addActionListener(actionEvent -> Conn.newRxList());
         JPanel left = Ui.listPane(I18n.t("s0140","接收组"), Radio.rxLists.isEmpty() ? I18n.t("s0150","未读") : Radio.rxLists.size() + I18n.t("s0463"," 个"),
-                Radio.rxLists.isEmpty() ? Theme.sub2() : Theme.ok(), Ui.toolsRow(read, add), rows);
+                Radio.rxLists.isEmpty() ? Theme.sub2() : Theme.ok(), Ui.toolsRow(add), rows);
 
         Cps.RxList hit = null;
         for (Cps.RxList l : Radio.rxLists) {
@@ -1511,7 +1614,7 @@ class Ui {
             bDel.addActionListener(actionEvent -> Conn.deleteRxList(selL));
             Ui.detailActs(detail, bEdit, bDel);
         }
-        return Ui.splitShell(I18n.t("s0140","接收组"), "rxl", Ui.splitBody(left, detail));
+        return Ui.splitBody(left, detail);
     }
 
     static void editRxList(Cps.RxList rxList) {
@@ -1534,7 +1637,7 @@ class Ui {
         Conn.saveRxList(rxList, jTextField.getText(), nArray);
     }
 
-    static JComponent dtmfPage() {
+    static JComponent dtmfBody() {
         JPanel rows = Ui.listCol();
         if (Radio.dtmf.isEmpty()) {
             rows.add(Ui.mdEmpty(Radio.busy ? I18n.t("s0161","正在读…") : I18n.t("s0224","还没读 DTMF 码表<br>点上面「读」")));
@@ -1545,11 +1648,8 @@ class Ui {
                 rows.add(Box.createVerticalStrut(4));
             }
         }
-        Btn read = Ui.mdBtn(Radio.busy ? I18n.t("s0188","读…") : I18n.t("s0193","读"), Theme.inner(), Theme.txt(), 60);
-        read.setEnabled(!Radio.busy);
-        read.addActionListener(actionEvent -> Conn.readDtmf());
         JPanel left = Ui.listPane(I18n.t("s0225","DTMF 码表"), Radio.dtmf.isEmpty() ? I18n.t("s0150","未读") : Radio.dtmf.size() + I18n.t("s0455"," 条"),
-                Radio.dtmf.isEmpty() ? Theme.sub2() : Theme.ok(), Ui.toolsRow(read), rows);
+                Radio.dtmf.isEmpty() ? Theme.sub2() : Theme.ok(), null, rows);
 
         Cps.Dtmf hit = null;
         for (Cps.Dtmf d : Radio.dtmf) {
@@ -1575,7 +1675,7 @@ class Ui {
             bDel.addActionListener(actionEvent -> Conn.deleteDtmf(selD));
             Ui.detailActs(detail, bEdit, bDel);
         }
-        return Ui.splitShell(I18n.t("s0225","DTMF 码表"), "dtmf", Ui.splitBody(left, detail));
+        return Ui.splitBody(left, detail);
     }
 
     static void editDtmf(Cps.Dtmf dtmf) {
@@ -1705,20 +1805,23 @@ class Ui {
         Ui.refresh();
     }
 
+    // ================= 卫星页（0.26）：读 / 写并排 → 点一颗就改一颗 =================
     static JComponent satellitePage() {
         JPanel left = Ui.listCol();
         JPanel right = Ui.listCol();
 
-        JPanel card = Ui.card(I18n.t("s0240","星历块"));
-        Ui.addRow(card, I18n.t("s0241","位置"), (String)(Radio.ready ? "custom data 0x" + Integer.toHexString(Radio.cd) + I18n.t("s0478"," · type 3 块") : I18n.t("s0242","要先连一次电台")), Radio.ready ? I18n.t("s0243","已定位") : I18n.t("s0148","待连"), Radio.ready ? Theme.ok() : Theme.sub2());
-        Ui.addRow(card, I18n.t("s0244","电台里"), Radio.satsText(), Radio.sats.isEmpty() ? I18n.t("s0150","未读") : I18n.t("s0151","已读"), Radio.sats.isEmpty() ? Theme.sub2() : Theme.ok());
-        Ui.addRow(card, I18n.t("s0248","已解析"), (String)(satTle.isEmpty() ? I18n.t("s0249","还没导入 TLE") : satTle.size() + I18n.t("s0479"," 颗 · 勾了 ") + satSel.size() + I18n.t("s0454"," 颗")), satTle.isEmpty() ? I18n.t("s0250","空") : I18n.t("s0251","待写"), satTle.isEmpty() ? Theme.sub2() : Theme.ok());
+        JPanel top = Ui.listCol();
+        JPanel headRight = new JPanel(new FlowLayout(2, 8, 4));
+        headRight.setOpaque(false);
+        headRight.add(new Pill(Radio.identified() ? Radio.versionText() : I18n.t("s0145","还没连"),
+                Radio.identified() ? Theme.ok() : Theme.sub2()));
+        top.add(Ui.pageHead(I18n.t("s0261","卫星星历"), headRight));
+        top.add(Box.createVerticalStrut(10));
 
-        Btn btn = new Btn(Radio.busy ? I18n.t("s0161","正在读…") : I18n.t("s0245","读电台里的卫星"), Theme.acc(), Color.WHITE, false);
-        btn.setEnabled(!Radio.busy);
-        btn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
-        btn.setAlignmentX(0.0f);
-        btn.addActionListener(actionEvent -> {
+        Btn bRead = new Btn(Radio.busy ? I18n.t("s0161","正在读…") : I18n.t("s1505","读取电台"), Theme.acc(), Color.WHITE, false);
+        bRead.setEnabled(!Radio.busy);
+        bRead.setPreferredSize(new Dimension(10, 40));
+        bRead.addActionListener(actionEvent -> {
             if (Ser.ensureOpen()) {
                 Conn.readSats();
             } else {
@@ -1726,75 +1829,71 @@ class Ui {
                 Ui.refresh();
             }
         });
-        // 0.24：读 / 写并排、左右同宽同款（同一强调色、同一高度），只有「能不能点」区分
-        Btn btnW = new Btn(Radio.busy ? I18n.t("s0189","正在写…") : I18n.t("s0480","写入选中的 ") + satSel.size() + I18n.t("s0454"," 颗"), Theme.acc(), Color.WHITE, false);
-        btnW.setEnabled(!Radio.busy && !satSel.isEmpty());
-        btnW.addActionListener(actionEvent -> Ui.writePickedSats());
-        btn.setPreferredSize(new Dimension(10, 40));
-        btnW.setPreferredSize(new Dimension(10, 40));
-        javax.swing.JPanel rw = new javax.swing.JPanel(new java.awt.GridLayout(1, 2, 8, 0));
+        String wl = satSel.isEmpty() ? I18n.t("s1506","写入电台")
+                : I18n.t("s1507","写入 ") + satSel.size() + I18n.t("s1508"," 颗到电台");
+        Btn bW = new Btn(Radio.busy ? I18n.t("s0189","正在写…") : wl, Theme.acc(), Color.WHITE, false);
+        bW.setEnabled(!Radio.busy && !satSel.isEmpty());
+        bW.setPreferredSize(new Dimension(10, 40));
+        bW.addActionListener(actionEvent -> Ui.writePickedSats());
+        JPanel rw = new JPanel(new GridLayout(1, 2, 8, 0));
         rw.setOpaque(false);
         rw.setAlignmentX(0.0f);
+        rw.setPreferredSize(new Dimension(100, 40));
         rw.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
-        rw.add(btn);
-        rw.add(btnW);
-        card.add(Box.createVerticalStrut(10));
-        card.add(rw);
-        card.add(Box.createVerticalStrut(8));
+        rw.add(bRead);
+        rw.add(bW);
+        top.add(rw);
 
-        JPanel sub = new JPanel(new FlowLayout(0, 8, 0));
-        sub.setOpaque(false);
-        sub.setAlignmentX(0.0f);
-        Btn btn2 = new Btn(I18n.t("s0252","导入 .tle 文件"), Theme.inner(), Theme.txt(), false);
-        btn2.setPreferredSize(new Dimension(150, 36));
-        btn2.setEnabled(!Radio.busy);
-        btn2.addActionListener(actionEvent -> Ui.pickTleFile());
-        Btn btn3 = new Btn(I18n.t("s0253","粘贴 TLE 文本"), Theme.inner(), Theme.txt(), false);
-        btn3.setPreferredSize(new Dimension(150, 36));
-        btn3.setEnabled(!Radio.busy);
-        btn3.addActionListener(actionEvent -> Ui.pasteTle());
-        sub.add(btn2);
-        sub.add(btn3);
-        card.add(sub);
-        card.add(Box.createVerticalStrut(8));
+        JLabel cap = new JLabel(I18n.t("s1509","读＝把电台里现在装着的那几颗连收发、亚音、信标频率一起读回来；"
+                + "写＝先把星历块存一份，只写内容真变了的那几个扇区，写完回读逐字节核对"));
+        cap.setFont(F.of(0, 11));
+        cap.setForeground(Theme.sub2());
+        cap.setAlignmentX(0.0f);
+        cap.setBorder(new EmptyBorder(6, 2, 0, 0));
+        top.add(cap);
 
-        Ui.addNote(card, I18n.t("s0254","写之前先把电台旧的星历块存一份到 backup\\，只写内容真变了的那几个 4 KB 扇区，写完回读逐字节核对。频率默认取电台里同 NORAD 号那颗的，没有就用 145.800。"), 470);
-        left.add(card);
-        left.add(Box.createVerticalGlue());
-
-        JPanel listCard = Ui.card(I18n.t("s0255","卫星列表"));
-        if (Radio.sats.isEmpty()) {
-            JLabel empty = new JLabel(Radio.busy ? I18n.t("s0171","正在读，稍等…") : I18n.t("s0257","点左边「读电台里的卫星」"));
-            empty.setFont(F.of(0, 12));
-            empty.setForeground(Theme.sub2());
-            empty.setAlignmentX(0.0f);
-            empty.setBorder(new EmptyBorder(12, 2, 14, 2));
-            listCard.add(empty);
+        // ① 电台里这几颗：以电台为准，一行一颗，点一行右边就是那颗的编辑卡
+        int n = Radio.sats.size();
+        JPanel listCard = Ui.cardPill(I18n.t("s1510","电台里这几颗"),
+                n > 0 ? n + I18n.t("s0454"," 颗") : I18n.t("s0150","未读"),
+                n > 0 ? Theme.ok() : Theme.sub2());
+        listCard.setPreferredSize(new Dimension(Ui.LIST_W, 470));
+        if (n == 0) {
+            Ui.addNote(listCard, Radio.busy ? I18n.t("s0171","正在读，稍等…")
+                    : (Radio.satNote.isEmpty() ? I18n.t("s0257","点上面「读取电台」") : Radio.satNote), 440);
+            listCard.add(Box.createVerticalGlue());
         } else {
             JPanel rows = new JPanel();
             rows.setOpaque(false);
             rows.setLayout(new BoxLayout(rows, 1));
-            int n = 0;
+            int k = 0;
             for (Satellite.InRadio sat : Radio.sats) {
-                if (n++ >= 30) break;
-                RoundPanel rp = new RoundPanel(Theme.inner(), 10);
-                rp.setLayout(new BorderLayout(10, 0));
-                rp.setBorder(new EmptyBorder(8, 12, 8, 12));
+                final int idx = k++;
+                boolean on = Ui.isSel("sat:" + idx);
+                RoundPanel rp = new RoundPanel(on ? Theme.tint(Theme.acc()) : Theme.inner(), 10);
+                rp.setLayout(new BorderLayout(8, 0));
+                rp.setBorder(new EmptyBorder(8, 10, 8, 10));
                 rp.setAlignmentX(0.0f);
-                rp.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
-                rp.setPreferredSize(new Dimension(100, 44));
-                JLabel nm = new JLabel(String.format("%2d  ", n) + sat.name);
+                rp.setMaximumSize(new Dimension(Integer.MAX_VALUE, 46));
+                rp.setPreferredSize(new Dimension(100, 46));
+                JLabel nm = new JLabel((idx + 1) + "  "
+                        + (sat.name == null || sat.name.trim().isEmpty() ? I18n.t("s0173","（未命名）") : sat.name.trim()));
                 nm.setFont(F.of(0, 13));
                 nm.setForeground(Theme.txt());
-                nm.setPreferredSize(new Dimension(150, 20));
-                JLabel hz = new JLabel(sat.rxHz > 0 ? String.format(Locale.US, "%.5f / %.5f", (double)sat.rxHz / 1000000.0, (double)sat.txHz / 1000000.0) : "—");
-                hz.setFont(new Font("Consolas", 0, 12));
-                hz.setForeground(Theme.sub());
-                rp.add((Component)nm, "West");
-                rp.add((Component)hz, "Center");
-                rp.add((Component)new Pill(sat.aprsRxHz > 0 ? "APRS" : I18n.t("s0258","语音"), sat.aprsRxHz > 0 ? Theme.acc() : Theme.sub2()), "East");
-                rows.add((Component)rp);
-                rows.add(Box.createVerticalStrut(6));
+                rp.add((Component) nm, "West");
+                String hz = sat.rxHz > 0
+                        ? String.format(Locale.US, "%.4f / %.4f", (double) sat.rxHz / 1000000.0, (double) sat.txHz / 1000000.0)
+                        : "—";
+                JLabel hzL = new JLabel(hz);
+                hzL.setFont(new Font("Consolas", 0, 12));
+                hzL.setForeground(Theme.sub());
+                rp.add((Component) hzL, "Center");
+                if (sat.aprsRxHz > 0) {
+                    rp.add((Component) new Pill("APRS", Theme.acc()), "East");
+                }
+                Ui.clickable(rp, () -> Ui.pick("sat:" + idx));
+                rows.add(rp);
+                rows.add(Box.createVerticalStrut(5));
             }
             JScrollPane sp = new JScrollPane(rows);
             sp.setBorder(null);
@@ -1804,21 +1903,65 @@ class Ui {
             sp.setVerticalScrollBarPolicy(20);
             sp.getVerticalScrollBar().setUnitIncrement(18);
             sp.setAlignmentX(0.0f);
-            sp.setPreferredSize(new Dimension(100, 400));
+            sp.setPreferredSize(new Dimension(100, 380));
             sp.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
             listCard.add(sp);
         }
-        right.add(listCard);
+        left.add(listCard);
+        left.add(Box.createVerticalGlue());
 
+        // ② 右：选中那一颗的编辑卡（点「改这一颗」改收发 / 亚音 / 信标，确定就写这一条）
+        Satellite.InRadio selSat = null;
+        String key = Ui.sel();
+        if (key.startsWith("sat:")) {
+            try {
+                int i = Integer.parseInt(key.substring(4));
+                if (i >= 0 && i < Radio.sats.size()) selSat = Radio.sats.get(i);
+            } catch (Exception exception) {
+                // 键坏了就当没选
+            }
+        }
+        if (selSat == null) {
+            JPanel hint = Ui.cardPill(I18n.t("s1511","选一颗卫星"), null, null);
+            Ui.addNote(hint, I18n.t("s1512","左边点一颗，右栏就成了它的编辑卡：接收 / 发射频率、亚音、信标频率都能改，"
+                    + "改完点「写这一颗」只动这一条的频率，名字和两行星历一个字节都不碰。"), 440);
+            hint.add(Box.createVerticalGlue());
+            right.add(hint);
+        } else {
+            final Satellite.InRadio sat = selSat;
+            final int idx = Radio.sats.indexOf(sat);
+            JPanel d = Ui.cardPill((sat.name == null || sat.name.trim().isEmpty() ? I18n.t("s0173","（未命名）") : sat.name.trim()),
+                    I18n.t("s0456","第 ") + (idx + 1) + I18n.t("s0454"," 颗"), Theme.acc());
+            Ui.kvRow(d, I18n.t("s1513","接收频率"), sat.rxHz > 0 ? String.format(Locale.US, "%.5f MHz", (double) sat.rxHz / 1000000.0) : "—");
+            Ui.kvRow(d, I18n.t("s1514","发射频率"), sat.txHz > 0 ? String.format(Locale.US, "%.5f MHz", (double) sat.txHz / 1000000.0) : "—");
+            Ui.kvRow(d, I18n.t("s0180","亚音"), sat.toneTenths > 0 ? String.format(Locale.US, "%.1f Hz", (double) sat.toneTenths / 10.0) : I18n.t("s0197","无"));
+            Ui.kvRow(d, I18n.t("s1076","信标频率"), sat.aprsRxHz > 0 ? String.format(Locale.US, "%.5f MHz", (double) sat.aprsRxHz / 1000000.0) : I18n.t("s0197","无"));
+            Ui.addNote(d, I18n.t("s1515","「改这一颗」只改这一条的频率 / 亚音 / 信标频率：按 4 KB 扇区写，只写变了的扇区，写完回读逐字节核对；整块的星历不会被洗掉。"), 440);
+            Btn bEdit = Ui.mdBtn(I18n.t("s1516","改这一颗"), Theme.acc(), Color.WHITE, 110);
+            bEdit.setEnabled(!Radio.busy);
+            bEdit.addActionListener(actionEvent -> Ui.editSat(idx));
+            Ui.detailActs(d, bEdit);
+            right.add(d);
+        }
+
+        // ③ 星历与工具：一行一个入口，不再一堆按钮挤在一张卡里
+        JPanel tools = Ui.cardPill(I18n.t("s1517","星历与工具"), null, null);
+        tools.add(Ui.rowBtn(I18n.t("s0252","导入 .tle 文件"), I18n.t("s1518","本地文件 · 逐颗问频率"), null, () -> Ui.pickTleFile()));
+        tools.add(Box.createVerticalStrut(6));
+        tools.add(Ui.rowBtn(I18n.t("s0253","粘贴 TLE 文本"), I18n.t("s1519","三行一组，可以多组"), null, () -> Ui.pasteTle()));
+        tools.add(Box.createVerticalStrut(6));
+        tools.add(Ui.rowBtn(I18n.t("s1520","待写清单"),
+                satTle.isEmpty() ? I18n.t("s0249","还没导入 TLE")
+                        : satTle.size() + I18n.t("s0479"," 颗 · 勾了 ") + satSel.size() + I18n.t("s0454"," 颗"),
+                null, () -> Ui.alert(I18n.t("s1521","勾选就在下面那张列表里点方框；一点「写入 N 颗到电台」就按勾的写。"))));
         if (!satTle.isEmpty()) {
-            right.add(Box.createVerticalStrut(14));
-            JPanel pick = Ui.card(I18n.t("s0259","待写清单"));
             JPanel rows2 = new JPanel();
             rows2.setOpaque(false);
             rows2.setLayout(new BoxLayout(rows2, 1));
             for (Satellite.Record rec : satTle) {
                 int[] f = Conn.freqFor(rec);
-                JCheckBox cb = new JCheckBox(rec.name + "   " + rec.catalogId + "   " + String.format(Locale.US, "%.4f", (double)f[0] / 1000000.0));
+                JCheckBox cb = new JCheckBox(rec.name + "   " + rec.catalogId + "   "
+                        + String.format(Locale.US, "%.4f", (double) f[0] / 1000000.0));
                 cb.setOpaque(false);
                 cb.setFont(F.of(0, 12));
                 cb.setForeground(Theme.txt());
@@ -1833,19 +1976,86 @@ class Ui {
             sp2.setOpaque(false);
             sp2.getViewport().setOpaque(false);
             sp2.setHorizontalScrollBarPolicy(31);
-            sp2.setPreferredSize(new Dimension(100, 170));
-            sp2.setMaximumSize(new Dimension(Integer.MAX_VALUE, 200));
-            sp2.setAlignmentX(0.0f);
-            pick.add(sp2);
-            right.add(pick);
+            sp2.setPreferredSize(new Dimension(100, 150));
+            sp2.setMaximumSize(new Dimension(Integer.MAX_VALUE, 176));
+            tools.add(sp2);
         }
+        right.add(tools);
         right.add(Box.createVerticalGlue());
 
-        JPanel wrap = new JPanel(new BorderLayout(0, 14));
+        JPanel wrap = new JPanel(new BorderLayout(0, 12));
         wrap.setOpaque(false);
-        wrap.add(Ui.pageHead(I18n.t("s0261","卫星星历"), null), BorderLayout.NORTH);
-        wrap.add((Component)Ui.twoCols(left, right), "Center");
+        wrap.setAlignmentX(0.0f);
+        wrap.add(top, BorderLayout.NORTH);
+        wrap.add((Component) Ui.twoCols(left, right), "Center");
         return wrap;
+    }
+
+    /** 改一颗卫星：收 / 发 / 亚音 / 信标频率，确定就写这一条（名字与星历不动）。 */
+    static void editSat(int idx) {
+        if (idx < 0 || idx >= Radio.sats.size()) {
+            return;
+        }
+        Satellite.InRadio sat = Radio.sats.get(idx);
+        JPanel p = new JPanel(new GridLayout(0, 2, 10, 8));
+        JTextField fRx = new JTextField(sat.rxHz > 0 ? String.format(Locale.US, "%.5f", (double) sat.rxHz / 1000000.0) : "");
+        JTextField fTx = new JTextField(sat.txHz > 0 ? String.format(Locale.US, "%.5f", (double) sat.txHz / 1000000.0) : "");
+        JTextField fTone = new JTextField(sat.toneTenths > 0 ? String.format(Locale.US, "%.1f", (double) sat.toneTenths / 10.0) : "");
+        JTextField fAprs = new JTextField(sat.aprsRxHz > 0 ? String.format(Locale.US, "%.5f", (double) sat.aprsRxHz / 1000000.0) : "");
+        p.add(new JLabel(I18n.t("s1513","接收频率") + "（MHz）"));
+        p.add(fRx);
+        p.add(new JLabel(I18n.t("s1514","发射频率") + "（MHz）"));
+        p.add(fTx);
+        p.add(new JLabel(I18n.t("s0180","亚音") + "（Hz，留空 = 无）"));
+        p.add(fTone);
+        p.add(new JLabel(I18n.t("s1076","信标频率") + "（MHz，留空 = 无）"));
+        p.add(fAprs);
+        int r = JOptionPane.showConfirmDialog(App.INST, p,
+                I18n.t("s1516","改这一颗") + " · " + (idx + 1) + " " + (sat.name == null ? "" : sat.name), 2);
+        if (r != 0) {
+            return;
+        }
+        int rx = Ui.hzOf(fRx.getText());
+        int tx = Ui.hzOf(fTx.getText());
+        int ap = Ui.hzOf(fAprs.getText());
+        if (rx <= 0) {
+            Ui.alert(I18n.t("s1522","接收频率要填，例如 145.800"));
+            return;
+        }
+        if (tx <= 0) {
+            tx = rx;
+        }
+        int tone = 0;
+        String ts = fTone.getText().trim();
+        if (!ts.isEmpty()) {
+            try {
+                tone = (int) Math.round(Double.parseDouble(ts.replace(",", ".")) * 10.0);
+            } catch (Exception exception) {
+                Ui.alert(I18n.t("s1523","亚音要填数字，例如 67.0；没有就留空"));
+                return;
+            }
+        }
+        Conn.writeSatFreq(idx, rx, tx, tone, Math.max(0, ap), Math.max(0, ap));
+    }
+
+    /** "145.800" / "145,8" 这种填法都认，返回 Hz；填不出来返回 -1。 */
+    static int hzOf(String s) {
+        if (s == null) {
+            return -1;
+        }
+        String t = s.trim().replace(",", ".");
+        if (t.isEmpty()) {
+            return -1;
+        }
+        try {
+            double v = Double.parseDouble(t);
+            if (v <= 0 || v > 2000) {
+                return -1;
+            }
+            return (int) Math.round(v * 1000000.0);
+        } catch (Exception exception) {
+            return -1;
+        }
     }
 
     static boolean named(OpenFw.Ch ch) {
@@ -2431,7 +2641,7 @@ class Ui {
             left.add(todo);
             left.add(Box.createVerticalGlue());
 
-            JPanel ver = Ui.cardPill(I18n.t("s1006","版本"), "v0.25", Theme.acc());
+            JPanel ver = Ui.cardPill(I18n.t("s1006","版本"), "v0.26", Theme.acc());
             Ui.kvRow(ver, I18n.t("s1007","界面"), I18n.t("s1008","照 APRSLocus 的十套配色与材质"));
             Ui.kvRow(ver, I18n.t("s1009","语言"), "简中 / 繁中 / EN / 日本語 / ES / ID");
             Ui.kvRow(ver, I18n.t("s1010","作者"), "BD7MSL");
@@ -3206,7 +3416,7 @@ class Ui {
             navBtns.add(navBtn);
         }
         jPanel.add((Component)jPanel3, "Center");
-        JLabel jLabel3 = new JLabel(I18n.t("s0422","<html>v0.25 · BD7MSL</html>"));
+        JLabel jLabel3 = new JLabel(I18n.t("s0422","<html>v0.26 · BD7MSL</html>"));
         jLabel3.setFont(F.of(0, 11));
         jLabel3.setForeground(Theme.sub2());
         jLabel3.setBorder(new EmptyBorder(0, 18, 18, 18));

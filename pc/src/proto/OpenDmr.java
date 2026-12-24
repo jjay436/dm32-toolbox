@@ -309,6 +309,71 @@ public final class OpenDmr {
                 + I18n.t("s0847","，动了 ") + sectors + I18n.t("s0848"," 个 4 KB 扇区，回读逐字节一致。");
     }
 
+    /**
+     * 0.26：只改电台里第 index 颗卫星的收发频率 / 亚音 / APRS 频率。
+     * 名字和两行星历（46 字节压缩 TLE）一个字节都不动——整块重写会把星历洗掉，
+     * 因为读出来的 InRadio 里根本没有 TLE 原文。
+     */
+    public static String patchSatFreq(Port p, int cd, int index,
+                                      int rxHz, int txHz, int toneTenths, int aprsRxHz, int aprsTxHz) throws FlashError {
+        if (index < 0 || index >= 25) throw new FlashError(I18n.t("s1470", "卫星序号越界"));
+        DebugLink dl = new DebugLink(p, 3000);
+        byte[] region = dl.cpsReadBig(1, cd, CD_SPAN, 3);
+        if (region == null || region.length < CD_SPAN) {
+            throw new FlashError(I18n.t("s0831", "读不到自定义数据区（0x") + Integer.toHexString(cd) + I18n.t("s0832", " 起 12 KB）"));
+        }
+        int pos = CD_FIRST, found = -1;
+        while (pos + 8 <= region.length) {
+            int type = le32(region, pos), len = le32(region, pos + 4);
+            if (type == CD_TYPE_SATELLITE) {
+                if (len != BLOCK_LEN) {
+                    throw new FlashError(I18n.t("s0835", "电台里的卫星块是 ") + len + I18n.t("s0836", " 字节，不是 ")
+                            + BLOCK_LEN + I18n.t("s0837", "，格式对不上，不写"));
+                }
+                found = pos;
+                break;
+            }
+            if (len == 0 || len == -1) break;
+            pos += 8 + len;
+        }
+        if (found < 0) throw new FlashError(I18n.t("s1471", "电台里还没有卫星块，先用整块写入那一套"));
+        int at = found + 8 + index * SAT_RECORD;
+        if (at + SAT_RECORD > region.length) throw new FlashError(I18n.t("s1470", "卫星序号越界"));
+        if (region[at] == 0 || (region[at] & 0xFF) == 0xFF) {
+            throw new FlashError(I18n.t("s1472", "第 ") + (index + 1) + I18n.t("s1473", " 颗是空槽，没东西可改"));
+        }
+        byte[] next = region.clone();
+        put32(next, at + 48, rxHz);
+        put32(next, at + 52, txHz);
+        next[at + 56] = (byte) (toneTenths & 0xFF);
+        next[at + 57] = (byte) ((toneTenths >> 8) & 0xFF);
+        put32(next, at + 60, aprsRxHz);
+        put32(next, at + 64, aprsTxHz);
+
+        int sectors = 0;
+        for (int i = 0; i < CD_SPAN; i += 4096) {
+            boolean diff = false;
+            for (int j = 0; j < 4096 && !diff; j++) if (next[i + j] != region[i + j]) diff = true;
+            if (!diff) continue;
+            byte[] page = new byte[4096];
+            System.arraycopy(next, i, page, 0, 4096);
+            if (!dl.writeSector(cd + i, page)) {
+                throw new FlashError(I18n.t("s0840", "电台拒绝了扇区 0x") + Integer.toHexString(cd + i)
+                        + I18n.t("s0841", " 的写入（") + dl.lastStep + "）");
+            }
+            sectors++;
+        }
+        byte[] back = dl.cpsReadBig(1, cd + found, 8 + BLOCK_LEN, 3);
+        if (back == null || back.length < 8 + BLOCK_LEN) throw new FlashError(I18n.t("s0842", "写完回读失败"));
+        for (int i = 0; i < 8 + BLOCK_LEN; i++) {
+            if (back[i] != next[found + i]) {
+                throw new FlashError(I18n.t("s0843", "回读不一致（块内偏移 ") + i + "）");
+            }
+        }
+        return I18n.t("s1474", "改了第 ") + (index + 1) + I18n.t("s1475", " 颗的频率·亚音，动了 ")
+                + sectors + I18n.t("s1476", " 个 4 KB 扇区，名字和星历没碰，回读一致。");
+    }
+
     /** 一条 100 字节记录：名字 8 + TLE1 压缩 12 + TLE2 压缩 28 + 频率/亚音 28 + APRS 24。 */
     static byte[] record(SatIn s) {
         byte[] r = new byte[SAT_RECORD];

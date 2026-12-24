@@ -19,7 +19,7 @@ import java.awt.image.BufferedImage;
 import java.util.prefs.Preferences;
 
 class Theme {
-    static int skin = 1;
+    static int skin = 4;
     static final String[] NAMES = new String[]{"默认", "海洋", "森林", "暗夜", "日落", "高对比", "石墨", "樱花", "终端", "琥珀"};
     static final String[] DOT = new String[]{"#2563EB", "#0E7490", "#15803D", "#818CF8", "#EA580C", "#0B5FFF", "#22D3EE", "#DB2777", "#4ADE80", "#B45309"};
     static final String[][] P = new String[][]{
@@ -273,7 +273,7 @@ class Theme {
     static void load() {
         try {
             Preferences p = Preferences.userNodeForPackage(Theme.class);
-            skin = Integer.parseInt(p.get("skin", "1"));
+            skin = Integer.parseInt(p.get("skin", "4"));
             radiusOverride = Integer.parseInt(p.get("radius", "-1"));
             density = Double.parseDouble(p.get("density", "1.0"));
             fontScale = Double.parseDouble(p.get("fontScale", "1.0"));
@@ -283,7 +283,7 @@ class Theme {
             bgOpacity = Integer.parseInt(p.get("bgOpacity", "1"));
         }
         catch (Exception exception) {
-            skin = 1;
+            skin = 4;
             radiusOverride = -1;
             density = 1.0;
             fontScale = 1.0;
@@ -293,7 +293,7 @@ class Theme {
             bgOpacity = 1;
         }
         if (skin < 0 || skin >= NAMES.length) {
-            skin = 1;
+            skin = 4;
         }
         if (material < 0 || material > 3) {
             material = 0;
