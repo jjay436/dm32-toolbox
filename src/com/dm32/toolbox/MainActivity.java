@@ -21999,12 +21999,15 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     });
             return;
         }
+        // 先记一笔：万一用户到了安装界面又取消，回来时 onResume 别再自动弹一遍安装器
+        updInstalling = true;
         try {
             Intent i = new Intent(Intent.ACTION_VIEW);
             i.setDataAndType(ApkShare.uriFor(updApk.getName()), "application/vnd.android.package-archive");
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);
         } catch (Throwable t) {
+            updInstalling = false;
             toastLong("调不起系统安装器（" + t.getClass().getSimpleName() + "），可以到 GitHub 手动下");
         }
     }
