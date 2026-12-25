@@ -190,6 +190,12 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        // 2.33.0：横屏时屏幕左边那颗前摄会按挖孔裁出一条黑边，允许画到挖孔区就不留缝了
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams wl = getWindow().getAttributes();
+            wl.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(wl);
+        }
         usb = (UsbManager) getSystemService(Context.USB_SERVICE);
         IntentFilter f = new IntentFilter(ACTION_USB);
         f.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
@@ -408,10 +414,15 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     /** 备份时的全屏锁定层：盖住整个界面，返回键、页签都点不到。 */
     FrameLayout lock;
     TextView lockTag, lockTitle, lockBig, lockPct, lockSync, lockWarn;
+    TextView lockStep, lockHold;
     ProgressBar lockBar;
     Button lockAct;
     Runnable lockActRun;
     boolean lockCancel, lockBusy;
+    /** 2.33.0：刷写态锁屏（进度镜像、独有的隐藏退路）。 */
+    boolean lockFlash;
+    long lockStallMs;
+    int lockLastBarPct = -1;
     /** 发出去的字节原样弹回来：线/插头没进电台（回环）。 */
     boolean linkLoop;
     long lockDone, lockTotal;
@@ -449,27 +460,56 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     @Override public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
-        // 横屏这套布局是早期留的，边角没打磨：旋转一律按竖屏走（Manifest 已锁 portrait），
-        // 分屏/多窗口把窗口拉成横的也不重画，免得半路重建把正在跑的刷写/备份带走。
-        if (land()) {
-            say("现在是横屏窗口：界面仍按竖屏排版，功能不受影响");
+        // 2.33.0：真横屏。首页横屏走左右两栏，其余页限宽居中。
+        // 只有一件事例外：刷写 / 备份正在跑的时候不重画——半路重建会把进度和串口状态带走。
+        if (lockBusy || flashBusy) {
+            say("刷写还在跑：这次转屏不重画，等它结束再转");
             return;
         }
-        try {
-            if (curDlg != null && curDlg.isShowing()) curDlg.dismiss();
-            // 跟随系统时，系统换了日夜要跟着换；手动选过白天/夜晚的不动
-            boolean wasDark = Theme.dark;
-            applyTheme();
-            buildUi();
-            if (wasDark != Theme.dark) say("系统换了" + (Theme.dark ? "夜晚" : "白天") + "，外观跟着换");
-        } catch (Throwable e) {
-            say("重建界面出错（已忽略，继续用旧界面）：" + e);
-        }
+        landOverride = c.orientation == Configuration.ORIENTATION_LANDSCAPE ? 2 : 1;
+        if (curDlg != null && curDlg.isShowing()) curDlg.dismiss();
+        // 回调这一瞬间 getResources() 里的方向有时还是旧的，直接 buildUi 会被判成竖屏（转角后还留着一栏）。
+        // 往后挪两帧再重画：那时方向、窗口大小都定下来了。
+        final int tabKeep = tab;
+        getWindow().getDecorView().postDelayed(() -> {
+            if (lockBusy || flashBusy) return;
+            try {
+                // 跟随系统时，系统换了日夜要跟着换；手动选过白天/夜晚的不动
+                boolean wasDark = Theme.dark;
+                applyTheme();
+                buildUi();
+                if (wasDark != Theme.dark) say("系统换了" + (Theme.dark ? "夜晚" : "白天") + "，外观跟着换");
+                else showTab(tabKeep);
+            } catch (Throwable e) {
+                say("重建界面出错（已忽略，继续用旧界面）");
+            }
+        }, 160);
     }
 
     boolean land() {
+        // 已经钉过结论（转屏回调 / 布局尺寸）就照它走，保证整页所有排版用的是同一个方向。
+        if (landOverride != 0) return landOverride == 2;
+        // 转屏那一两帧里 getResources() 的方向还是旧的，按真实窗口长宽判才准。
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Rect b = getWindowManager().getCurrentWindowMetrics().getBounds();
+                if (b.width() > 0 && b.height() > 0) return b.width() > b.height();
+            }
+        } catch (Throwable ignored) { }
+        try {
+            android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+            getWindowManager().getDefaultDisplay().getMetrics(dm);
+            if (dm.widthPixels > 0 && dm.heightPixels > 0) return dm.widthPixels > dm.heightPixels;
+        } catch (Throwable ignored) { }
         return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
     }
+
+    /** 建界面时用的是横屏还是竖屏，留着和实际窗口比：转了屏但回调没来（有的机器会漏）也能自己重画。 */
+    boolean builtLand;
+    boolean rebuilding;
+    /** 0=照系统配置判，1=强制竖屏版式，2=强制横屏版式。
+     *  转屏时「系统配置」和「窗口实际长宽」会有几帧对不上，用这个把两边钉成同一个结论，不然会来回重画。 */
+    int landOverride;
 
     @Override protected void onDestroy() {
         try { unregisterReceiver(usbRx); } catch (Throwable ignored) { }
@@ -863,6 +903,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         if (Build.VERSION.SDK_INT >= 21) {
             getWindow().setStatusBarColor(Theme.bg());
             getWindow().setNavigationBarColor(Theme.card());
+            // 横屏时挖孔落在左边，窗口底色不铺到那儿会留一条白带
+            getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Theme.bg()));
         }
     }
 
@@ -901,6 +943,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
      */
     void buildUi() {
         final boolean l = land();
+        builtLand = l;
 
         // 状态栏/导航栏跟着主题走：白天要黑图标，不然浅底上白字看不见
         if (android.os.Build.VERSION.SDK_INT >= 21) {
@@ -1034,7 +1077,13 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         // 全站纵向密度：容器 6/10、卡片 10/12、卡间距 8（见 UI开发规则 第 1、8 条）
         // 竖屏底下那条日志浮层（「看日志」+ 一句最近的话）是盖在正文上的：底部多留出它的高度，
         // 否则每页最后那个按钮会被压在浮层底下、还滚不上来（RadioFoundry 生成页的「开始生成」就是这样被切的）。
-        body.setPadding(dp(12), dp(6), dp(12), dp(l ? 6 : (dbgOn ? 58 : 6)));
+        // 横屏宽出一大截：正文按 900dp 封顶居中，免得卡片被拉成一条
+        int sidePad = dp(12);
+        if (l) {
+            int winW = getResources().getDisplayMetrics().widthPixels;
+            sidePad = Math.max(dp(12), (winW - dp(900)) / 2);
+        }
+        body.setPadding(sidePad, dp(6), sidePad, dp(l ? 6 : (dbgOn ? 58 : 6)));
         sv.addView(body);
 
         logView = new TextView(this);
@@ -1164,10 +1213,15 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         wrap.addView(root, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         if (logOverlay != null) {
+            // 横屏才有这块浮层；它是个成员，重画时还挂在上一份 wrap 上，先摘下来再挂
+            if (logOverlay.getParent() instanceof ViewGroup)
+                ((ViewGroup) logOverlay.getParent()).removeView(logOverlay);
             wrap.addView(logOverlay, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
         lock = buildLock();
+        if (lock.getParent() instanceof ViewGroup)
+            ((ViewGroup) lock.getParent()).removeView(lock);
         wrap.addView(lock, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         lock.setVisibility(lockBusy ? View.VISIBLE : View.GONE);
@@ -1183,10 +1237,36 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             lockSync.setText("● 电台 · 正在读（只读，不会改电台）");
             lockSync.setTextColor(Theme.ok());
             lockWarn.setText("别拔线、别切 App、别人为关机。转屏不影响，进度还在走。");
-            lockAct.setText("停止（不存了）");
-            lockActRun = () -> { lockCancel = true; lockPct.setText("正在停……别再点"); };
+            // 2.33.0：跑着的时候不再摆「停止」按钮，退路统一走 lockHold（进度卡住才露头，长按 3 秒）
+            lockAct.setVisibility(View.GONE);
+            if (lockStep != null) lockStep.setVisibility(View.GONE);
+            if (lockHold != null) lockHold.setVisibility(View.GONE);
+            lockActRun = () -> { };
         }
         setContentView(wrap);
+        // 兜底：转屏后回调有时不来（窗口被系统改了大小但没通知），拿实际布局尺寸和建界面的判断比一次。
+        rebuilding = false;
+        wrap.addOnLayoutChangeListener((v, l2, t2, r2, b2, ol, ot, or, ob) -> {
+            if (rebuilding || lockBusy || flashBusy || isFinishing()) return;
+            int w = r2 - l2, h = b2 - t2;
+            if (w <= 0 || h <= 0) return;
+            boolean now = w > h;
+            if (now == builtLand) return;
+            landOverride = now ? 2 : 1;
+            rebuilding = true;
+            v.postDelayed(() -> {
+                if (isFinishing() || lockBusy || flashBusy) { rebuilding = false; return; }
+                int tabKeep = tab;
+                try {
+                    applyTheme();
+                    buildUi();
+                    showTab(tabKeep);
+                } catch (Throwable e) {
+                    say("横竖屏自己重画失败（已忽略）");
+                    rebuilding = false;
+                }
+            }, 120);
+        });
         logView.setText(logBuf.length() == 0
                 ? "（识别、读码表、刷写的每一步都会记在这里）"
                 : logBuf.toString());
@@ -1518,8 +1598,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         b.setTextColor(Theme.onColor(color));
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setBackground(round(color, 12));
-        b.setMinHeight(dp(50));   // 收窄留白也不许低于 50dp：手感优先
         boolean lnd = land();
+        b.setMinHeight(dp(lnd ? 46 : 50));   // 横屏一屏要装得下，矮一点点；竖屏仍是 50dp
         b.setPadding(dp(12), dp(lnd ? 10 : 13), dp(12), dp(lnd ? 10 : 13));
         b.setOnClickListener(r);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -1689,7 +1769,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         c.setBackground(round(Theme.card(), 12));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(16);
+        lp.bottomMargin = dp(land() ? 10 : 16);
         c.setLayoutParams(lp);
         return c;
     }
@@ -1750,8 +1830,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(48));
-        row.setPadding(dp(16), dp(11), dp(16), dp(11));
+        final boolean lndRow = land();
+        row.setMinimumHeight(dp(lndRow ? 40 : 48));
+        row.setPadding(dp(16), dp(lndRow ? 8 : 11), dp(16), dp(lndRow ? 8 : 11));
         row.setBackgroundColor(0x00000000);
 
         TextView t = text(title, Theme.txt(), 16);
@@ -2677,8 +2758,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         LinearLayout r1 = new LinearLayout(this);
         r1.setOrientation(LinearLayout.HORIZONTAL);
         r1.setGravity(Gravity.CENTER_VERTICAL);
-        r1.setMinimumHeight(dp(48));
-        r1.setPadding(dp(16), dp(11), dp(16), dp(11));
+        r1.setMinimumHeight(dp(land() ? 40 : 48));
+        r1.setPadding(dp(16), dp(land() ? 8 : 11), dp(16), dp(land() ? 8 : 11));
         r1.addView(text("电台状态", Theme.txt(), 16), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         // 结论只在这个位置说一次（页头那颗胶囊已经下移到这里）
         if (status != null) {
@@ -2692,8 +2773,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         LinearLayout r2 = new LinearLayout(this);
         r2.setOrientation(LinearLayout.HORIZONTAL);
         r2.setGravity(Gravity.CENTER_VERTICAL);
-        r2.setMinimumHeight(dp(48));
-        r2.setPadding(dp(16), dp(11), dp(16), dp(11));
+        r2.setMinimumHeight(dp(land() ? 40 : 48));
+        r2.setPadding(dp(16), dp(land() ? 8 : 11), dp(16), dp(land() ? 8 : 11));
         r2.addView(text("现在装的", Theme.txt(), 16), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView fw = text(fwShort(), Theme.sub2(), 13);
         fwNowView = fw;
@@ -2709,8 +2790,6 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         if ("更新模式".equals(radioMode)) {
             addRow(st, "电台在更新模式", "去刷写页", () -> showTab(1));
         }
-        body.addView(st);
-
         // ---- 唯一主操作：读固件
         // 主按钮用这套皮肤的主强调色（跟 PC 一样实心一坨，不再是灰底）
         Button read = bigButton(known ? "重读一次固件" : "读固件 · 约 1~3 秒",
@@ -2724,10 +2803,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             if (out != null) out.post(() -> out.setText("正在读……"));
             identify(out);
         }));
-        body.addView(read);
-
         // ---- 四个入口：2×2 方块，按剩余高度拉伸，把底部空白吃掉
-        body.addView(homeTiles());
+        LinearLayout tiles = homeTiles();
 
         // ---- 最近：两条记录收尾，紧贴页签，页面不再往下空一截
         LinearLayout recent = listCard();
@@ -2736,7 +2813,33 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         addRow(recent, "上次刷入", lastFlash != null
                 ? Firmware.pretty(lastFlash.length) + " · " + Firmware.sha256(lastFlash).substring(0, 8)
                 : "这次启动还没刷过", null);
-        body.addView(recent);
+
+        if (land()) {
+            // 横屏：左边一列「状态 → 读固件 → 最近」，右边整块 2×2 入口，一屏装完不用滚
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout left = new LinearLayout(this);
+            left.setOrientation(LinearLayout.VERTICAL);
+            left.addView(st);
+            left.addView(read);
+            left.addView(new View(this), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));   // 把「最近」压到底
+            left.addView(recent);
+            LinearLayout.LayoutParams lpL = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            lpL.rightMargin = dp(10);
+            row.addView(left, lpL);
+            LinearLayout.LayoutParams lpR = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            row.addView(tiles, lpR);
+            body.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        } else {
+            body.addView(st);
+            body.addView(read);
+            body.addView(tiles);
+            body.addView(recent);
+        }
 
         // 认到了族、但还没读到具体版本：后台补读一次
         if (known && (fwNow == null || fwNow.isEmpty()) && !readingFw) {
@@ -2762,7 +2865,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         box.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        bp.bottomMargin = dp(12);
+        bp.bottomMargin = dp(land() ? 8 : 12);
         box.setLayoutParams(bp);
 
         String[][] cell = {
@@ -2779,7 +2882,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             line.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-            if (rowI == 0) lp.bottomMargin = dp(12);
+            if (rowI == 0) lp.bottomMargin = dp(land() ? 8 : 12);
             line.setLayoutParams(lp);
             for (int colI = 0; colI < 2; colI++) {
                 final int k = rowI * 2 + colI;
@@ -2787,24 +2890,25 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 tile.setOrientation(LinearLayout.VERTICAL);
                 tile.setGravity(Gravity.CENTER);
                 tile.setBackground(round(Theme.card(), 16));
-                tile.setPadding(dp(14), dp(14), dp(14), dp(14));
+                tile.setPadding(dp(14), dp(land() ? 8 : 14), dp(14), dp(land() ? 8 : 14));
                 LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0,
                         ViewGroup.LayoutParams.MATCH_PARENT, 1f);
                 if (colI == 0) tp.rightMargin = dp(6); else tp.leftMargin = dp(6);
                 tile.setLayoutParams(tp);
 
                 LinearLayout ib = iconBox(k);
-                tile.addView(ib, new LinearLayout.LayoutParams(dp(46), dp(46)));
+                final int ibSz = dp(land() ? 38 : 46);
+                tile.addView(ib, new LinearLayout.LayoutParams(ibSz, ibSz));
 
-                TextView n = text(cell[k][0], Theme.txt(), 17);
+                TextView n = text(cell[k][0], Theme.txt(), land() ? 16 : 17);
                 n.setTypeface(Typeface.DEFAULT_BOLD);
                 n.setGravity(Gravity.CENTER);
                 LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                np.topMargin = dp(10);
+                np.topMargin = dp(land() ? 6 : 10);
                 tile.addView(n, np);
 
-                TextView sub = text(cell[k][1], Theme.sub2(), 12);
+                TextView sub = text(cell[k][1], Theme.sub2(), land() ? 11 : 12);
                 sub.setGravity(Gravity.CENTER);
                 sub.setSingleLine(true);
                 sub.setEllipsize(TextUtils.TruncateAt.END);
@@ -2828,7 +2932,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         final int a = Theme.acc();
         int tint = Color.argb(26, Color.red(a), Color.green(a), Color.blue(a));
         b.setBackground(round(tint, 13));
-        b.addView(new Ic(this, kind), new LinearLayout.LayoutParams(dp(26), dp(26)));
+        final int ic = dp(land() ? 22 : 26);
+        b.addView(new Ic(this, kind), new LinearLayout.LayoutParams(ic, ic));
         return b;
     }
 
@@ -4445,6 +4550,13 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         lockBar.setLayoutParams(lb);
         p.addView(lockBar);
 
+        // 2.33.0：刷写时把刷写页那句「现在要你干什么」原样搬到锁屏上（按 PTT+SK1 开机就在这里说）
+        lockStep = text("", Theme.txt(), 13);
+        lockStep.setGravity(Gravity.CENTER);
+        lockStep.setPadding(0, dp(10), 0, 0);
+        lockStep.setVisibility(View.GONE);
+        p.addView(lockStep);
+
         lockPct = text("", Theme.sub(), 13);
         lockPct.setGravity(Gravity.CENTER);
         lockPct.setPadding(0, dp(8), 0, 0);
@@ -4473,6 +4585,35 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             if (lockActRun != null) lockActRun.run();
         });
         p.addView(lockAct);
+
+        // 2.33.0：刷写态的退路藏在这儿——只有进度卡住 40 秒才露出来，还得按住 3 秒，
+        // 免得有人手一滑就把正在写的电台停掉。平时它根本不显示。
+        lockHold = text("", Theme.warn(), 12);
+        lockHold.setGravity(Gravity.CENTER);
+        lockHold.setPadding(dp(6), dp(12), dp(6), dp(2));
+        lockHold.setVisibility(View.GONE);
+        p.addView(lockHold);
+        final Runnable fire = () -> {
+            if (!lockBusy) return;
+            lockCancel = true;
+            cancel = true;
+            lockHold.setText("已请求中止：别再点，等它自己收尾");
+            say("长按 3 秒：请求强制中止");
+        };
+        lockHold.setOnTouchListener((v, e) -> {
+            if (e.getAction() == android.view.MotionEvent.ACTION_DOWN) {
+                v.postDelayed(fire, 3000);
+                v.setAlpha(0.55f);
+                return true;
+            }
+            if (e.getAction() == android.view.MotionEvent.ACTION_UP
+                    || e.getAction() == android.view.MotionEvent.ACTION_CANCEL) {
+                v.removeCallbacks(fire);
+                v.setAlpha(1f);
+                return true;
+            }
+            return false;
+        });
         return f;
     }
 
@@ -4584,6 +4725,10 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     /** 同上的重载：actText 自己定按钮文字（失败卡上「再试一次」「改存信道」不一样）。 */
     void lockEnd(String tag, String title, String body, boolean ok, String actText, Runnable after) {
+        // 刷写失败也走这里收尾：得把锁屏还原成「能退出去」的样子，
+        // 不然 lockAct 还是 flashLockOn 里 GONE 的状态，人就卡在只有说明、没有按钮的锁屏上了。
+        final boolean wasFlash = lockFlash;
+        lockFlash = false;
         lockBusy = false;
         keepOn(false);
         lockCancel = false;
@@ -4593,7 +4738,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             lockTag.setBackground(oval2(ok ? Theme.ok() : 0xFFD32F2F, 20));
             lockTag.setTextColor(0xFFFFFFFF);
             lockTitle.setText(title);
-            lockBig.setText(ok ? "✓ 完成" : "✕ 没读成");
+            lockBig.setText(ok ? "✓ 完成" : (wasFlash ? "✕ 没刷成" : "✕ 没读成"));
             lockBig.setTextColor(ok ? Theme.ok() : C_RED);
             lockBar.setProgress(ok ? 1000 : 0);
             lockPct.setText("");
@@ -4607,11 +4752,94 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     : (after == null ? "知道了" : (ok ? "回刷写页" : "再试一次")));
             lockAct.setTextColor(ok ? 0xFFFFFFFF : Theme.acc());
             lockAct.setBackground(oval2(ok ? Theme.ok() : Theme.row(), 12));
+            lockAct.setVisibility(View.VISIBLE);
+            if (lockStep != null) lockStep.setVisibility(View.GONE);
+            if (lockHold != null) lockHold.setVisibility(View.GONE);
+            if (lockBar != null) lockBar.setVisibility(View.VISIBLE);
             lockActRun = () -> {
                 lock.setVisibility(View.GONE);
                 if (after != null) after.run();
             };
             lock.setVisibility(View.VISIBLE);
+        });
+    }
+
+    /**
+     * 2.33.0：刷写一来就把整屏锁死——常亮、禁返回、禁手势、盖住整页。
+     * 进度和「现在要你干什么」都从刷写页那两个控件镜像过来，锁屏上看到的就是页面上看到的。
+     */
+    void flashLockOn(final String title) {
+        if (lockFlash) { ui(() -> { if (lockTitle != null) lockTitle.setText(title); }); return; }
+        lockFlash = true;
+        lockBusy = true;
+        lockCancel = false;
+        keepOn(true);
+        lockLastBarPct = -1;
+        lockStallMs = System.currentTimeMillis();
+        ui(() -> {
+            if (lock == null) return;
+            if (lockTag != null) {
+                lockTag.setText("正在刷入 · 别动线");
+                lockTag.setBackground(oval2(0xFFD32F2F, 20));
+                lockTag.setTextColor(0xFFFFFFFF);
+            }
+            if (lockTitle != null) lockTitle.setText(title);
+            if (lockBig != null) { lockBig.setText("准备中"); lockBig.setTextColor(Theme.txt()); }
+            if (lockBar != null) { lockBar.setVisibility(View.VISIBLE); lockBar.setProgress(0); }
+            if (lockStep != null) { lockStep.setVisibility(View.VISIBLE); lockStep.setText("正在和电台握手……"); }
+            if (lockPct != null) lockPct.setText("");
+            if (lockSync != null) {
+                lockSync.setText("● 屏幕已常亮 · 别拔线、别切 App");
+                lockSync.setTextColor(Theme.ok());
+            }
+            if (lockWarn != null) {
+                lockWarn.setText("刷写期间所有操作已锁定：返回、手势、按钮一律无效。\n断电或拔线才会真的把电台写坏。");
+                lockWarn.setTextColor(Theme.warn());
+            }
+            if (lockHold != null) lockHold.setVisibility(View.GONE);
+            if (lockAct != null) lockAct.setVisibility(View.GONE);
+            lock.setVisibility(View.VISIBLE);
+            flashMirror();
+        });
+    }
+
+    /** 每半秒把刷写页的进度/提示镜像到锁屏；顺便盯着进度有没有卡住。 */
+    void flashMirror() {
+        if (lockStep == null) return;
+        lockStep.postDelayed(() -> {
+            if (!lockFlash || !lockBusy) return;
+            int p = 0;
+            try { if (bar != null) p = bar.getProgress(); } catch (Throwable ignored) { }
+            if (lockBar != null) lockBar.setProgress(p * 10);
+            if (lockBig != null) lockBig.setText(p > 0 ? p + "%" : "准备中");
+            try {
+                String step = hint == null || hint.getText() == null ? "" : hint.getText().toString();
+                // 页面上那句「点这行可以停」到锁屏上不成立（点不动），照抄前先摘掉
+                step = step.replace("· 点这行可以停", "").replace("点这行可以停", "").trim();
+                if (step.endsWith("·")) step = step.substring(0, step.length() - 1).trim();
+                if (!step.isEmpty() && lockStep != null && !step.contentEquals(lockStep.getText())) lockStep.setText(step);
+            } catch (Throwable ignored) { }
+            if (p != lockLastBarPct) {
+                lockLastBarPct = p;
+                lockStallMs = System.currentTimeMillis();
+            } else if (lockHold != null && lockHold.getVisibility() != View.VISIBLE
+                    && System.currentTimeMillis() - lockStallMs > 40000) {
+                lockHold.setText("进度 40 秒没动了 · 长按这里 3 秒强制中止");
+                lockHold.setVisibility(View.VISIBLE);
+            }
+            flashMirror();
+        }, 500);
+    }
+
+    /** 刷写收尾：解常亮、解锁、收掉锁屏（结果就在刷写页那句提示里）。 */
+    void flashLockOff() {
+        lockFlash = false;
+        lockBusy = false;
+        lockCancel = false;
+        keepOn(false);
+        ui(() -> {
+            if (lock != null) lock.setVisibility(View.GONE);
+            if (lockHold != null) lockHold.setVisibility(View.GONE);
         });
     }
 
@@ -5303,10 +5531,16 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     }
 
     void lockPage() {
-        if (pageScroll != null) {
-            pageScroll.lock = true;
+        if (pageScroll == null) return;
+        // 2.33.0：横屏高度只剩 340dp 出头，像刷写页这种内容本来就长的一级页硬锁就够不着了，
+        // 只在横屏放开滚动（竖屏仍然锁死不动，规则不变）。
+        if (land()) {
+            pageScroll.lock = false;
             pageScroll.setVerticalScrollBarEnabled(false);
+            return;
         }
+        pageScroll.lock = true;
+        pageScroll.setVerticalScrollBarEnabled(false);
     }
 
     PageScroll pageScroll;            // 正文那层，个别页要锁死不滚
@@ -8593,6 +8827,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         bar.setVisibility(View.VISIBLE);
         bar.setProgress(0);
         hint.setText("准备中……");
+        flashLockOn("正在刷固件");        // 2.33.0：一开刷就把整屏锁死、屏幕常亮
         bgLine("刷固件", this::flashWork);
     }
 
@@ -8737,6 +8972,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 + "② App 开始听后，按住 PTT+SK1 再开机\n"
                 + "点这行可以停");
         hint.setOnClickListener(v -> { cancel = true; say("已点停止等待"); });
+        flashLockOn("正在刷固件");        // 2.33.0：锁屏上照抄「按住 PTT+SK1 开机」这几句
         bgLine("刷固件", () -> {
             Port p = null;
             try {
@@ -8847,7 +9083,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 say("等待中出错：" + m);
                 ui(() -> { hint.setOnClickListener(null); bar.setVisibility(View.GONE); hint.setText("出错：" + m); });
             } finally {
-                flashBusy = false;
+                flashBusy = false; flashLockOff();
             }
         });
     }
@@ -8960,7 +9196,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         } finally {
             // 和在线升级那条路保持一致：收尾一律放开串口，让电台自己重启
             try { closePort(); } catch (Throwable ignored) { }
-            flashBusy = false;
+            flashBusy = false; flashLockOff();
         }
     }
 
@@ -9037,6 +9273,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             hint.setText("准备中……");
         });
         cancel = false;
+        flashLockOn(write ? "正在刷入固件" : "正在读片内 ROM");
         bgLine("读写电台", () -> {
             try {
                 byte[] stub = assetFile("c7000-stub.bin");
@@ -9093,7 +9330,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 ui(() -> { bar.setVisibility(View.GONE); hint.setText("失败：" + e.getMessage()); refreshStatus(); });
             } finally {
                 try { closePort(); } catch (Throwable ignored) { }
-                flashBusy = false;
+                flashBusy = false; flashLockOff();
             }
         });
     }
@@ -9132,6 +9369,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         bar.setProgress(0);
         hint.setText("准备中……");
         cancel = false;
+        flashLockOn("在线升级 · 刷入固件");
         bgLine("读写电台", () -> {
             boolean quiet = false;
             try {
@@ -9207,7 +9445,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 try { closePort(); } catch (Throwable ignored) { }
             } finally {
                 if (quiet && port instanceof TracePort) ((TracePort) port).quietSectors = false;
-                flashBusy = false;
+                flashBusy = false; flashLockOff();
                 ui(() -> getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
             }
         });
