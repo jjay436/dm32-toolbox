@@ -1,6 +1,7 @@
 /*
  * Decompiled with CFR 0.152.
  */
+import com.dm32.toolbox.Artwork;
 import com.dm32.toolbox.I18n;
 import com.dm32.toolbox.Cps;
 import com.dm32.toolbox.FwSim;
@@ -103,7 +104,7 @@ class Ui {
     static final int LIST_W = 328;
 
     /** 版本号只写这一处；关于卡、侧栏副标题、侧栏底都读它。 */
-    static final String VER = "0.27";
+    static final String VER = "0.28";
 
     // ================= 0.27：点一行只重画右栏，不再整页重建 =================
     // 以前 pick() → refresh() → Ui.build() 重建整棵树（信道页 543 个控件、约 96 ms），
@@ -2253,88 +2254,186 @@ class Ui {
         Conn.writeSats(arrayList);
     }
 
+    // ================= 0.28：备份三样 + 我的备份（对齐手机版那套） =================
+    /** 「我的备份」里选中的那个文件名；空 = 没选。 */
+    static String backSel = "";
+
     static JComponent backupPage() {
-        JPanel jPanel = Ui.column();
-        JPanel jPanel2 = Ui.column();
-        JPanel jPanel3 = Ui.card(I18n.t("s0272","备份哪些区"));
-        Ui.addRow(jPanel3, I18n.t("s0273","信道区"), I18n.t("s0274","0x00000–0x07FFF · 32 KB（信道表 + 位图 + 设置）"), I18n.t("s0275","可备"), Theme.ok());
-        Ui.addRow(jPanel3, "custom data", I18n.t("s0276","0x20000–0x22FFF · 12 KB（星历块 + 各设置块）"), I18n.t("s0275","可备"), Theme.ok());
-        Btn btn = new Btn(I18n.t("s0277","备份信道区（32 KB）"), Theme.acc(), Color.WHITE, false);
-        btn.setAlignmentX(0.0f);
-        btn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
-        btn.setEnabled(!Radio.busy);
-        btn.addActionListener(actionEvent -> Back.save(I18n.t("s0273","信道区"), 1, 0, 32768));
-        jPanel3.add(Box.createVerticalStrut(10));
-        jPanel3.add(btn);
-        jPanel3.add(Box.createVerticalStrut(10));
-        Btn btn2 = new Btn(I18n.t("s0278","备份 custom data（12 KB）"), Theme.inner(), Theme.txt(), false);
-        btn2.setAlignmentX(0.0f);
-        btn2.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
-        btn2.setEnabled(!Radio.busy);
-        btn2.addActionListener(actionEvent -> Back.save("customdata", 1, 131072, 12288));
-        jPanel3.add(btn2);
-        Ui.addNote(jPanel3, I18n.t("s0279","存到「桌面\\DM32-PC\\backup\\」，文件名带时间戳。备份是纯读，不动电台一个字节。"));
-        Ui.addToCol(jPanel, jPanel3);
-        JPanel jPanel4 = Ui.card(I18n.t("s0280","从备份写回"));
-        File[] fileArray = new File[]{null};
-        JLabel jLabel = new JLabel(I18n.t("s0281","还没选文件"));
-        jLabel.setFont(F.of(0, 12));
-        jLabel.setForeground(Theme.sub2());
-        jLabel.setAlignmentX(0.0f);
-        jPanel4.add(jLabel);
-        jPanel4.add(Box.createVerticalStrut(8));
-        Btn btn3 = new Btn(I18n.t("s0282","选一个 .bin"), Theme.inner(), Theme.txt(), false);
-        btn3.setAlignmentX(0.0f);
-        btn3.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
-        btn3.addActionListener(actionEvent -> {
-            JFileChooser jFileChooser = new JFileChooser(Back.dir());
-            jFileChooser.setDialogTitle(I18n.t("s0283","选要写回去的备份"));
-            if (jFileChooser.showOpenDialog(App.INST) == 0) {
-                fileArray[0] = jFileChooser.getSelectedFile();
-                jLabel.setText(fileArray[0].getName() + "  ·  " + fileArray[0].length() + I18n.t("s0490"," 字节"));
+        JPanel left = Ui.column();
+        JPanel right = Ui.column();
+
+        JPanel three = Ui.card(I18n.t("s2301", "备份三样"));
+        Ui.addRow(three, I18n.t("s2302", "整机"), I18n.t("s2303", "整片 1 MB（含引导程序），装成一个 .zip"),
+                I18n.t("s0275", "可备"), Theme.ok());
+        Ui.addRow(three, I18n.t("s2304", "程序区"), I18n.t("s2305", "0x0C000–0xFFFFF · 976 KB"),
+                I18n.t("s0275", "可备"), Theme.ok());
+        Ui.addRow(three, I18n.t("s2306", "码表"), I18n.t("s2307", "0x00000–0x07FFF · 32 KB"),
+                I18n.t("s0275", "可备"), Theme.ok());
+        Btn bWhole = new Btn(Radio.busy ? I18n.t("s2309", "正在备份…") : I18n.t("s2308", "备份整机（1 MB）"),
+                Theme.acc(), Color.WHITE, false);
+        bWhole.setAlignmentX(0.0f);
+        bWhole.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
+        bWhole.setEnabled(!Radio.busy);
+        bWhole.addActionListener(actionEvent -> Back.saveWhole());
+        Btn bProg = new Btn(I18n.t("s2312", "程序区"), Theme.inner(), Theme.txt(), false);
+        bProg.setPreferredSize(new Dimension(10, 38));
+        bProg.setEnabled(!Radio.busy);
+        bProg.addActionListener(actionEvent -> Back.save(I18n.t("s2304", "程序区"), 1, 0xC000, 0x100000 - 0xC000));
+        Btn bCp = new Btn(I18n.t("s2313", "码表 32 KB"), Theme.inner(), Theme.txt(), false);
+        bCp.setPreferredSize(new Dimension(10, 38));
+        bCp.setEnabled(!Radio.busy);
+        bCp.addActionListener(actionEvent -> Back.save(I18n.t("s2306", "码表"), 1, 0, 32768));
+        three.add(Box.createVerticalStrut(10));
+        three.add(bWhole);
+        three.add(Box.createVerticalStrut(8));
+        three.add(Ui.pairRow(bProg, bCp));
+        Ui.addNote(three, I18n.t("s2314", "存到「桌面\\DM32-PC\\backup\\」，文件名带时间戳。备份是纯读，不动电台一个字节。"
+                + "整机那份写回去能把刷坏的电台救回来（引导程序也一起）。"), 330);
+        left.add(three);
+        left.add(Box.createVerticalGlue());
+
+        JPanel mine = Ui.cardPill(I18n.t("s2310", "我的备份"), null, null);
+        File[] fs = Back.list();
+        if (fs.length == 0) {
+            Ui.addNote(mine, I18n.t("s2311", "这个文件夹里还没有备份。左边点一下「备份整机」或「码表 32 KB」就有了。"), 330);
+        } else {
+            JPanel rows = new JPanel();
+            rows.setOpaque(false);
+            rows.setLayout(new BoxLayout(rows, 1));
+            rows.setAlignmentX(0.0f);
+            for (int i = 0; i < Math.min(fs.length, 7); i++) {
+                rows.add(Ui.backRow(fs[i]));
             }
-        });
-        jPanel4.add(btn3);
-        jPanel4.add(Box.createVerticalStrut(8));
-        Btn btn4 = new Btn(I18n.t("s0190","写回电台"), Theme.red(), Color.WHITE, false);
-        btn4.setAlignmentX(0.0f);
-        btn4.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
-        btn4.setEnabled(!Radio.busy);
-        btn4.addActionListener(actionEvent -> {
-            int n;
-            if (fileArray[0] == null) {
-                Ui.alert(I18n.t("s0284","先选一个文件"));
-                return;
-            }
-            String string = JOptionPane.showInputDialog(App.INST, I18n.t("s0285","写到哪个地址？（4 KB 对齐，十六进制，如 0x0 / 0x20000）"), "0x0");
-            if (string == null) {
-                return;
-            }
-            try {
-                n = Integer.decode(string.trim());
-            }
-            catch (Exception exception) {
-                Ui.alert(I18n.t("s0286","地址看不懂：") + string);
-                return;
-            }
-            int n2 = JOptionPane.showConfirmDialog(App.INST, I18n.t("s0287","确认把「") + fileArray[0].getName() + I18n.t("s0288","」写到 0x") + Integer.toHexString(n) + I18n.t("s0289","？\n\n这是覆盖写入，写之前建议先备份一遍。"), I18n.t("s0143","确认写回"), 2);
-            if (n2 == 0) {
-                Back.restore(fileArray[0], n);
-            }
-        });
-        jPanel4.add(btn4);
-        Ui.addNote(jPanel4, I18n.t("s0290","只按 4 KB 整块写。长度不是 4 KB 整数倍、地址不对齐都会直接拒掉，不试写。"));
-        Ui.addToCol(jPanel2, jPanel4);
-        JPanel how = Ui.card(I18n.t("s0291","还原怎么走"));
-        Ui.addRow(how, I18n.t("s0292","① 先备一份"), I18n.t("s0293","写回前把现在的内容备份一遍，写坏了还能退回来"), null, null);
-        Ui.addRow(how, I18n.t("s0294","② 选 .bin 填地址"), I18n.t("s0295","信道区填 0x0，custom data 填 0x20000"), null, null);
-        Ui.addRow(how, I18n.t("s0296","③ 写完读一遍"), I18n.t("s0297","回首页重读码表，对不上就再写回刚才那份备份"), null, null);
-        Ui.addToCol(jPanel2, how);
+            JScrollPane sp = new JScrollPane(rows);
+            sp.setBorder(null);
+            sp.setOpaque(false);
+            sp.getViewport().setOpaque(false);
+            sp.setAlignmentX(0.0f);
+            int rh = Math.min(fs.length, 7) * 44;
+            sp.setPreferredSize(new Dimension(100, rh));
+            sp.setMaximumSize(new Dimension(Integer.MAX_VALUE, rh));
+            mine.add(sp);
+        }
+        mine.add(Box.createVerticalStrut(12));
+        File sel = Ui.backSelected();
+        String where = sel == null ? I18n.t("s2262", "还没选") : I18n.t("s2315", "落点 ") + Back.placeText(sel);
+        JPanel selWrap = new JPanel(new BorderLayout());
+        selWrap.setOpaque(false);
+        selWrap.setAlignmentX(0.0f);
+        selWrap.setMaximumSize(new Dimension(Integer.MAX_VALUE, 34));
+        selWrap.setPreferredSize(new Dimension(100, 34));
+        RoundPanel info = new RoundPanel(Theme.inner(), 8);
+        info.setLayout(new BorderLayout(10, 0));
+        info.setBorder(new EmptyBorder(7, 12, 7, 12));
+        JLabel infoKey = new JLabel(I18n.t("s2316", "选中的这份"));
+        infoKey.setFont(F.of(0, 12));
+        infoKey.setForeground(Theme.sub2());
+        info.add(infoKey, "West");
+        JLabel infoVal = new JLabel(where);
+        infoVal.setFont(F.of(0, 12));
+        infoVal.setForeground(sel == null ? Theme.sub2() : Theme.txt());
+        info.add(infoVal, "East");
+        selWrap.add(info);
+        mine.add(selWrap);
+        Btn bRestore = new Btn(I18n.t("s2317", "写回电台"), Theme.red(), Color.WHITE, false);
+        bRestore.setPreferredSize(new Dimension(10, 38));
+        bRestore.setEnabled(!Radio.busy && sel != null);
+        bRestore.addActionListener(actionEvent -> Ui.confirmRestore());
+        Btn bDel = new Btn(I18n.t("s2318", "删除"), Theme.inner(), Theme.txt(), false);
+        bDel.setPreferredSize(new Dimension(10, 38));
+        bDel.setEnabled(sel != null);
+        bDel.addActionListener(actionEvent -> Ui.confirmDeleteBackup());
+        mine.add(Box.createVerticalStrut(10));
+        mine.add(Ui.pairRow(bRestore, bDel));
+        Ui.addNote(mine, I18n.t("s2319", "写回按文件名判落点：整机 → 0x0（解 zip 里的 .bin）、程序区 → 0xC000、码表 / custom data → 0x0 / 0x20000。"
+                + "只按 4 KB 整块写，长度不对直接拒掉。"), 330);
+        right.add(mine);
+        right.add(Box.createVerticalGlue());
+
         JPanel wrap = new JPanel(new BorderLayout(0, 14));
         wrap.setOpaque(false);
-        wrap.add(Ui.pageHead(I18n.t("s0298","备份与还原"), null), BorderLayout.NORTH);
-        wrap.add(Ui.twoCols(jPanel, jPanel2), BorderLayout.CENTER);
+        wrap.add(Ui.pageHead(I18n.t("s0298", "备份与还原"), null), BorderLayout.NORTH);
+        wrap.add(Ui.twoCols(left, right), BorderLayout.CENTER);
         return wrap;
+    }
+
+    /** 「我的备份」一行：左边文件名，右边大小 + 时间，点一下选中（再点别的换）。 */
+    static JComponent backRow(File f) {
+        boolean on = f.getName().equals(Ui.backSel);
+        RoundPanel row = new RoundPanel(Theme.inner(), 10);
+        row.setLayout(new BorderLayout(10, 0));
+        row.setBorder(new EmptyBorder(8, on ? 9 : 12, 8, 12));
+        row.setAlignmentX(0.0f);
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+        row.setPreferredSize(new Dimension(100, 38));
+        row.setCursor(new Cursor(12));
+        if (on) {
+            RoundPanel bar = new RoundPanel(Theme.acc(), 2);
+            bar.setPreferredSize(new Dimension(4, 20));
+            bar.setMaximumSize(new Dimension(4, 20));
+            JPanel wrapBar = new JPanel();
+            wrapBar.setOpaque(false);
+            wrapBar.setLayout(new BoxLayout(wrapBar, 1));
+            wrapBar.add(Box.createVerticalGlue());
+            wrapBar.add(bar);
+            wrapBar.add(Box.createVerticalGlue());
+            row.add(wrapBar, "West");
+        }
+        JLabel name = new JLabel(f.getName());
+        name.setFont(F.of(on ? 1 : 0, 12));
+        name.setForeground(on ? Theme.acc() : Theme.txt());
+        row.add(name, "Center");
+        JLabel meta = new JLabel(Back.sizeText(f) + " · " + Back.timeText(f));
+        meta.setFont(F.of(0, 10));
+        meta.setForeground(on ? Theme.acc() : Theme.sub2());
+        row.add(meta, "East");
+        row.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent mouseEvent) {
+                Ui.backSel = f.getName();
+                Ui.refresh();
+            }
+        });
+        JPanel box = new JPanel();
+        box.setOpaque(false);
+        box.setLayout(new BoxLayout(box, 1));
+        box.setAlignmentX(0.0f);
+        box.add(row);
+        box.add(Box.createVerticalStrut(6));
+        return box;
+    }
+
+    static File backSelected() {
+        if (Ui.backSel == null || Ui.backSel.isEmpty()) return null;
+        File f = new File(Back.dir(), Ui.backSel);
+        return f.exists() ? f : null;
+    }
+
+    static void confirmRestore() {
+        File f = Ui.backSelected();
+        if (f == null) {
+            Ui.alert(I18n.t("s0284", "先选一个文件"));
+            return;
+        }
+        int n = JOptionPane.showConfirmDialog(App.INST,
+                I18n.t("s2320", "把「") + f.getName() + I18n.t("s2321", "」写回电台？\n\n"
+                        + "· 落点：" + Back.placeText(f) + "\n"
+                        + "· 这是覆盖写入，建议先把现在的状态再备份一份\n"
+                        + "· 写回期间不要断电、不要拔线"),
+                I18n.t("s0143", "确认写回"), 2);
+        if (n == 0) Back.restoreAuto(f);
+    }
+
+    static void confirmDeleteBackup() {
+        File f = Ui.backSelected();
+        if (f == null) return;
+        int n = JOptionPane.showConfirmDialog(App.INST,
+                I18n.t("s2322", "删掉这份备份？\n\n") + f.getName() + I18n.t("s2323", "\n\n删了不能撤销（电台里还有的不会被删）。"),
+                I18n.t("s2318", "删除"), 2);
+        if (n == 0 && f.delete()) {
+            Ui.backSel = "";
+            Ui.refresh();
+        }
     }
 
     static JComponent flashPage() {
@@ -2377,8 +2476,8 @@ class Ui {
         chk.add(btn3);
         Ui.addToCol(jPanel, chk);
         JPanel jPanel4 = Ui.card(I18n.t("s0306","刷入"));
-        Ui.addRow(jPanel4, I18n.t("s0307","① 电台进更新模式"), I18n.t("s0308","关机 → 按住 SK1 + PTT → 开机 → 等常亮绿灯"), null, null);
-        Ui.addRow(jPanel4, I18n.t("s0309","② 点下面开始"), I18n.t("s0310","程序会在 90 秒内等 loader 应答"), null, null);
+        Ui.addRow(jPanel4, I18n.t("s2293", "① 先回答：现在能不能开机"), I18n.t("s2294", "能 → 读信息后在线升级"), null, null);
+        Ui.addRow(jPanel4, I18n.t("s2289","不能开机时"), I18n.t("s0308","关机 → 按住 SK1 + PTT → 开机 → 等常亮绿灯"), null, null);
         Ui.addRow(jPanel4, I18n.t("s0311","③ 全程别断电"), I18n.t("s0312","刷到一半断了要走急救通道"), null, null);
         Btn btn2 = new Btn(Radio.busy ? I18n.t("s0313","正在刷…") : I18n.t("s0314","开始刷入"), Theme.red(), Color.WHITE, false);
         btn2.setAlignmentX(0.0f);
@@ -2389,10 +2488,7 @@ class Ui {
                 Ui.alert(I18n.t("s0315","先选一个固件 .bin"));
                 return;
             }
-            int n = JOptionPane.showConfirmDialog(App.INST, I18n.t("s0316","确认刷入「") + fileArray[0].getName() + I18n.t("s0317","」？\n\n① 程序会先等你把电台切到更新模式（关机 → 按住 SK1+PTT → 开机）\n② 刷写期间不要断电、不要拔线"), I18n.t("s0318","确认刷写"), 2);
-            if (n == 0) {
-                FlashJob.run(fileArray[0]);
-            }
+            Ui.askBootable(fileArray[0]);
         });
         jPanel4.add(Box.createVerticalStrut(4));
         jPanel4.add(btn2);
@@ -2625,7 +2721,7 @@ class Ui {
         p.setAlignmentX(0.0f);
         p.setPreferredSize(new Dimension(100, 38));
         p.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
-        String[][] t = new String[][]{{"look", I18n.t("s0369","外观")}, {"font", I18n.t("s1278","字库")}, {"link", I18n.t("s1004","连接")}, {"about", I18n.t("s1005","关于")}};
+        String[][] t = new String[][]{{"look", I18n.t("s0369","外观")}, {"boot", I18n.t("s2240","开机画面")}, {"font", I18n.t("s1278","字库")}, {"link", I18n.t("s1004","连接")}, {"about", I18n.t("s1005","关于")}};
         for (String[] x : t) {
             boolean on = x[0].equals(Ui.advTab);
             Btn b = new Btn(x[1], on ? Theme.acc() : Theme.inner(), on ? Color.WHITE : Theme.txt(), false);
@@ -2723,8 +2819,8 @@ class Ui {
             left.add(st);
             left.add(Box.createVerticalStrut(14));
 
-            JPanel todo = Ui.cardPill(I18n.t("s0394","暂不支持"), null, null);
-            Ui.addNote(todo, I18n.t("s0395","开机图 / 壁纸要走 0x29 命令，当前 OpenDMR 固件已经关掉这条通道（回 2D 拒绝），换 RadioFoundry 系固件才改得动。"), 430);
+        JPanel todo = Ui.cardPill(I18n.t("s0394", "开机画面怎么改"), null, null);
+        Ui.addNote(todo, I18n.t("s0395", "OpenDMR 系改 custom data 里的 type-1 区块（240×320 / 16 色），RadioFoundry 系走 0x29 槽 0（120×160，灰度或 8 色）。两边都在「设置 → 开机画面」。壁纸槽还没接，等固件那边放开再说。"), 430);
             left.add(todo);
             left.add(Box.createVerticalGlue());
 
@@ -2735,6 +2831,8 @@ class Ui {
             Ui.addNote(ver, I18n.t("s1011","串口用 jSerialComm，写频协议跟手机版逐字节一致；界面上每次改动都对应一次真机回读。"), 430);
             right.add(ver);
             right.add(Box.createVerticalGlue());
+        } else if ("boot".equals(tab)) {
+            Ui.bootPanels(left, right);
         } else if ("font".equals(tab)) {
             Ui.fontPanels(left, right);
         } else {
@@ -3728,5 +3826,231 @@ class Ui {
             return Ui.isSplitPage() || Ui.page.equals("home");
         }
     }
-}
+    // ================= 0.28：开机画面（设置 → 开机画面） =================
+    // 手机版 2.28.0 起这块是「一张图两条通道」，PC 之前只有一句「暂不支持」。这里照手机那条动线搬：
+    //   读电台现在这张 → 选图（立刻按 240×320 铺满裁给出预览）→ 写进电台 → 回读核对；写坏了点「恢复固件自带」。
+    // 版式照 iOS inset 卡片：预览在左、值在右，一页只留一个主按钮（写进电台）。
+    /** 挑进来还没写的那张：原始 ARGB + 宽高 */
+    static int[] bootRaw = null;
+    static int bootRawW = 0, bootRawH = 0;
+    static String bootRawName = "";
+    /** 按 240×320 铺满裁好后的预览像素（和真正写进去的完全一致） */
+    static int[] bootFit = null;
+    /** 预览框：240×320 的 0.45 倍，竖着放两个也不占一屏 */
+    static final int PV_W = 108, PV_H = 144;
 
+    /** 预览底板：圆角，没图就居中一行灰字。 */
+    static JComponent artPreview(int[] px, int w, int h, int dw, int dh, String empty) {
+        JPanel p = new JPanel() {
+            @Override
+            protected void paintComponent(Graphics graphics) {
+                Graphics2D g2 = (Graphics2D) graphics.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                g2.setColor(Theme.inner());
+                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 12, 12);
+                if (px == null || px.length < w * h) {
+                    g2.setColor(Theme.sub2());
+                    g2.setFont(F.of(0, 10));
+                    String s = empty == null ? "" : empty;
+                    int tw = g2.getFontMetrics().stringWidth(s);
+                    g2.drawString(s, Math.max(4, (getWidth() - tw) / 2), getHeight() / 2);
+                } else {
+                    BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+                    img.setRGB(0, 0, w, h, px, 0, w);
+                    g2.drawImage(img, 0, 0, getWidth(), getHeight(), null);
+                    g2.setColor(Theme.sep());
+                    g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 12, 12);
+                }
+                g2.dispose();
+            }
+        };
+        p.setOpaque(false);
+        p.setAlignmentX(0.0f);
+        p.setPreferredSize(new Dimension(dw, dh));
+        p.setMinimumSize(new Dimension(dw, dh));
+        p.setMaximumSize(new Dimension(dw, dh));
+        return p;
+    }
+
+    /** 两个动作并排、同宽同款式（读/恢复都走这条，别再各写一份）。 */
+    static JPanel pairRow(Btn a, Btn b) {
+        JPanel rw = new JPanel(new GridLayout(1, 2, 8, 0));
+        rw.setOpaque(false);
+        rw.setAlignmentX(0.0f);
+        rw.setPreferredSize(new Dimension(100, 38));
+        rw.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+        rw.add(a);
+        rw.add(b);
+        return rw;
+    }
+
+    /** 预览在左、值在右的一行（两个预览都用这个，别一个左一个右）。 */
+    static JPanel previewRow(JComponent preview, java.util.function.Consumer<JPanel> fill) {
+        JPanel row = new JPanel(new BorderLayout(12, 0));
+        row.setOpaque(false);
+        row.setAlignmentX(0.0f);
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, PV_H));
+        row.setPreferredSize(new Dimension(100, PV_H));
+        row.add(preview, "West");
+        JPanel values = new JPanel();
+        values.setOpaque(false);
+        values.setLayout(new BoxLayout(values, 1));
+        fill.accept(values);
+        row.add(values, "Center");
+        return row;
+    }
+
+    static void bootPanels(JPanel left, JPanel right) {
+        String route = Radio.bootRoute == null ? "" : Radio.bootRoute;
+        boolean has = Radio.bootPx != null;
+
+        JPanel now = Ui.cardPill(I18n.t("s2245", "电台里现在这张"),
+                has ? I18n.t("s2242", "有图") : (route.isEmpty() ? I18n.t("s2243", "没读过") : I18n.t("s2244", "没设过")),
+                has ? Theme.ok() : Theme.sub2());
+        int pw = !has ? Artwork.BW : (Radio.bootPx.length == Artwork.BW * Artwork.BH ? Artwork.BW : Artwork.W);
+        int ph = pw == Artwork.BW ? Artwork.BH : Artwork.H;
+        String routeText = route.isEmpty() ? I18n.t("s2248", "按识别到的固件自动选")
+                : ("block".equals(route) ? I18n.t("s2249", "OpenDMR 区块 240×320") : I18n.t("s2250", "0x29 槽 0 120×160"));
+        now.add(Ui.previewRow(Ui.artPreview(Radio.bootPx, pw, ph, PV_W, PV_H,
+                has ? null : I18n.t("s2246", "还没读")), values -> {
+            Ui.kvRow(values, I18n.t("s2247", "通道"), routeText);
+            Ui.kvRow(values, I18n.t("s2277", "这张图"), has ? I18n.t("s2278", "电台里有") : I18n.t("s2244", "没设过"));
+        }));
+        if (!Radio.bootNote.isEmpty()) Ui.addNote(now, Radio.bootNote, 300);
+        Btn bRead = new Btn(I18n.t("s2252", "读电台这张"), Theme.inner(), Theme.txt(), false);
+        bRead.setPreferredSize(new Dimension(10, 38));
+        bRead.setEnabled(!Radio.busy);
+        bRead.addActionListener(actionEvent -> Conn.readBoot());
+        Btn bClear = new Btn(I18n.t("s2224", "恢复固件自带"), Theme.inner(), Theme.txt(), false);
+        bClear.setPreferredSize(new Dimension(10, 38));
+        bClear.setEnabled(!Radio.busy && has);
+        bClear.addActionListener(actionEvent -> Ui.confirmClearBoot());
+        now.add(Box.createVerticalStrut(10));
+        now.add(Ui.pairRow(bRead, bClear));
+        left.add(now);
+        left.add(Box.createVerticalStrut(12));
+
+        JPanel pick = Ui.cardPill(I18n.t("s2258", "换一张"), Ui.bootRaw == null ? null : I18n.t("s2259", "已选"),
+                Ui.bootRaw == null ? Theme.sub2() : Theme.acc());
+        pick.add(Ui.previewRow(Ui.artPreview(Ui.bootFit, Artwork.BW, Artwork.BH, PV_W, PV_H,
+                I18n.t("s2260", "还没选图")), values -> {
+            Ui.kvRow(values, I18n.t("s2261", "选的图"), Ui.bootRaw == null ? I18n.t("s2262", "还没选") : Ui.bootRawName);
+            Ui.kvRow(values, I18n.t("s2272", "缩放"), I18n.t("s2273", "盖满、居中裁"));
+        }));
+        Btn bPick = new Btn(I18n.t("s2263", "选图片…"), Theme.inner(), Theme.txt(), false);
+        bPick.setPreferredSize(new Dimension(10, 38));
+        bPick.addActionListener(actionEvent -> Ui.pickBootImage());
+        Btn bWrite = new Btn(Radio.busy ? I18n.t("s0189", "正在写…") : I18n.t("s2264", "写进电台"),
+                Theme.acc(), Color.WHITE, false);
+        bWrite.setPreferredSize(new Dimension(10, 38));
+        bWrite.setEnabled(!Radio.busy && Ui.bootRaw != null);
+        bWrite.addActionListener(actionEvent -> Ui.writeBootPick());
+        pick.add(Box.createVerticalStrut(10));
+        pick.add(Ui.pairRow(bPick, bWrite));
+        left.add(pick);
+        left.add(Box.createVerticalGlue());
+
+        JPanel rules = Ui.cardPill(I18n.t("s2267", "两条通道"), null, null);
+        Ui.kvRow(rules, I18n.t("s2268", "OpenDMR 系"), I18n.t("s2269", "区块 38432 字节"));
+        Ui.kvRow(rules, I18n.t("s2270", "RadioFoundry 系"), I18n.t("s2271", "0x29 槽 0"));
+        Ui.addNote(rules, I18n.t("s2274", "开机画面只在开机那一下显示；改坏了也不会变砖——固件自带那张始终还在，"
+                + "点「恢复固件自带」就回去。写前会把要动的扇区存进「我的备份」，写完回读逐字节核对。"), 330);
+        right.add(rules);
+        right.add(Box.createVerticalStrut(12));
+
+        JPanel tip = Ui.cardPill(I18n.t("s2275", "做好一张图的建议"), null, null);
+        Ui.addNote(tip, I18n.t("s2276", "· 主体放中间：左右各约一成半会被裁掉\n"
+                + "· 只有 16 个色，深色渐变会成色带，尽量纯色块或高对比\n"
+                + "· 左边预览就是写进电台的真样子（已按 240×320 盖满裁过）"), 330);
+        right.add(tip);
+        right.add(Box.createVerticalGlue());
+    }
+
+    static void pickBootImage() {
+        JFileChooser fc = new JFileChooser();
+        fc.setDialogTitle(I18n.t("s2253", "选一张图当开机画面"));
+        fc.setFileFilter(new FileNameExtensionFilter(
+                I18n.t("s2254", "图片 (*.png, *.jpg, *.bmp, *.gif)"), "png", "jpg", "jpeg", "bmp", "gif"));
+        if (fc.showOpenDialog(App.INST) != 0) return;
+        try {
+            BufferedImage img = ImageIO.read(fc.getSelectedFile());
+            if (img == null) {
+                Ui.alert(I18n.t("s2255", "这张图读不出来（格式不支持）"));
+                return;
+            }
+            int w = img.getWidth(), h = img.getHeight();
+            int[] px = img.getRGB(0, 0, w, h, null, 0, w);
+            Ui.bootRaw = px;
+            Ui.bootRawW = w;
+            Ui.bootRawH = h;
+            Ui.bootRawName = fc.getSelectedFile().getName() + "（" + w + "×" + h + "）";
+            Ui.bootFit = Artwork.fitBig(px, w, h);
+            Ui.refresh();
+        }
+        catch (Throwable throwable) {
+            Ui.alert(I18n.t("s2256", "选图失败：") + throwable.getMessage());
+        }
+    }
+
+    static void writeBootPick() {
+        if (Ui.bootRaw == null) {
+            Ui.alert(I18n.t("s2266", "先选一张图"));
+            return;
+        }
+        int[] big = Ui.bootFit != null ? Ui.bootFit : Artwork.fitBig(Ui.bootRaw, Ui.bootRawW, Ui.bootRawH);
+        Conn.writeBoot(big);
+    }
+
+    /**
+     * 刷之前那一问：能正常开机 → 读一遍电台信息、是 OpenDMR 就在线升级；不能 → 提示关机按住 SK1+PTT 进更新模式。
+     * 这里必须给真按钮（不是只有一行字），因为两条路的操作完全不同。
+     */
+    static void askBootable(File f) {
+        JPanel q = new JPanel();
+        q.setOpaque(false);
+        q.setLayout(new BoxLayout(q, 1));
+        JLabel t = new JLabel(I18n.t("s2295", "刷入「") + f.getName() + I18n.t("s2296", "」前先回答一句"));
+        t.setFont(F.of(1, 13));
+        t.setForeground(Theme.txt());
+        t.setAlignmentX(0.0f);
+        q.add(t);
+        q.add(Box.createVerticalStrut(6));
+        JTextArea a = new JTextArea(I18n.t("s2297",
+                "· 能正常开机：读一遍电台信息，是 OpenDMR 就直接在线升级（不用按键、不用关机）\n"
+                        + "· 不能开机：提示你关机 → 按住 SK1 + PTT → 开机，进更新模式整片刷\n\n"
+                        + "刷写期间不要断电、不要拔线。"));
+        a.setLineWrap(true);
+        a.setWrapStyleWord(false);
+        a.setEditable(false);
+        a.setFocusable(false);
+        a.setOpaque(false);
+        a.setFont(F.of(0, 11));
+        a.setForeground(Theme.sub2());
+        a.setPreferredSize(new Dimension(430, 92));
+        a.setAlignmentX(0.0f);
+        q.add(a);
+        Object[] opts = new Object[]{I18n.t("s2288", "能正常开机"), I18n.t("s2289", "不能开机")};
+        int r = JOptionPane.showOptionDialog(App.INST, q, I18n.t("s0318", "确认刷写"),
+                JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, opts, opts[0]);
+        if (r == 0) {
+            FlashJob.run(f, true);
+        } else if (r == 1) {
+            int n = JOptionPane.showConfirmDialog(App.INST,
+                    I18n.t("s2298", "现在去电台上：关机 → 按住 SK1 + PTT → 开机，屏幕常亮绿灯后点「好了」。\n\n"
+                            + "接上以后程序会在 45 秒内等 loader 应答。"),
+                    I18n.t("s2299", "进更新模式"), 2);
+            if (n == 0) FlashJob.run(f, false);
+        }
+    }
+
+    static void confirmClearBoot() {
+        int n = JOptionPane.showConfirmDialog(App.INST,
+                I18n.t("s2257", "把电台里的开机画面清回固件自带那张？\n\n"
+                        + "· OpenDMR 系：块体全填 FF（固件当成没设过）\n"
+                        + "· RadioFoundry 系：清 0x29 槽 0\n"
+                        + "· 写前会先把要动的扇区存进「我的备份」"),
+                I18n.t("s2224", "恢复固件自带"), 2);
+        if (n == 0) Conn.clearBoot();
+    }
+}

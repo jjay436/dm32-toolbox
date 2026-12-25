@@ -30,6 +30,13 @@ public final class Radio {
     public static List<String[]> aprs = new ArrayList<>();
     public static String aprsNote = "";
     public static String satNote = "";
+    /** 开机画面：电台里现在那张（OpenDMR 38432 字节块体 / 0x29 槽 0 原文；null = 没设过） */
+    public static byte[] bootImg = null;
+    /** 预览像素：240×320（OpenDMR）或 120×160（0x29 解码出来的） */
+    public static int[] bootPx = null;
+    /** "block" = OpenDMR 自定义区 type 1；"0x29" = RadioFoundry 在线换图；"" = 还没读 */
+    public static String bootRoute = "";
+    public static String bootNote = "";
     /** 上一次「重编译名字」的结果（一行话），码表页拿它当状态显示。 */
     public static String nameFixNote = "";
 

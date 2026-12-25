@@ -1,4 +1,4 @@
-# DM32 工具箱 PC 版 · 构建（Windows PowerShell）
+﻿# DM32 工具箱 PC 版 · 构建（Windows PowerShell）
 # 用法: $env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-17'; .\build.ps1
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
@@ -21,6 +21,8 @@ Copy-Item -Path 'out\*' -Destination build -Recurse -Force
 New-Item -ItemType Directory 'build\assets\firmware','build\assets\i18n' -Force | Out-Null
 Copy-Item 'assets\firmware\catalog.json' 'build\assets\firmware\' -Force
 Copy-Item 'assets\i18n\*.tsv' 'build\assets\i18n\' -Force
+# 0.28: serial-update loader for OpenDMR 0x91 (3496 bytes into RAM)
+if (Test-Path 'assets\updater.bin') { Copy-Item 'assets\updater.bin' 'build\assets\' -Force }
 
 Push-Location build
 & $jar xf '..\lib\jSerialComm-2.11.0.jar'

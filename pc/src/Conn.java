@@ -1,6 +1,7 @@
 /*
  * Decompiled with CFR 0.152.
  */
+import com.dm32.toolbox.Artwork;
 import com.dm32.toolbox.I18n;
 import com.dm32.toolbox.Codeplug;
 import com.dm32.toolbox.Cps;
@@ -1056,5 +1057,160 @@ class Conn {
     static interface Probe {
         public Object run() throws Exception;
     }
-}
+    // ================= 0.28：开机画面（手机版 2.28.0 有，PC 一直缺） =================
+    // 两条通道，按识别到的固件族自动选：
+    //   OpenDMR 系 —— 码表自定义区里 type 1 块，240×320、16 色、38432 字节（Artwork.packBmp4）；
+    //   RadioFoundry 系 —— 调试通道 0x29 槽 0，120×160（固件放大一倍画），8 色 7216 字节，不行退回 4 级灰度 4800。
 
+    /** 读电台里现在这张开机画面。 */
+    static void readBoot() {
+        if (Radio.busy) return;
+        if (!Ser.ensureOpen()) {
+            Ui.alert(I18n.t("s0002", "先在「串口」页打开写频线"));
+            return;
+        }
+        Radio.busy = true;
+        Radio.err = "";
+        Radio.stage = I18n.t("s2230", "读开机画面");
+        Ui.paintState();
+        new Thread(() -> {
+            Ser.sniff = false;
+            try {
+                Link link = new Link(Ser.port);
+                boolean odm = "OpenDMR".equals(Radio.family);
+                if (!odm) {
+                    String od = OpenDmr.probe(link);
+                    if (od != null) {
+                        Radio.family = "OpenDMR";
+                        Radio.info = od;
+                        Radio.ver = Conn.pickVer(od);
+                        Radio.kind = 1;
+                        Radio.cd = OpenDmr.customBase(0);
+                        Radio.applyNameKind();
+                        odm = true;
+                    }
+                }
+                if (odm) {
+                    byte[] img = OpenDmr.bootImage(link, Radio.cd);
+                    Radio.bootImg = Conn.bootBlank(img) ? null : img;
+                    Radio.bootPx = Radio.bootImg == null ? null : Artwork.unpackBmp4(Radio.bootImg);
+                    Radio.bootRoute = "block";
+                    Radio.bootNote = Radio.bootImg == null
+                            ? I18n.t("s2219", "电台里没存过开机画面（用的是固件自带那张）") : "";
+                    Ser.log(Radio.bootImg == null ? Radio.bootNote
+                            : I18n.t("s2232", "读到开机画面：38432 字节、240×320、16 色"));
+                } else {
+                    DebugLink dl = new DebugLink(link, 3000);
+                    Artwork.Info in = Artwork.info(dl, Artwork.SLOT_BOOT);
+                    Radio.bootRoute = "0x29";
+                    if (in.format == 0) {
+                        Radio.bootImg = null;
+                        Radio.bootPx = null;
+                        Radio.bootNote = I18n.t("s2219", "电台里没存过开机画面（用的是固件自带那张）");
+                        Ser.log(Radio.bootNote);
+                    } else {
+                        byte[] art = Artwork.read(dl, Artwork.SLOT_BOOT);
+                        Radio.bootImg = art;
+                        Radio.bootPx = Artwork.decodeBoot(art);
+                        Radio.bootNote = "";
+                        Ser.log(I18n.t("s2235", "读到 0x29 槽 0 的开机画面：") + in.text()
+                                + "（" + (art == null ? 0 : art.length) + I18n.t("s0531", " 字节）"));
+                    }
+                }
+            }
+            catch (Throwable throwable) {
+                Radio.err = String.valueOf(throwable.getMessage());
+                Ser.log(I18n.t("s2233", "读开机画面失败：") + Radio.err.replace('\n', ' '));
+            }
+            finally {
+                Ser.sniff = true;
+                Radio.busy = false;
+                Radio.stage = "";
+                SwingUtilities.invokeLater(Ui::refresh);
+            }
+        }, "dm32-boot").start();
+    }
+
+    /** 块体全 0xFF（或压根没块）都当「没设过」。 */
+    static boolean bootBlank(byte[] img) {
+        if (img == null) return true;
+        for (byte b : img) if (b != (byte) 0xFF) return false;
+        return true;
+    }
+
+    /** 把一张 240×320 的 ARGB 写进电台当开机画面（族不同走不同通道，写完回读）。 */
+    static void writeBoot(int[] argb240) {
+        Conn.writeOne(I18n.t("s2221", "开机画面"), () -> {
+            Link link = new Link(Ser.port);
+            boolean odm = "OpenDMR".equals(Radio.family);
+            if (!odm) {
+                String od = OpenDmr.probe(link);
+                if (od != null) {
+                    Radio.family = "OpenDMR";
+                    Radio.info = od;
+                    Radio.ver = Conn.pickVer(od);
+                    Radio.kind = 1;
+                    Radio.cd = OpenDmr.customBase(0);
+                    Radio.applyNameKind();
+                    odm = true;
+                }
+            }
+            if (odm) {
+                byte[] img = Artwork.packBmp4(argb240);
+                String s = OpenDmr.writeBoot(link, Radio.cd, img, Conn.keepOld(I18n.t("s2222", "开机画面旧扇区_")));
+                Ser.log(s);
+                byte[] back = OpenDmr.bootImage(link, Radio.cd);
+                Radio.bootImg = Conn.bootBlank(back) ? null : back;
+                Radio.bootPx = Radio.bootImg == null ? null : Artwork.unpackBmp4(Radio.bootImg);
+                Radio.bootRoute = "block";
+                Radio.bootNote = "";
+            } else {
+                DebugLink dl = new DebugLink(link, 3000);
+                Artwork.Info in = Artwork.info(dl, Artwork.SLOT_BOOT);
+                int[] small = Artwork.fit(argb240, Artwork.BW, Artwork.BH);
+                byte[] art;
+                try {
+                    art = Artwork.packBoot(small);
+                    Artwork.write(dl, Artwork.SLOT_BOOT, art);
+                }
+                catch (FlashError fe) {
+                    Ser.log(I18n.t("s2236", "8 色这张这版固件没收（") + fe.getMessage() + I18n.t("s2237", "），退回 4 级灰度再试一次"));
+                    art = Artwork.packGrey(small);
+                    Artwork.write(dl, Artwork.SLOT_BOOT, art);
+                }
+                Radio.bootImg = art;
+                Radio.bootPx = Artwork.decodeBoot(art);
+                Radio.bootRoute = "0x29";
+                Radio.bootNote = "";
+                Ser.log(I18n.t("s2238", "写进 0x29 槽 0，原来那槽 ") + in.text());
+            }
+        });
+    }
+
+    /** 恢复固件自带那张。 */
+    static void clearBoot() {
+        Conn.writeOne(I18n.t("s2224", "恢复固件自带开机画面"), () -> {
+            Link link = new Link(Ser.port);
+            if ("OpenDMR".equals(Radio.family)) {
+                Ser.log(OpenDmr.clearBoot(link, Radio.cd, Conn.keepOld(I18n.t("s2222", "开机画面旧扇区_"))));
+            } else {
+                DebugLink dl = new DebugLink(link, 3000);
+                Artwork.clear(dl, Artwork.SLOT_BOOT);
+                Ser.log(I18n.t("s2239", "0x29 槽 0 已清空，开机回到固件自带那张"));
+            }
+            Radio.bootImg = null;
+            Radio.bootPx = null;
+            Radio.bootNote = I18n.t("s2219", "电台里没存过开机画面（用的是固件自带那张）");
+        });
+    }
+
+    /** 写前把要动的那几 KB 旧内容存到「我的备份」目录里。 */
+    static OpenDmr.Peek keepOld(String prefix) {
+        return (old, at) -> {
+            File file = new File(Back.dir(), prefix + Back.stamp() + ".bin");
+            Files.write(file.toPath(), old, new OpenOption[0]);
+            Ser.log(I18n.t("s2223", "写前存了旧扇区：") + file.getAbsolutePath() + "（" + old.length + I18n.t("s0531", " 字节）"));
+        };
+    }
+
+}

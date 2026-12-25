@@ -120,5 +120,165 @@ class Back {
             }
         }, "dm32-restore").start();
     }
-}
+    // ================= 0.28：整机备份（zip）+ 我的备份列表 =================
 
+    /** backup 目录里的备份，按时间从新到旧。 */
+    static File[] list() {
+        File[] fs = Back.dir().listFiles((d, n) -> {
+            String s = n.toLowerCase();
+            return s.endsWith(".bin") || s.endsWith(".zip");
+        });
+        if (fs == null) {
+            return new File[0];
+        }
+        java.util.Arrays.sort(fs, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        return fs;
+    }
+
+    static String sizeText(File f) {
+        long b = f.length();
+        if (b >= 1048576L) {
+            return String.format("%.1f MB", b / 1048576.0);
+        }
+        return Math.max(1, b / 1024) + " KB";
+    }
+
+    static String timeText(File f) {
+        return new SimpleDateFormat("MM-dd HH:mm").format(new Date(f.lastModified()));
+    }
+
+    /** 按文件名判落点：整机 → 0x0、程序区 → 0xC000、custom data → 0x20000、其余当码表 0x0。 */
+    static int addrOf(File f) {
+        String n = f.getName();
+        if (n.contains("程序区")) {
+            return 0xC000;
+        }
+        if (n.contains("customdata")) {
+            return 0x20000;
+        }
+        return 0;
+    }
+
+    static String placeText(File f) {
+        if (f.getName().toLowerCase().endsWith(".zip")) {
+            return I18n.t("s2324", "0x00000 · 整片 1 MB（解 zip）");
+        }
+        int a = Back.addrOf(f);
+        String tag = a == 0xC000 ? I18n.t("s2304", "程序区")
+                : a == 0x20000 ? "custom data" : I18n.t("s2306", "码表");
+        return "0x" + Integer.toHexString(a).toUpperCase() + " · " + tag;
+    }
+
+    /** 整机：整片 1 MB 读出来，装成一个 zip（里面一个 .bin + 一份 meta.txt）。 */
+    static void saveWhole() {
+        if (Radio.busy) {
+            return;
+        }
+        if (!Ser.ensureOpen()) {
+            Ui.alert(I18n.t("s0002", "先在「串口」页打开写频线"));
+            return;
+        }
+        Radio.busy = true;
+        Radio.err = "";
+        Radio.pct = 0;
+        Radio.stage = I18n.t("s2325", "备份整机 1 MB");
+        Ui.paintState();
+        new Thread(() -> {
+            Ser.sniff = false;
+            try {
+                Link link = new Link(Ser.port);
+                DebugLink dl = new DebugLink(link, 5000);
+                byte[] whole = new byte[0x100000];
+                for (int off = 0; off < 0x100000; off += 0x10000) {
+                    byte[] part = dl.cpsReadBig(1, off, 0x10000, 3);
+                    if (part == null || part.length < 0x10000) {
+                        throw new FlashError(I18n.t("s2326", "0x") + Integer.toHexString(off)
+                                + I18n.t("s2327", " 这一段没读全，这次不存"));
+                    }
+                    System.arraycopy(part, 0, whole, off, 0x10000);
+                    Radio.pct = (off + 0x10000) * 100 / 0x100000;
+                    Radio.stage = I18n.t("s2325", "备份整机 1 MB") + " " + Radio.pct + "%";
+                    Ui.paintState();
+                }
+                String stamp = Back.stamp();
+                File out = new File(Back.dir(), "DM32_整机_" + stamp + ".zip");
+                java.util.zip.ZipOutputStream z = new java.util.zip.ZipOutputStream(
+                        new java.io.BufferedOutputStream(Files.newOutputStream(out.toPath())));
+                try {
+                    z.putNextEntry(new java.util.zip.ZipEntry("DM32_整机_" + stamp + ".bin"));
+                    z.write(whole);
+                    z.closeEntry();
+                    z.putNextEntry(new java.util.zip.ZipEntry("meta.txt"));
+                    String meta = I18n.t("s2328", "型号") + ": " + Radio.versionText() + "\n"
+                            + I18n.t("s2329", "时间") + ": " + stamp + "\n"
+                            + I18n.t("s2330", "长度") + ": " + whole.length + I18n.t("s0490", " 字节") + "\n";
+                    z.write(meta.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    z.closeEntry();
+                }
+                finally {
+                    z.close();
+                }
+                Radio.pct = 0;
+                Ser.log(I18n.t("s0003", "✔ 备份好了：") + out.getAbsolutePath()
+                        + "（" + whole.length + I18n.t("s0531", " 字节）"));
+            }
+            catch (Throwable throwable) {
+                Radio.err = String.valueOf(throwable.getMessage());
+                Ser.log(I18n.t("s0004", "✘ 备份失败：") + Radio.err.replace('\n', ' '));
+            }
+            finally {
+                Ser.sniff = true;
+                Radio.busy = false;
+                Radio.stage = "";
+                SwingUtilities.invokeLater(Ui::refresh);
+            }
+        }, "dm32-backup-full").start();
+    }
+
+    /** 写回：zip 先解出里面那个 .bin，落点按文件名判。 */
+    static void restoreAuto(File f) {
+        if (!f.getName().toLowerCase().endsWith(".zip")) {
+            Back.restore(f, Back.addrOf(f));
+            return;
+        }
+        try {
+            byte[] bin = null;
+            String entryName = "";
+            java.util.zip.ZipInputStream z = new java.util.zip.ZipInputStream(Files.newInputStream(f.toPath()));
+            try {
+                java.util.zip.ZipEntry e;
+                while ((e = z.getNextEntry()) != null) {
+                    if (e.getName().toLowerCase().endsWith(".bin")) {
+                        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = z.read(buf)) > 0) {
+                            out.write(buf, 0, n);
+                        }
+                        bin = out.toByteArray();
+                        entryName = e.getName();
+                        break;
+                    }
+                }
+            }
+            finally {
+                z.close();
+            }
+            if (bin == null) {
+                throw new FlashError(I18n.t("s2331", "这个 zip 里没有 .bin"));
+            }
+            File tmp = new File(System.getProperty("java.io.tmpdir"),
+                    "dm32_restore_" + System.currentTimeMillis() + ".bin");
+            Files.write(tmp.toPath(), bin, new OpenOption[0]);
+            Ser.log(I18n.t("s2332", "从 zip 里取出 ") + entryName + "（" + bin.length + I18n.t("s0531", " 字节）"));
+            Back.restore(tmp, 0);
+            tmp.deleteOnExit();
+        }
+        catch (FlashError fe) {
+            Ui.alert(fe.getMessage());
+        }
+        catch (Throwable throwable) {
+            Ui.alert(I18n.t("s2333", "解 zip 失败：") + throwable.getMessage());
+        }
+    }
+}
