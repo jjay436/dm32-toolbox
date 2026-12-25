@@ -14886,6 +14886,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 } catch (Throwable ignored) { }
                 say("写前快照：" + snap);
                 int wrote = 0, skipped = 0, synced = 0;   // synced = 整表重写时「本来就一致、一个字节没动」的条数
+                // 2.32.4：只改内容的那些条先攒起来，写完一轮再按扇区一次办（一个扇区只读一次、只擦写一次）
+                final java.util.List<OpenFw.Ch> batchCh = new java.util.ArrayList<>();
                 for (int i = 0; i < n; i++) {
                     if (lockCancel) { say("停了：已经写了 " + wrote + " 条"); break; }
                     OpenFw.Ch c = ofList.get(i);
@@ -14900,10 +14902,19 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                         OpenFw.add(p, c);       // 新加的：写记录 + 置位图
                         c.added = false;
                         wrote++;
-                    } else if (OpenFw.writeIfChanged(p, c, c.raw)) wrote++;
-                    else skipped++;
+                    } else {
+                        batchCh.add(c);         // 攒着，出了循环按扇区批量写
+                    }
                     c.dirty = false;
                     lockAt(i + 1, n);
+                }
+                if (!batchCh.isEmpty() && !lockCancel) {
+                    final int bn = batchCh.size();
+                    say("  按扇区批量写 " + bn + " 条（一次 4 KB 读 + 一次擦写，替掉逐条搬）");
+                    int ch2 = OpenFw.putRecords(p, batchCh, force, (d, t) -> lockAt(d, t));
+                    wrote += ch2;
+                    skipped += bn - ch2;
+                    say("  批量写完：" + ch2 + " 条真改了，" + (bn - ch2) + " 条本来就一样");
                 }
                 // 待删的那几条：位图清位 + 整条 0xFF，删完回读核对；删不掉的留在待删里，下次还能再点
                 int delOk = 0;
@@ -17694,6 +17705,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         if (addrs.isEmpty()) return 0;
         int ok = 0, lastSector = -1;
         try {
+            // 先把要写的记录编译好、涉及的扇区各备一份，再按扇区一次写完（2.32.4）
             for (int i = 0; i < addrs.size(); i++) {
                 int addr = addrs.get(i);
                 int sector = addr & ~0xFFF;
@@ -17704,10 +17716,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 byte[] rec = raws.get(i).clone();
                 byte[] nm = Text.encodeNameFit(names.get(i), 16);
                 for (int k = 0; k < 16; k++) rec[k] = k < nm.length ? nm[k] : (byte) 0xFF;
-                Cps.writeRecord(p, addr, rec);
                 raws.set(i, rec);
-                ok++;
             }
+            ok = Cps.writeRecords(p, addrs, raws);
         } catch (FlashError e) {
             say("名字重编译写到 " + ok + "/" + addrs.size() + " 条时出错：" + e.getMessage());
             return ok;
@@ -17758,11 +17769,10 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                             // 弹窗还说「改成 GB」。现在跟着这一轮的编码走（自动判 / 手动选）。
                             byte[] nm = Text.encodeNameFit(names.get(i), 16);
                             for (int k = 0; k < 16; k++) rec[k] = k < nm.length ? nm[k] : (byte) 0xFF;
-                            Cps.writeRecord(p, addr, rec);
                             raws.set(i, rec);
-                            ok++;
-                            if (ok % 20 == 0) say("  改好 " + ok + " / " + addrs.size());
                         }
+                        // 2.32.4：同一个扇区里几十条名字只读一次、只擦写一次
+                        ok = Cps.writeRecords(p, addrs, raws);
                         if (ctList != null) for (Cps.Contact c : ctList) c.recode = false;
                         if (znList != null) for (Cps.Zone z : znList) z.recode = false;
                         if (rlList != null) for (Cps.RxList l : rlList) l.recode = false;

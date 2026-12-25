@@ -593,6 +593,27 @@ public final class OpenFw {
 
 
     /**
+     * 2.32.4：整表写回的批量版——同一个 4 KB 扇区只读一次、只写一次。
+     * 77 条信道挤在一个 bank 的 2 个扇区里，逐条 putRecord 就是 77 次 4 KB 读 + 77 次擦写；
+     * 这里按扇区攒起来一次办完（底层复用 Cps.writeRecords，回读只核对真的写下去的字节）。
+     * 只处理「记录已存在、只改内容」的情况；新加/删除要动位图，仍走 add/erase。
+     * 返回真正改动的条数。
+     */
+    public static int putRecords(Port p, List<Ch> chs, boolean force, Progress cb) throws FlashError {
+        if (chs == null || chs.isEmpty()) return 0;
+        java.util.List<Integer> addrs = new java.util.ArrayList<>();
+        java.util.List<byte[]> datas = new java.util.ArrayList<>();
+        for (Ch c : chs) {
+            byte[] rec = new byte[CH_SIZE];
+            System.arraycopy(c.raw, 0, rec, 0, CH_SIZE);
+            addrs.add(c.addr);
+            datas.add(rec);
+        }
+        return Cps.writeRecords(p, addrs, datas, force, cb == null ? null
+                : (done, total) -> cb.at(done, total));
+    }
+
+    /**
      * 新增一条信道（erase 的逆操作）。
      * 顺序反过来：先把 56 字节记录写进去、回读比对，再置位图那一位。
      * 这样中途掉电最坏只是「记录写了、位图没置位」，电台当它不存在，重来一次就行；

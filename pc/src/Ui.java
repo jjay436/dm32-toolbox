@@ -104,7 +104,7 @@ class Ui {
     static final int LIST_W = 328;
 
     /** 版本号只写这一处；关于卡、侧栏副标题、侧栏底都读它。 */
-    static final String VER = "0.28.1";
+    static final String VER = "0.28.2";
 
     // ================= 0.27：点一行只重画右栏，不再整页重建 =================
     // 以前 pick() → refresh() → Ui.build() 重建整棵树（信道页 543 个控件、约 96 ms），

@@ -203,10 +203,20 @@ public final class Cps {
         byte[] map = dl.cpsReadBig(1, base + ZONE_BITMAP, 16, 2);
         if (map == null || map.length < 9) throw new FlashError("读不到区域位图");
         List<Zone> out = new ArrayList<>();
+        // 2.32.4：68 条本来是逐条读（68 个来回、每条只要 176 字节），改成一次把 0x8030 起的
+        // 11,968 字节读回来再本地切；整段没读全才退回逐条。
+        byte[] bulk = dl.cpsReadBig(1, base + ZONE_DATA, N_ZONES * ZONE_RECORD, 2);
+        if (bulk != null && bulk.length < N_ZONES * ZONE_RECORD) bulk = null;
         for (int i = 0; i < N_ZONES; i++) {
             if (((map[i / 8] >> (i % 8)) & 1) == 0) continue;
             int addr = base + ZONE_DATA + i * ZONE_RECORD;
-            byte[] r = dl.cpsReadBig(1, addr, ZONE_RECORD, 2);
+            byte[] r;
+            if (bulk != null) {
+                r = new byte[ZONE_RECORD];
+                System.arraycopy(bulk, i * ZONE_RECORD, r, 0, ZONE_RECORD);
+            } else {
+                r = dl.cpsReadBig(1, addr, ZONE_RECORD, 2);
+            }
             if (r == null || r.length < ZONE_RECORD) continue;
             Zone z = new Zone();
             z.index = i;
@@ -245,6 +255,147 @@ public final class Cps {
         }
     }
 
+    // ---- 批量写：一个 4 KB 扇区只读一次、只写一次、只核对一次 --------------------------------
+    /**
+     * 逐条 writeRecord 的老问题：同一个扇区被反复读、反复擦写。
+     * 1024 条联系人只占 6 个扇区、77 条信道只占 2 个、68 个区域只占 3 个——
+     * 改 10 条就是 10 次 4 KB 读 + 10 次 4 KB 擦写，时间全花在重复搬运上。
+     *
+     * 这个版本把要写的条目按扇区攒起来：每扇区读一次影子页、所有条目贴进去、写一次，
+     * 写完按「改动过的那几段」回读核对（只核对真正写下去的字节，不整扇区比）。
+     * force=true 时和电台里一样的条也照写（对应「强制全写」）。
+     * 返回真正改动的条数。
+     */
+    public static int writeRecords(Port p, List<Integer> addrs, List<byte[]> datas) throws FlashError {
+        return writeRecords(p, addrs, datas, false, null);
+    }
+
+    /** 只认「读一个扇区 / 写一个扇区」两件事的口子：真机上是 DebugLink，离线自测时是内存数组。 */
+    public interface SectorIo {
+        byte[] read(int sector) throws FlashError;
+        boolean write(int sector, byte[] page) throws FlashError;
+    }
+
+    public static int writeRecords(Port p, List<Integer> addrs, List<byte[]> datas,
+                                   boolean force, Progress cb) throws FlashError {
+        final DebugLink dl = new DebugLink(p, 3000);
+        return writeRecords(new SectorIo() {
+            public byte[] read(int sector) throws FlashError { return dl.cpsReadBig(1, sector, 0x1000, 3); }
+            public boolean write(int sector, byte[] page) throws FlashError { return putSectorPage(dl, sector, page); }
+        }, addrs, datas, force, cb);
+    }
+
+    public static int writeRecords(SectorIo io, List<Integer> addrs, List<byte[]> datas,
+                                   boolean force, Progress cb) throws FlashError {
+        if (addrs == null || datas == null || addrs.size() != datas.size()) return 0;
+        java.util.TreeMap<Integer, byte[]> pages = new java.util.TreeMap<>();      // 扇区 → 4 KB 影子页
+        java.util.TreeMap<Integer, java.util.List<int[]>> spans = new java.util.TreeMap<>();  // 扇区 → 改过的段 {绝对地址, 长度}
+        int changed = 0;
+        for (int i = 0; i < addrs.size(); i++) {
+            int addr = addrs.get(i);
+            byte[] data = datas.get(i);
+            if (data == null || data.length == 0) continue;
+            int sector = addr & ~0xFFF, off = addr - sector;
+            int n1 = Math.min(data.length, 0x1000 - off);
+            boolean diff = false;
+            for (int pass = 0; pass < 2; pass++) {
+                int seg = pass == 0 ? 0 : n1;
+                int segLen = pass == 0 ? n1 : data.length - n1;
+                if (segLen <= 0) continue;
+                int segAddr = pass == 0 ? addr : sector + 0x1000;
+                int segSector = segAddr & ~0xFFF;
+                int at = segAddr - segSector;
+                byte[] page = pages.get(segSector);
+                if (page == null) {
+                    byte[] got = io.read(segSector);
+                    if (got == null || got.length < 0x1000) {
+                        throw new FlashError("读不到扇区 0x" + Integer.toHexString(segSector));
+                    }
+                    page = got.clone();
+                    pages.put(segSector, page);
+                }
+                boolean segDiff = false;
+                for (int k = 0; k < segLen; k++) {
+                    if (page[at + k] != data[seg + k]) { page[at + k] = data[seg + k]; segDiff = true; }
+                }
+                if (segDiff) {
+                    diff = true;
+                    java.util.List<int[]> l = spans.get(segSector);
+                    if (l == null) { l = new ArrayList<>(); spans.put(segSector, l); }
+                    l.add(new int[]{segAddr, segLen});
+                }
+            }
+            if (force && !diff) {
+                // 强制全写：内容一样也要擦一次写一次，段照记下来，好回读
+                int segAddr = addr, segLen = n1;
+                int segSector = addr & ~0xFFF;
+                java.util.List<int[]> l = spans.get(segSector);
+                if (l == null) { l = new ArrayList<>(); spans.put(segSector, l); }
+                l.add(new int[]{segAddr, segLen});
+                if (data.length > n1) {
+                    java.util.List<int[]> l2 = spans.get((sector + 0x1000));
+                    if (l2 == null) { l2 = new ArrayList<>(); spans.put(sector + 0x1000, l2); }
+                    l2.add(new int[]{sector + 0x1000, data.length - n1});
+                }
+                diff = true;
+            }
+            if (diff) changed++;
+            if (cb != null) cb.at(i + 1, addrs.size());
+        }
+        for (Integer sec : new java.util.ArrayList<>(spans.keySet())) {
+            byte[] page = pages.get(sec);
+            if (page == null) continue;
+            if (!io.write(sec.intValue(), page)) {
+                throw new FlashError("电台拒绝了写入（扇区 0x" + Integer.toHexString(sec.intValue()) + "）");
+            }
+        }
+        // 核对：每个扇区把改动过的段并成一段读回来（一段就够，别整扇区比——那会把电台自己的标记位也算进去）
+        for (java.util.Map.Entry<Integer, java.util.List<int[]>> e : spans.entrySet()) {
+            java.util.List<int[]> l = e.getValue();
+            if (l.isEmpty()) continue;
+            int lo = Integer.MAX_VALUE, hi = 0;
+            for (int[] sp : l) { lo = Math.min(lo, sp[0]); hi = Math.max(hi, sp[0] + sp[1]); }
+            byte[] back = readSpan(io, lo, hi - lo);
+            if (back == null || back.length < hi - lo) {
+                throw new FlashError("回读不到刚写的那段（0x" + Integer.toHexString(lo) + "）");
+            }
+            for (int[] sp : l) {
+                int at = sp[0] - lo;
+                for (int k = 0; k < sp[1]; k++) {
+                    byte want = pages.get(e.getKey())[sp[0] - e.getKey().intValue() + k];
+                    if (back[at + k] != want) {
+                        throw new FlashError("回读不一致：0x" + Integer.toHexString(sp[0] + k)
+                                + " 写 " + String.format("%02X", want) + " 读 " + String.format("%02X", back[at + k]));
+                    }
+                }
+            }
+        }
+        return changed;
+    }
+
+    /** 跨扇区读一段（回读核对用）：按扇区拼，最多读两个扇区。 */
+    static byte[] readSpan(SectorIo io, int addr, int len) throws FlashError {
+        byte[] out = new byte[len];
+        int got = 0;
+        while (got < len) {
+            int at = addr + got;
+            int sector = at & ~0xFFF, off = at - sector;
+            byte[] page = io.read(sector);
+            if (page == null || page.length < 0x1000) return null;
+            int n = Math.min(len - got, 0x1000 - off);
+            System.arraycopy(page, off, out, got, n);
+            got += n;
+        }
+        return out;
+    }
+
+    /** 写一页；电台偶尔在「提交」那一步不回话，隔一下再来一次（和 OpenFw.putSector 一个口径）。 */
+    static boolean putSectorPage(DebugLink dl, int sector, byte[] page) throws FlashError {
+        if (dl.writeSector(sector, page)) return true;
+        try { Thread.sleep(700); } catch (InterruptedException ignored) { }
+        return dl.writeSector(sector, page);
+    }
+
     // ---- 开放固件：接收组列表（LIST_COUNTS 一字节一条计数，记录 80 字节） -------------------
     public static final int LIST_COUNTS = OpenFw.FL + 0x8D620, LISTS = OpenFw.FL + 0x8D6A0,
             LIST_SIZE = 80, N_LISTS = 76, LIST_MEMBERS = 32;
@@ -271,15 +422,24 @@ public final class Cps {
 
     public static List<RxList> rxLists(Port p, int base, Progress cb) throws FlashError {
         DebugLink dl = new DebugLink(p, 3000);
+        // 2.32.4：计数表 + 76 条记录一次读（0x8D620 起，中间那 128−76 字节是填充，也一起读回来）。
         byte[] counts = dl.cpsReadBig(1, base + LIST_COUNTS, N_LISTS, 2);
         if (counts == null || counts.length < N_LISTS) throw new FlashError("读不到接收组计数表（flash 段 +0x8D620）");
+        byte[] bulk = dl.cpsReadBig(1, base + LISTS, N_LISTS * LIST_SIZE, 2);
+        if (bulk != null && bulk.length < N_LISTS * LIST_SIZE) bulk = null;
         List<RxList> out = new ArrayList<>();
         for (int i = 0; i < N_LISTS; i++) {
             int c = counts[i] & 0xFF;
             if (cb != null) cb.at(i + 1, N_LISTS);
             if (c == 0 || c == 0xFF) continue;
             int addr = base + LISTS + i * LIST_SIZE;
-            byte[] r = dl.cpsReadBig(1, addr, LIST_SIZE, 2);
+            byte[] r;
+            if (bulk != null) {
+                r = new byte[LIST_SIZE];
+                System.arraycopy(bulk, i * LIST_SIZE, r, 0, LIST_SIZE);
+            } else {
+                r = dl.cpsReadBig(1, addr, LIST_SIZE, 2);
+            }
             if (r == null || r.length < LIST_SIZE) continue;
             RxList l = new RxList();
             l.index = i;

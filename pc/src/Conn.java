@@ -941,23 +941,30 @@ class Conn {
                 }
                 int n2 = 0;
                 int n3 = 0;
+                // 0.28.2：只改内容的那些条先攒起来，出了循环按扇区一次办
+                // （一个 bank 的 128 条只占 2 个扇区，逐条写就是 77 次「读 4 KB + 擦写 + 回读」）
+                java.util.List<OpenFw.Ch> batchCh = new java.util.ArrayList<OpenFw.Ch>();
                 for (OpenFw.Ch ch : Radio.channels) {
-                    boolean bl;
                     if (!ch.dirty) continue;
                     if (ch.added) {
                         OpenFw.add(link, ch);
                         ch.added = false;
-                        bl = true;
-                    } else {
-                        bl = OpenFw.writeIfChanged(link, ch, ch.raw);
-                    }
-                    if (bl) {
                         ++n3;
+                    } else {
+                        batchCh.add(ch);
                     }
                     ch.dirty = false;
                     Radio.pct = n <= 0 ? 0 : ++n2 * 100 / n;
                     Radio.stage = I18n.t("s0535","写回 ") + n2 + "/" + n;
                     Ui.paintState();
+                }
+                if (!batchCh.isEmpty()) {
+                    Radio.stage = I18n.t("s1458","按扇区批量写 ") + batchCh.size() + I18n.t("s1459"," 条信道");
+                    Ui.paintState();
+                    int wrote = OpenFw.putRecords(link, batchCh, false, null);
+                    n3 += wrote;
+                    Ser.log(I18n.t("s1460","按扇区批量写：") + batchCh.size() + I18n.t("s1461"," 条里 ")
+                            + wrote + I18n.t("s1462"," 条内容真的变了，其余本来就一样没动"));
                 }
                 Ser.log(I18n.t("s0008","✔ 写回完成：") + n2 + I18n.t("s0536"," 条（其中 ") + n3 + I18n.t("s0537"," 条内容真的变了，其余本来就一样没动）"));
             }
