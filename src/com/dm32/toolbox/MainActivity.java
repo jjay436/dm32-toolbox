@@ -21797,58 +21797,74 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         toastLong(msg);
     }
 
-    /** 查 GitHub 上最新版本：先问 release，没有就退回 tags，只读 JSON 里的版本号。 */
+    /**
+     * 查最新版本：几路镜像挨着问，谁先答用谁。
+     * 国内直连 raw.githubusercontent 十有八九被掐，所以先走不带缓存的反代，再走 jsDelivr、raw，最后才碰 API。
+     * 全都不通时，把每一路的失败原因摆出来，并回放上次查到的版本，别只丢一句“读不到”。
+     */
     void checkUpdate(final TextView out, final Button btn) {
         btn.setEnabled(false);
-        out.setText("更新：正在问 GitHub…");
+        out.setText("更新：正在问版本…");
         bg(() -> {
-            String msg;
-            try {
-                String latest = "";
-                // ① 最稳的一路：直接读仓库源码里的 AndroidManifest（不限流、不走 API）
+            String[][] m = {
+                    {"https://gh-proxy.com/https://raw.githubusercontent.com/jjay436/dm32-toolbox/main/AndroidManifest.xml", "gh-proxy", "manifest"},
+                    {"https://cdn.jsdelivr.net/gh/jjay436/dm32-toolbox@main/AndroidManifest.xml", "jsDelivr", "manifest"},
+                    {"https://raw.githubusercontent.com/jjay436/dm32-toolbox/main/AndroidManifest.xml", "raw", "manifest"},
+                    {"https://ghproxy.net/https://raw.githubusercontent.com/jjay436/dm32-toolbox/main/AndroidManifest.xml", "ghproxy.net", "manifest"},
+                    {"https://api.github.com/repos/jjay436/dm32-toolbox/releases/latest", "API", "tag"},
+                    {"https://github.com/jjay436/dm32-toolbox/tags.atom", "atom", "atom"},
+            };
+            String latest = "";
+            String via = "";
+            StringBuilder why = new StringBuilder();
+            for (String[] one : m) {
                 try {
-                    latest = rawVer(Remote.fetchText(
-                            "https://raw.githubusercontent.com/jjay436/dm32-toolbox/main/AndroidManifest.xml"));
-                } catch (Throwable ignored) {
-                }
-                // ② 退了才问 API：release → tags（匿名额度用完会 403）
-                if (latest.isEmpty()) {
-                    try {
-                        latest = firstVer(Remote.fetchText(
-                                "https://api.github.com/repos/jjay436/dm32-toolbox/releases/latest"), "\"tag_name\"");
-                    } catch (Throwable ignored) {
+                    String body = Remote.fetchText(one[0], 6000, 8000);
+                    String v = rawVer(body);
+                    if (v.isEmpty() && "tag".equals(one[2])) v = firstVer(body, "\"tag_name\"");
+                    if (v.isEmpty() && "atom".equals(one[2])) v = firstVer(body, "<title>");
+                    if (!v.isEmpty()) {
+                        latest = v;
+                        via = one[1];
+                        break;
                     }
+                    why.append(one[1]).append("：没挑出版本号；");
+                } catch (Throwable t) {
+                    String e2 = String.valueOf(t.getMessage());
+                    if (e2.length() > 26) e2 = e2.substring(0, 26) + "…";
+                    why.append(one[1]).append("：").append(e2).append("；");
                 }
-                if (latest.isEmpty()) {
-                    try {
-                        latest = firstVer(Remote.fetchText(
-                                "https://api.github.com/repos/jjay436/dm32-toolbox/tags"), "\"name\"");
-                    } catch (Throwable ignored) {
-                    }
-                }
-                // ③ 最后一路：标签页的 Atom feed
-                if (latest.isEmpty()) {
-                    try {
-                        String feed = Remote.fetchText("https://github.com/jjay436/dm32-toolbox/tags.atom");
-                        latest = firstVer(feed, "<title>");
-                        if (latest.isEmpty()) latest = rawVer(feed);
-                    } catch (Throwable ignored) {
-                    }
-                }
-                if (latest.isEmpty()) {
-                    msg = "没读到版本号（仓库里还没有 release 或 tag）。点「打开 GitHub 仓库」自己看。";
-                } else if (cmpVer(latest, verName()) > 0) {
-                    msg = "有新版本 " + latest + "（你这台是 " + verName() + "）。点「打开 GitHub 仓库」到 Releases 下载。";
-                } else {
-                    msg = "已经是最新的 " + verName() + "。";
-                }
-            } catch (Throwable t) {
-                msg = "没问到：" + t.getMessage()
-                        + "\n可能是网络不通，或者 GitHub 的匿名查询额度用完了。点「打开 GitHub 仓库」自己看。";
             }
-            final String m = msg;
+            String msg;
+            if (!latest.isEmpty()) {
+                if (cmpVer(latest, verName()) > 0) {
+                    msg = "有新版本 " + latest + "（这台是 " + verName() + "）· 来源 " + via
+                            + "\n点「打开 GitHub 仓库」到 Releases 下载。";
+                } else {
+                    msg = "已经是最新的 " + verName() + "（远端 " + latest + "）· 来源 " + via;
+                }
+                getSharedPreferences("dm32", MODE_PRIVATE).edit()
+                        .putString("upd.ver", latest).putString("upd.via", via)
+                        .putLong("upd.at", System.currentTimeMillis()).apply();
+            } else {
+                android.content.SharedPreferences sp = getSharedPreferences("dm32", MODE_PRIVATE);
+                String was = sp.getString("upd.ver", "");
+                String wasVia = sp.getString("upd.via", "");
+                long at = sp.getLong("upd.at", 0);
+                String when = at == 0 ? "" : new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US)
+                        .format(new java.util.Date(at));
+                StringBuilder b = new StringBuilder("一路都没问到版本号（六条路都试过了）。\n");
+                b.append(why);
+                if (!was.isEmpty()) {
+                    b.append("\n上次查到：" ).append(was).append(wasVia.isEmpty() ? "" : "（" + wasVia + "）")
+                            .append(when.isEmpty() ? "" : " · " + when);
+                }
+                b.append("\n换成移动数据或另一个 Wi-Fi、或者开代理再点一次；也可以直接点下面「打开 GitHub 仓库」看。");
+                msg = b.toString();
+            }
+            final String m2 = msg;
             runOnUiThread(() -> {
-                out.setText("更新：" + m);
+                out.setText("更新：" + m2);
                 btn.setEnabled(true);
             });
         });
