@@ -53,7 +53,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
+import java.awt.Frame;
+import java.awt.Image;
+import java.io.InputStream;
 import javax.imageio.ImageIO;
+import javax.swing.ImageIcon;
+import javax.swing.JDialog;
 import javax.swing.AbstractButton;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -104,7 +109,7 @@ class Ui {
     static final int LIST_W = 328;
 
     /** 版本号只写这一处；关于卡、侧栏副标题、侧栏底都读它。 */
-    static final String VER = "0.28.2";
+    static final String VER = "0.28.3";
 
     // ================= 0.27：点一行只重画右栏，不再整页重建 =================
     // 以前 pick() → refresh() → Ui.build() 重建整棵树（信道页 543 个控件、约 96 ms），
@@ -654,6 +659,139 @@ class Ui {
         return row;
     }
 
+    /** 赞赏码原图（打进 jar 的 assets/tip_jay.png）。读不到就返回 null，界面自己降级。 */
+    static BufferedImage TIP_IMG;
+    static boolean TIP_TRIED;
+
+    static BufferedImage tipImg() {
+        if (!TIP_TRIED) {
+            TIP_TRIED = true;
+            try (InputStream in = Ui.class.getResourceAsStream("/assets/tip_jay.png")) {
+                if (in != null) TIP_IMG = ImageIO.read(in);
+            } catch (Throwable ignored) {
+            }
+        }
+        return TIP_IMG;
+    }
+
+    /** 关于卡里那张小码：居中，单击放大。 */
+    static JComponent tipPic(int side) {
+        BufferedImage im = tipImg();
+        JLabel l = new JLabel();
+        l.setAlignmentX(0.5f);
+        if (im == null) return l;
+        l.setIcon(new ImageIcon(im.getScaledInstance(side, side, Image.SCALE_SMOOTH)));
+        l.setHorizontalAlignment(JLabel.CENTER);
+        l.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        l.setToolTipText(I18n.t("s1466", "单击放大"));
+        l.addMouseListener(new MouseAdapter() {
+            public void mouseClicked(MouseEvent e) {
+                tipDialog();
+            }
+        });
+        return l;
+    }
+
+    /** 赞赏卡里的多行小字：自己量高度，别交给 BoxLayout 去猜。 */
+    static JComponent tipNote(String txt, int w) {
+        JTextArea t = new JTextArea(txt);
+        t.setLineWrap(true);
+        t.setWrapStyleWord(false);
+        t.setEditable(false);
+        t.setFocusable(false);
+        t.setOpaque(false);
+        t.setFont(F.of(0, 11));
+        t.setForeground(Theme.sub2());
+        t.setBorder(null);
+        int fmW = t.getFontMetrics(t.getFont()).stringWidth(txt);
+        int lines = Math.max(1, (int) Math.ceil((double) fmW / Math.max(40, w)));
+        t.setPreferredSize(new Dimension(w, lines * t.getFontMetrics(t.getFont()).getHeight() + 4));
+        return t;
+    }
+
+    /** 把一块内容钉在卡片里的左边或中间：外层铺满整宽，就不会被 BoxLayout 居中。 */
+    static JComponent tipWrap(JComponent c, float align) {
+        JPanel p = new JPanel(new BorderLayout());
+        p.setOpaque(false);
+        p.setAlignmentX(0.0f);
+        p.add(c, align == 0.0f ? BorderLayout.WEST : BorderLayout.CENTER);
+        int h = c.getPreferredSize().height;
+        p.setMaximumSize(new Dimension(Integer.MAX_VALUE, h));
+        p.setPreferredSize(new Dimension(c.getPreferredSize().width, h));
+        return p;
+    }
+
+    /** 放大窗：大图 + 一句话 + 存成图片 / 关掉。 */
+    static void tipDialog() {
+        final BufferedImage im = tipImg();
+        if (im == null) {
+            JOptionPane.showMessageDialog(null, I18n.t("s1529", "这个包里没带赞赏码图"));
+            return;
+        }
+        final JDialog d = new JDialog((Frame) null, I18n.t("s1524", "谢谢你把它用起来"), true);
+        JPanel box = new JPanel();
+        box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
+        box.setBackground(Theme.bg());
+        box.setBorder(BorderFactory.createEmptyBorder(18, 22, 14, 22));
+
+        JLabel head = new JLabel(I18n.t("s1524", "谢谢你把它用起来"));
+        head.setFont(F.of(1, 17));
+        head.setForeground(Theme.txt());
+        head.setAlignmentX(0.5f);
+        box.add(head);
+        box.add(Box.createVerticalStrut(4));
+        JLabel sub = new JLabel(I18n.t("s1525", "图里那台车是我常骑的那台，码也是这一路写出来的。"));
+        sub.setFont(F.of(0, 12));
+        sub.setForeground(Theme.sub());
+        sub.setAlignmentX(0.5f);
+        box.add(sub);
+        box.add(Box.createVerticalStrut(10));
+
+        JLabel pic = new JLabel(new ImageIcon(im.getScaledInstance(360, 360, Image.SCALE_SMOOTH)));
+        pic.setAlignmentX(0.5f);
+        box.add(pic);
+        box.add(Box.createVerticalStrut(10));
+
+        JLabel cap = new JLabel("<html><div style='width:320px;text-align:center'>"
+                + I18n.t("s1526", "微信 / 支付宝「扫一扫」对着屏幕就行；想留着，就存成图片再长按识别。") + "</div></html>");
+        cap.setFont(F.of(0, 12));
+        cap.setForeground(Theme.sub());
+        cap.setAlignmentX(0.5f);
+        box.add(cap);
+        box.add(Box.createVerticalStrut(12));
+
+        JPanel row = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 0));
+        row.setOpaque(false);
+        row.setAlignmentX(0.5f);
+        Btn save = new Btn(I18n.t("s1527", "存成图片"), Theme.acc(), Color.WHITE, false);
+        save.setPreferredSize(new Dimension(140, 38));
+        save.addActionListener(e -> {
+            JFileChooser fc = new JFileChooser();
+            fc.setSelectedFile(new File("DM32-赞赏码.png"));
+            fc.setFileFilter(new FileNameExtensionFilter("PNG 图片", "png"));
+            if (fc.showSaveDialog(d) != JFileChooser.APPROVE_OPTION) return;
+            File f = fc.getSelectedFile();
+            if (!f.getName().toLowerCase(Locale.ROOT).endsWith(".png")) f = new File(f.getPath() + ".png");
+            try {
+                ImageIO.write(im, "png", f);
+                JOptionPane.showMessageDialog(d, I18n.t("s1468", "已存到：") + f.getAbsolutePath());
+            } catch (Throwable t) {
+                JOptionPane.showMessageDialog(d, I18n.t("s1469", "没存成：") + t.getMessage());
+            }
+        });
+        Btn close = new Btn(I18n.t("s1528", "关掉"), Theme.inner(), Theme.txt(), false);
+        close.setPreferredSize(new Dimension(140, 38));
+        close.addActionListener(e -> d.dispose());
+        row.add(save);
+        row.add(close);
+        box.add(row);
+
+        d.setContentPane(box);
+        d.pack();
+        d.setLocationRelativeTo(null);
+        d.setVisible(true);
+    }
+
     static JPanel cardPill(String string, String string2, Color color) {
         RoundPanel roundPanel = new RoundPanel(Theme.card(), Theme.r());
         roundPanel.setLayout(new BoxLayout(roundPanel, 1));
@@ -663,6 +801,7 @@ class Ui {
         jPanel.setOpaque(false);
         jPanel.setAlignmentX(0.0f);
         jPanel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 24));
+        jPanel.setPreferredSize(new Dimension(Integer.MAX_VALUE, 24));
         JLabel jLabel = new JLabel(string);
         jLabel.setFont(F.of(1, 15));
         jLabel.setForeground(Theme.txt());
@@ -2830,6 +2969,31 @@ class Ui {
             Ui.kvRow(ver, I18n.t("s1010","作者"), "BD7MSL");
             Ui.addNote(ver, I18n.t("s1011","串口用 jSerialComm，写频协议跟手机版逐字节一致；界面上每次改动都对应一次真机回读。"), 430);
             right.add(ver);
+            right.add(Box.createVerticalStrut(14));
+
+            // 赞赏卡不套 cardPill：那张卡的标题行是居中排的，一加长文案标题就跑到中线
+            RoundPanel tipc = new RoundPanel(Theme.card(), Theme.r());
+            tipc.setLayout(new BoxLayout(tipc, 1));
+            tipc.setBorder(new EmptyBorder(Ui.dp(16), Ui.dp(16), Ui.dp(14), Ui.dp(16)));
+            tipc.setAlignmentX(0.0f);
+            JLabel tipHead = new JLabel(I18n.t("s1520", "赞赏 · 请我喝杯茶"));
+            tipHead.setFont(F.of(1, 15));
+            tipHead.setForeground(Theme.txt());
+            tipHead.setAlignmentX(0.0f);
+            tipc.add(tipHead);
+            tipc.add(Box.createVerticalStrut(8));
+            tipc.add(Ui.tipWrap(Ui.tipNote(I18n.t("s1521", "一个人写的工具箱，免费、开源、不联网、不上传、不插广告。哪天它替你救回一台刷坏的电台，或者省下半个晚上的折腾，就可以请我喝杯茶。"), 470), 0));
+            tipc.add(Box.createVerticalStrut(6));
+            tipc.add(Ui.tipWrap(Ui.tipNote(I18n.t("s1522", "不请也照样全功能——码表、卫星、刷机、字库，一个字节都不会锁。"), 470), 0));
+            tipc.add(Box.createVerticalStrut(10));
+            tipc.add(Ui.tipWrap(Ui.tipPic(112), 0.5f));
+            tipc.add(Box.createVerticalStrut(6));
+            JLabel tipHint = new JLabel(I18n.t("s1523", "单击放大 · 可存成图片"));
+            tipHint.setFont(F.of(0, 11));
+            tipHint.setForeground(Theme.sub());
+            tipHint.setHorizontalAlignment(JLabel.CENTER);
+            tipc.add(Ui.tipWrap(tipHint, 0.5f));
+            right.add(tipc);
             right.add(Box.createVerticalGlue());
         } else if ("boot".equals(tab)) {
             Ui.bootPanels(left, right);

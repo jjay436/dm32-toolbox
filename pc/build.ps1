@@ -15,6 +15,7 @@ New-Item -ItemType Directory out, dist | Out-Null
 
 $src = Get-ChildItem -Path src -Filter *.java -Recurse | ForEach-Object { $_.FullName }
 & $javac -encoding UTF-8 -cp 'lib\jSerialComm-2.11.0.jar' -d out @src
+if ($LASTEXITCODE -ne 0) { throw 'javac 失败了，没有出 jar' }
 
 New-Item -ItemType Directory build | Out-Null
 Copy-Item -Path 'out\*' -Destination build -Recurse -Force
@@ -23,6 +24,8 @@ Copy-Item 'assets\firmware\catalog.json' 'build\assets\firmware\' -Force
 Copy-Item 'assets\i18n\*.tsv' 'build\assets\i18n\' -Force
 # 0.28: serial-update loader for OpenDMR 0x91 (3496 bytes into RAM)
 if (Test-Path 'assets\updater.bin') { Copy-Item 'assets\updater.bin' 'build\assets\' -Force }
+# 0.28.3: 关于页的赞赏码图（打成 /assets/tip_jay.png）
+if (Test-Path 'assets\tip_jay.png') { Copy-Item 'assets\tip_jay.png' 'build\assets\' -Force }
 
 Push-Location build
 & $jar xf '..\lib\jSerialComm-2.11.0.jar'

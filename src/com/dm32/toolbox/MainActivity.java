@@ -21640,6 +21640,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         aboutPara(box, "免责",
                 "刷机有风险：程序区和整片是每台电台独一份的东西，写之前务必先备份。作者不对任何设备损坏负责。");
 
+        aboutTip(box);
+
         TextView up = text("更新：还没查", Theme.sub(), 12);
         up.setPadding(0, dp(16), 0, 0);
         up.setLineSpacing(dp(3), 1f);
@@ -21673,6 +21675,126 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             if (dh[0].getWindow() != null) dh[0].getWindow().setBackgroundDrawable(round(Theme.bg(), 20));
         });
         dh[0].show();
+    }
+
+    /**
+     * 关于页里的「赞赏」一块：一张码 + 一句话。点图放大，放大页可以直接存相册，
+     * 存完去微信「从相册选取」长按识别就行（在 App 里长按是不认的，认的是微信自己的图片识别）。
+     */
+    void aboutTip(final LinearLayout box) {
+        TextView h = text("赞赏 · 请我喝杯茶", Theme.txt(), 15);
+        h.setTypeface(Typeface.DEFAULT_BOLD);
+        h.setPadding(0, dp(18), 0, 0);
+        box.addView(h);
+
+        TextView p = text("一个人写的工具箱，免费、开源、不联网、不上传、不插广告。"
+                + "哪天它替你救回一台刷坏的电台，或者省下半个晚上的折腾，就可以请我喝杯茶。", Theme.sub(), 13);
+        p.setLineSpacing(dp(4), 1f);
+        p.setPadding(0, dp(6), 0, dp(6));
+        box.addView(p);
+
+        TextView p2 = text("不请也照样全功能——码表、卫星、刷机、字库，一个字节都不会锁。", Theme.sub(), 12);
+        p2.setLineSpacing(dp(4), 1f);
+        p2.setPadding(0, 0, 0, dp(10));
+        box.addView(p2);
+
+        final Bitmap bm;
+        try {
+            bm = BitmapFactory.decodeStream(getAssets().open("tip_jay.png"));
+        } catch (Throwable t) {
+            return;                    // 图没打进包就整块不显示，不留空壳
+        }
+        if (bm == null) return;
+
+        int side = dp(168);
+        ImageView iv = new ImageView(this);
+        iv.setImageBitmap(bm);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        iv.setAdjustViewBounds(true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(side, side);
+        lp.gravity = Gravity.CENTER_HORIZONTAL;
+        box.addView(iv, lp);
+        iv.setOnClickListener(v -> showTipBig(bm));
+
+        TextView tap = text("点图放大 · 放大页可以直接存进相册", Theme.sub(), 12);
+        tap.setGravity(Gravity.CENTER);
+        tap.setPadding(0, dp(8), 0, 0);
+        box.addView(tap);
+    }
+
+    /** 赞赏码放大页：图 + 存相册 + 关掉。 */
+    void showTipBig(final Bitmap bm) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(round(Theme.card(), 20));
+        int pad = dp(18);
+        box.setPadding(pad, dp(16), pad, dp(12));
+
+        TextView h = text("谢谢你把它用起来", Theme.txt(), 16);
+        h.setTypeface(Typeface.DEFAULT_BOLD);
+        h.setGravity(Gravity.CENTER);
+        box.addView(h);
+
+        ImageView iv = new ImageView(this);
+        iv.setImageBitmap(bm);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        iv.setAdjustViewBounds(true);
+        TextView sub = text("图里那台车是我常骑的那台，码也是这一路写出来的。", Theme.sub(), 12);
+        sub.setGravity(Gravity.CENTER);
+        sub.setPadding(0, dp(6), 0, 0);
+        box.addView(sub);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        box.addView(iv, lp);
+
+        TextView tip = text("微信 / 支付宝「扫一扫」对着屏幕就行；想留在手机上，点下面存进相册，再在微信里长按这张图识别。", Theme.sub(), 12);
+        tip.setGravity(Gravity.CENTER);
+        tip.setPadding(0, dp(8), 0, dp(4));
+        box.addView(tip);
+
+        final AlertDialog[] dh = new AlertDialog[1];
+        Button sv2 = bigButton("存到相册", C_GREEN, v -> saveTip(bm));
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp2.topMargin = dp(8);
+        box.addView(sv2, lp2);
+
+        TextView close = text("关掉", Theme.sub(), 16);
+        close.setGravity(Gravity.CENTER);
+        close.setPadding(0, dp(12), 0, dp(2));
+        close.setOnClickListener(v -> {
+            if (dh[0] != null) dh[0].dismiss();
+        });
+        box.addView(close);
+
+        dh[0] = themed().setView(box).create();
+        dh[0].setOnShowListener(x -> {
+            if (dh[0].getWindow() != null) dh[0].getWindow().setBackgroundDrawable(round(Theme.bg(), 20));
+        });
+        dh[0].show();
+    }
+
+    /** 把赞赏码存进相册；相册写不进就退回「下载/DM32」。 */
+    void saveTip(Bitmap bm) {
+        String msg;
+        try {
+            String u = MediaStore.Images.Media.insertImage(getContentResolver(), bm,
+                    "DM32_赞赏码_" + stamp(), "DM32 工具箱 · 赞赏码");
+            msg = (u == null || u.isEmpty())
+                    ? "相册没写进去，换「下载/DM32」再试一次"
+                    : "已存到相册，去微信「相册」里长按这张图";
+        } catch (Throwable t) {
+            try {
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                bm.compress(Bitmap.CompressFormat.PNG, 100, bo);
+                msg = "相册写不进（" + t.getMessage() + "），已存到：" + save("赞赏码.png", bo.toByteArray());
+            } catch (Throwable t2) {
+                msg = "没存成：" + t2.getMessage();
+            }
+        }
+        toastLong(msg);
     }
 
     /** 查 GitHub 上最新版本：先问 release，没有就退回 tags，只读 JSON 里的版本号。 */
