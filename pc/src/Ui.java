@@ -3503,7 +3503,7 @@ class Ui {
         jPanel4.add(btn3);
         jPanel3.add(jPanel4);
         jPanel3.add(Box.createVerticalStrut(8));
-        Ui.addNote(jPanel3, I18n.t("s0406","DM32 是 115200 8N1。写频线常见 PL2303 / CH340，设备名多为 COM7、COM3；打开前先关掉别的串口助手。"));
+        Ui.addNote(jPanel3, I18n.t("s0406","DM32 是 115200 8N1。写频线常见 PL2303 / CH340，设备名一般是 COM3 往后的一个口；打开前先关掉别的串口助手。"));
         Ui.addToCol(jPanel, jPanel3);
         JPanel jPanel5 = Ui.card(I18n.t("s0407","收发日志"));
         Ser.area = jTextArea = new JTextArea(String.join((CharSequence)"\n", Ser.lines));
@@ -3648,7 +3648,7 @@ class Ui {
         Radio.family = "OpenDMR";
         Radio.info = "OpenDMR v0.12.9-zh\nDM-32UV\ncodeplug 77 ch / 13 sat";
         Radio.channels.clear();
-        String[][] d = new String[][]{{"BD7MSL 本地", "438.5000", "438.5000", "3", "1"}, {"APRS 144.640", "144.6400", "144.6400", "1", "1"}, {"中继 R2", "439.8500", "434.8500", "2", "7"}};
+        String[][] d = new String[][]{{"本地直频", "438.5000", "438.5000", "3", "1"}, {"APRS 144.640", "144.6400", "144.6400", "1", "1"}, {"中继 R2", "439.8500", "434.8500", "2", "7"}};
         for (int i = 0; i < d.length; i++) {
             OpenFw.Ch c = new OpenFw.Ch();
             c.kind = Radio.kind;
@@ -3680,8 +3680,8 @@ class Ui {
         // APRS 台站演示数据（离线出图用）
         Radio.aprs.clear();
         String[][] ap = {
-                {"1", "BD7MSL", "9", "WIDE2-1", "", "/", "[", "DM32 手持 / 144.640", "144.6400", "Yes", "No", "22.5431", "114.0579", "No", "Yes", "0"},
-                {"2", "BD7MSL", "7", "WIDE1-1", "", "/", ">", "车队信标", "", "No", "Yes", "23.0215", "113.7518", "Yes", "No", "2"}};
+                {"1", "N0CALL", "9", "WIDE2-1", "", "/", "[", "DM32 手持 / 144.640", "144.6400", "Yes", "No", "0.0000", "0.0000", "No", "Yes", "0"},
+                {"2", "N0CALL", "7", "WIDE1-1", "", "/", ">", "车队信标", "", "No", "Yes", "0.0000", "0.0000", "Yes", "No", "2"}};
         for (String[] r : ap) Radio.aprs.add(r);
         Radio.aprsNote = "";
         Ui.splitSel.put("cps", "ch:1");

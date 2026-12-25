@@ -403,7 +403,7 @@ s0402	Close
 s0403	Auto-detect
 s0404	Detecting…
 s0405	Auto-detect: probes every port with 0x52, takes a few seconds
-s0406	DM32 is 115200 8N1. Programming cables are usually PL2303 / CH340 on COM7 or COM3; close other serial tools before opening.
+s0406	DM32 is 115200 8N1. Programming cables are usually PL2303 / CH340 on a COM3 or higher port; close other serial tools before opening.
 s0407	Traffic log
 s0408	Send
 s0409	Sending AT + Enter usually gets an answer; an answer means the cable works. Codeplug transfers use automatic handshaking, no manual typing needed.

@@ -403,7 +403,7 @@ s0402	Tutup
 s0403	Deteksi otomatis
 s0404	Mendeteksi…
 s0405	Deteksi otomatis: menanyakan 0x52 ke tiap port, butuh beberapa detik
-s0406	DM32 memakai 115200 8N1. Kabel biasanya PL2303 / CH340 di COM7 atau COM3; tutup alat serial lain sebelum membuka.
+s0406	DM32 memakai 115200 8N1. Kabel biasanya PL2303 / CH340 di port COM3 ke atas; tutup alat serial lain sebelum membuka.
 s0407	Log lalu lintas
 s0408	Kirim
 s0409	Mengirim AT + Enter biasanya dibalas radio; kalau ada balasan berarti kabel jalan. Codeplug memakai handshake otomatis, tidak perlu ketik manual.

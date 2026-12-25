@@ -403,7 +403,7 @@ s0402	Cerrar
 s0403	Detección automática
 s0404	Detectando…
 s0405	Detección automática: pregunta 0x52 a cada puerto, tarda unos segundos
-s0406	DM32 es 115200 8N1. Los cables suelen ser PL2303 / CH340 en COM7 o COM3; cierra otras herramientas serie antes de abrir.
+s0406	DM32 es 115200 8N1. Los cables suelen ser PL2303 / CH340 en un puerto COM3 o superior; cierra otras herramientas serie antes de abrir.
 s0407	Registro de tráfico
 s0408	Enviar
 s0409	Enviar AT + Enter suele devolver respuesta; si hay respuesta el cable funciona. El codeplug usa handshake automático, no hace falta escribir a mano.

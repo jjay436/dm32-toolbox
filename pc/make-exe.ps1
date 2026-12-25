@@ -1,4 +1,4 @@
-# DM32 工具箱 PC 版 · 打 Windows 单文件启动器（自带运行时，目标机不用装 Java）
+﻿# DM32 工具箱 PC 版 · 打 Windows 单文件启动器（自带运行时，目标机不用装 Java）
 #
 # 需要 JDK 17（不是 JRE）：jpackage / jlink 都在 JDK 里。
 # 用法：
@@ -29,7 +29,7 @@ if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory $inp, $out | Out-Null
 Copy-Item $jar (Join-Path $inp 'dm32-pc.jar')
 
-& $jpackage --type app-image --name 'DM32-Toolbox' --app-version '0.21' `
+& $jpackage --type app-image --name 'DM32-Toolbox' --app-version '0.28.3' `
   --input $inp --main-jar 'dm32-pc.jar' --main-class 'Dm32Pc' --dest $out `
   --vendor 'BD7MSL' --description 'DM-32UV 工具箱 PC 版' `
   --add-modules $mods --java-options '-Xmx512m'
