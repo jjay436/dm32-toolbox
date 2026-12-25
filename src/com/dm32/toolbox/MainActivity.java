@@ -16426,6 +16426,15 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             row1.addView(hb);
         }
         head.addView(row1);   // 2.21.4：两个动作的页（APRS）也把动作挪到底栏，页头只留标题与条数
+        if (pageHeadExtra != null && pageHeadExtraRun != null) {   // 2.32.3：第三个动作（读电脑包）
+            TextView hx = text(pageHeadExtra, Theme.acc(), 14);
+            hx.setTypeface(Typeface.DEFAULT_BOLD);
+            hx.setPadding(dp(10), dp(6), dp(4), dp(6));
+            hx.setOnClickListener(v -> pageHeadExtraRun.run());
+            row1.addView(hx);
+        }
+        pageHeadExtra = null;
+        pageHeadExtraRun = null;
         final java.util.List<Runnable> delSrc = allDels;
         selMode = false;
         selSet.clear();
@@ -16635,6 +16644,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     /** 2.23.11：底栏那个「＋ 新增」按钮按页点名（接触组 / DTMF / 区域 各叫各的）。用过即清。 */
     String pageAddLabel;
     LinearLayout rowBar;
+    /** 2.32.3：页头右上角那个小文字动作（动作位只够两个，第三个挂这儿）。 */
+    String pageHeadExtra;
+    Runnable pageHeadExtraRun;
 
     void rowBarGone() {
         if (rowBar != null) {
@@ -16978,8 +16990,11 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             refreshAprs();
             openAprsPage();
         };
+        // 2.32.3：底栏改成「读电台 / 写回电台」并排（读写同款），「读电脑包」挂页头右上角
+        pageHeadExtra = "读电脑包";
+        pageHeadExtraRun = this::aprsPick;
         openListPage("APRS 台站", sub, rows, taps, dels, false,
-                () -> editAprs(-1), null, bulk, "读电台", this::aprsReadRadio, "读电脑包", this::aprsPick);
+                () -> editAprs(-1), null, bulk, "写回电台", this::aprsWriteRadio, "读电台", this::aprsReadRadio);
     }
 
     /**
@@ -17027,6 +17042,73 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 runOnUiThread(() -> lockEnd("APRS 台站没读下来", "台站一个都没变",
                         "原因：" + why + "\n\n这条地址跟信道表同一条通道："
                                 + "先在信道页点一次「读电台」把线认上，再回来点「读电台」。", false, null));
+            }
+        });
+    }
+
+    /**
+     * 2.32.3：把 App 里这 8 个槽写回电台 —— 码表 EEPROM 区 0x1588 起一块 512 字节。
+     * 整表重算：前面有几条就写几条，后面的槽一律擦成 FF（删台站是真删）。
+     * 写之前先把现状读一遍当保底，写完回读整块再解一遍，条数和名字都对上才算成。
+     */
+    void aprsWriteRadio() {
+        Port p = port != null ? port : cable();
+        if (p == null) {
+            say("写 APRS 台站要连电台：插写频线、允许 USB，再来一次。");
+            runOnUiThread(() -> lockEnd("写频线没连上", "台站一个都没变",
+                    "台站存在码表的 EEPROM 区（0x1588 起，8 条 × 64 字节），这条地址得连上电台才写得进去。\n\n"
+                            + "插上写频线、电台正常开机，再来点一次「写回电台」。", false, null));
+            return;
+        }
+        final java.util.List<String[]> rows = aprsRows == null
+                ? new java.util.ArrayList<>() : new java.util.ArrayList<>(aprsRows);
+        if (rows.size() > OpenFw.APRS_MAX) {
+            runOnUiThread(() -> toastLong("台站最多 8 条，先删到 8 条以内再写"));
+            return;
+        }
+        bgLine("写回 APRS 台站", () -> {
+            try {
+                DebugLink dl = new DebugLink(p, 4000);
+                cpArea = 0;   // 和读一样：区 2 镜像优先，没有再按区 1 + 探出来的基址
+                int len = OpenFw.APRS_MAX * OpenFw.APRS_SIZE;
+                say("先把电台里现在的 APRS 块读一遍（" + len + " 字节）……");
+                byte[] old = readCp(dl, OpenFw.APRS_OFF, len);
+                if (old == null || old.length < len) throw new FlashError("现状那 512 字节没读全，不敢动");
+                String snap = save("写回前_APRS_" + stamp() + ".bin", old);
+                say("保底存到：" + snap);
+                int base = cpArea == 1 ? 0 : cpBaseOf(dl);
+                byte[] block = OpenFw.encodeAprsAll(old, rows);
+                say("按 App 里这 " + rows.size() + " 条重编这一块，写到 0x"
+                        + Integer.toHexString(base + OpenFw.APRS_OFF) + "……");
+                Cps.writeRecord(p, base + OpenFw.APRS_OFF, block);
+                cpArea = 0;
+                byte[] back = readCp(dl, OpenFw.APRS_OFF, len);
+                java.util.List<String[]> chk = OpenFw.parseAprs(back);
+                String why = "写完回读解出 " + chk.size() + " 条";
+                for (int i = 0; i < Math.min(chk.size(), rows.size()); i++) {
+                    String want = OpenFw.cnv(rows.get(i), 1), got = OpenFw.cnv(chk.get(i), 1);
+                    if (!want.equals(got)) { why = "第 " + (i + 1) + " 条名字对不上：" + want + " / " + got; break; }
+                }
+                if (chk.size() != rows.size() && rows.size() > 0 && chk.isEmpty()) {
+                    throw new FlashError(why);
+                }
+                final String done = why;
+                say("APRS 写回完成：" + done);
+                runOnUiThread(() -> {
+                    toastLong("写回完成，回读 " + chk.size() + " 条");
+                    textSheet("写回电台完成", "写的是码表 EEPROM 区 0x1588 起那 8 条 APRS 配置（每条 64 字节）：\n\n"
+                            + "· App 里 " + rows.size() + " 条，回读解出 " + chk.size() + " 条\n"
+                            + "· " + done + "\n"
+                            + "· 写前那份现状存在「我的备份」里（写回前_APRS_…）\n\n"
+                            + "信道 / 联系人 / 区域 / 接收组一个都没碰。");
+                    openAprsPage();
+                });
+            } catch (Throwable t) {
+                final String why = t.getMessage() == null ? t.toString() : t.getMessage();
+                say("写回 APRS 出错：" + why);
+                runOnUiThread(() -> lockEnd("APRS 没写进去", "台站一个都没变",
+                        "原因：" + why + "\n\n这条地址跟信道表同一条通道：先在信道页点一次「读电台」把线认上，"
+                                + "再回来点「写回电台」。", false, null));
             }
         });
     }

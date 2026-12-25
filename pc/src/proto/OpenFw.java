@@ -869,11 +869,12 @@ public final class OpenFw {
         for (int i = 0; i < len; i++) b[at + i] = (byte) (i < t.length() ? t.charAt(i) : 0xFF);
     }
 
+    /** 24 位坐标，和 apCoord 一样按**小端**落（低字节在前）——用大端写进去回读就是一堆乱值。 */
     static void apPutCoord(byte[] b, int at, double x) {
         int[] h = coordBytes(x);
-        b[at] = (byte) h[0];
+        b[at] = (byte) h[2];
         b[at + 1] = (byte) h[1];
-        b[at + 2] = (byte) h[2];
+        b[at + 2] = (byte) h[0];
     }
 
     /** "NAME-7" → 名字 + SSID；没有横杠就按给定默认。 */

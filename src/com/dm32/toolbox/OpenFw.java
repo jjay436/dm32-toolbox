@@ -810,4 +810,162 @@ public final class OpenFw {
         }
         return out;
     }
+
+    // ---------------------------------------------------------------- APRS 台站：写回（2.24 / 手机 2.32.3）
+
+    /** 一条 APRS 配置的可编辑形态。空槽也能建：写的时候按全 FF 起一版新的。 */
+    public static final class Aprs {
+        public String name = "", path1 = "", path2 = "", comment = "", beaconMhz = "";
+        public String iconTable = "/", icon = "[";
+        public int ssid = 0, vague = 0;
+        public boolean b300 = false, fixed = false, qsy = false, listen = false;
+        public double lat = Double.NaN, lon = Double.NaN;
+    }
+
+    /** 16 列（parseAprs 的输出）→ 可编辑形态。 */
+    public static Aprs aprsOf(String[] r) {
+        Aprs a = new Aprs();
+        if (r == null) return a;
+        a.name = cnv(r, 1);
+        a.ssid = apInt(cnv(r, 2), 0);
+        a.path1 = cnv(r, 3);
+        a.path2 = cnv(r, 4);
+        a.iconTable = "\\".equals(cnv(r, 5)) ? "\\" : "/";
+        a.icon = cnv(r, 6).isEmpty() ? "[" : cnv(r, 6);
+        a.comment = cnv(r, 7);
+        a.beaconMhz = cnv(r, 8);
+        a.b300 = ynOn(cnv(r, 9));
+        a.fixed = ynOn(cnv(r, 10));
+        if (!cnv(r, 11).isEmpty()) {
+            try { a.lat = Double.parseDouble(cnv(r, 11)); } catch (Throwable t) { a.lat = Double.NaN; }
+        }
+        if (!cnv(r, 12).isEmpty()) {
+            try { a.lon = Double.parseDouble(cnv(r, 12)); } catch (Throwable t) { a.lon = Double.NaN; }
+        }
+        a.qsy = ynOn(cnv(r, 13));
+        a.listen = ynOn(cnv(r, 14));
+        a.vague = Math.max(0, Math.min(7, apInt(cnv(r, 15), 0)));
+        return a;
+    }
+
+    static String cnv(String[] r, int i) {
+        return r != null && i < r.length && r[i] != null ? r[i].trim() : "";
+    }
+
+    static boolean ynOn(String v) {
+        String t = v == null ? "" : v.trim();
+        return t.equals("1") || t.equalsIgnoreCase("yes") || t.equalsIgnoreCase("y")
+                || t.equalsIgnoreCase("true") || t.equals("是");
+    }
+
+    static int apInt(String v, int dflt) {
+        try {
+            return Integer.parseInt(v == null ? "" : v.trim());
+        } catch (Throwable t) {
+            return dflt;
+        }
+    }
+
+    static void apPutText(byte[] b, int at, int len, String v) {
+        String t = v == null ? "" : v;
+        for (int i = 0; i < len; i++) b[at + i] = (byte) (i < t.length() ? t.charAt(i) : 0xFF);
+    }
+
+    /** 24 位坐标，和 apCoord 一样按**小端**落（低字节在前）。 */
+    static void apPutCoord(byte[] b, int at, double x) {
+        int[] h = coordBytes(x);
+        b[at] = (byte) h[2];
+        b[at + 1] = (byte) h[1];
+        b[at + 2] = (byte) h[0];
+    }
+
+    /** "NAME-7" → 名字 + SSID；没有横杠就按给定默认。 */
+    static String[] apSplitPath(String v, int dflt) {
+        String t = v == null ? "" : v.trim();
+        int cut = t.lastIndexOf('-');
+        if (cut > 0 && cut < t.length() - 1) {
+            try {
+                return new String[]{t.substring(0, cut),
+                        String.valueOf(Integer.parseInt(t.substring(cut + 1).trim()))};
+            } catch (Throwable t2) {
+                // 后面不是数字，整串当名字
+            }
+        }
+        return new String[]{t, String.valueOf(dflt)};
+    }
+
+    static void apPutPath(byte[] b, int at, String v, int dflt) {
+        String[] h = apSplitPath(v, dflt);
+        apPutText(b, at, 6, h[0]);
+        b[at + 6] = (byte) Math.max(0, Math.min(15, apInt(h[1], dflt)));
+    }
+
+    /** 把一条编辑结果盖进整块（未编辑的字节原样留着）。 */
+    public static byte[] encodeAprs(byte[] block, int idx, Aprs a) {
+        byte[] b = block == null ? new byte[APRS_MAX * APRS_SIZE] : block;
+        if (block == null) java.util.Arrays.fill(b, (byte) 0xFF);
+        int at = idx * APRS_SIZE;
+        int magic = (b[at + 62] & 0xFF) | ((b[at + 63] & 0xFF) << 8);
+        if (magic != APRS_MAGIC && magic != APRS_MAGIC3) {
+            for (int i = 0; i < APRS_SIZE; i++) b[at + i] = (byte) 0xFF;
+        }
+        apPutText(b, at, 8, a.name);
+        b[at + 8] = (byte) Math.max(0, Math.min(15, a.ssid));
+        boolean hasPos = !Double.isNaN(a.lat) && !Double.isNaN(a.lon)
+                && Math.abs(a.lat) <= 90 && Math.abs(a.lon) <= 180;
+        if (hasPos) {
+            apPutCoord(b, at + 9, a.lat);
+            apPutCoord(b, at + 12, a.lon);
+        } else {
+            b[at + 9] = b[at + 10] = b[at + 11] = (byte) 0xFF;
+            b[at + 12] = b[at + 13] = b[at + 14] = (byte) 0xFF;
+        }
+        apPutPath(b, at + 15, a.path1, 1);
+        apPutPath(b, at + 22, a.path2, 2);
+        b[at + 29] = (byte) ("\\".equals(a.iconTable) ? '\\' : '/');
+        String sym = a.icon == null || a.icon.isEmpty() ? "[" : a.icon;
+        int ch = sym.charAt(0);
+        b[at + 30] = (byte) (ch >= '!' && ch <= '~' ? ch : '[');
+        apPutText(b, at + 31, 24, a.comment);
+        long hz;
+        try {
+            double mhz = Double.parseDouble(a.beaconMhz == null || a.beaconMhz.trim().isEmpty()
+                    ? "0" : a.beaconMhz.trim());
+            hz = Math.round(mhz * 1000000.0);
+        } catch (Throwable t) {
+            hz = 0;
+        }
+        int ten = (int) Math.max(0, Math.min(0xFFFFFFFFL, hz / 10));   // 单位 10 Hz
+        b[at + 55] = (byte) (ten & 0xFF);
+        b[at + 56] = (byte) ((ten >> 8) & 0xFF);
+        b[at + 57] = (byte) ((ten >> 16) & 0xFF);
+        b[at + 58] = (byte) ((ten >> 24) & 0xFF);
+        int fl = 0;
+        if (a.b300) fl |= 0x01;
+        if (a.fixed && hasPos) fl |= 0x02;
+        if (a.qsy) fl |= 0x04;
+        if (a.listen) fl |= 0x08;
+        fl |= (a.vague & 0x07) << 5;
+        b[at + 61] = (byte) fl;
+        b[at + 62] = (byte) (APRS_MAGIC3 & 0xFF);
+        b[at + 63] = (byte) ((APRS_MAGIC3 >> 8) & 0xFF);
+        return b;
+    }
+
+    /**
+     * 整表编码：前 rows.size() 条按表编，后面的槽一律擦成 FF（用户删掉台站就是真删）。
+     * 传 null 当「一条都没有」——8 个槽全清。
+     */
+    public static byte[] encodeAprsAll(byte[] block, java.util.List<String[]> rows) {
+        byte[] b = block == null ? new byte[APRS_MAX * APRS_SIZE] : block;
+        int n = rows == null ? 0 : Math.min(rows.size(), APRS_MAX);
+        for (int k = 0; k < APRS_MAX; k++) {
+            if (k < n) {
+                encodeAprs(b, k, aprsOf(rows.get(k)));
+            } else {
+                for (int i = 0; i < APRS_SIZE; i++) b[k * APRS_SIZE + i] = (byte) 0xFF;
+            }
+        }
+        return b;
+    }
 }
