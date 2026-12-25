@@ -792,6 +792,7 @@ class Conn {
             Ser.log(string);
             Radio.sats = OpenDmr.satelliteList(link, Radio.cd);
             Ser.log(I18n.t("s0532","写完回读：电台现在 ") + Radio.sats.size() + I18n.t("s0454"," 颗"));
+            Conn.checkSats(arrayList);
         });
     }
 
@@ -806,6 +807,7 @@ class Conn {
             Ser.log(s);
             Radio.sats = OpenDmr.satelliteList(link, Radio.cd);
             Ser.log(I18n.t("s0532","写完回读：电台现在 ") + Radio.sats.size() + I18n.t("s0454"," 颗"));
+            Conn.checkSatAt(index, rxHz, txHz, toneTenths);
         });
     }
 
@@ -817,7 +819,62 @@ class Conn {
             Radio.aprsRaw = OpenFw.readAprs(link);
             Radio.aprs = OpenFw.parseAprs(Radio.aprsRaw);
             Ser.log(I18n.t("s1066","读 APRS 台站：") + Radio.aprs.size() + I18n.t("s1067"," 条"));
+            Conn.checkAprs(slot - 1, a);
         });
+    }
+
+    // ================= 0.27：写完回读要跟「本来要写的」对一遍 =================
+    // 以前写完只回读条数，真写失败日志里看不出来；现在逐项比对，不一致就记账 + 弹一次。
+
+    static void checkSats(List<OpenDmr.SatIn> want) {
+        StringBuilder diff = new StringBuilder();
+        int bad = 0;
+        for (int i = 0; i < want.size(); ++i) {
+            OpenDmr.SatIn w = want.get(i);
+            Satellite.InRadio g = i < Radio.sats.size() ? Radio.sats.get(i) : null;
+            if (g != null && g.rxHz == w.rxHz && g.txHz == w.txHz && g.toneTenths == w.toneTenths) {
+                continue;
+            }
+            ++bad;
+            if (diff.length() < 160) {
+                if (diff.length() > 0) {
+                    diff.append(I18n.t("s1530","、"));
+                }
+                diff.append(I18n.t("s0456","第 ")).append(i + 1).append(I18n.t("s0454"," 颗"));
+            }
+        }
+        if (bad > 0) {
+            Conn.warn(I18n.t("s1531","⚠ 写完回读和要写的不一致：") + bad + I18n.t("s0454"," 颗")
+                    + "（" + diff.toString() + "）" + I18n.t("s1532","，这几颗的频率 / 亚音没落地，建议再写一次"));
+        }
+    }
+
+    static void checkSatAt(int index, int rxHz, int txHz, int toneTenths) {
+        Satellite.InRadio g = index >= 0 && index < Radio.sats.size() ? Radio.sats.get(index) : null;
+        if (g != null && g.rxHz == rxHz && g.txHz == txHz && g.toneTenths == toneTenths) {
+            return;
+        }
+        Conn.warn(I18n.t("s1533","⚠ 第 ") + (index + 1) + I18n.t("s1534"," 颗回读和写进去的不一样：电台现在 ")
+                + (g == null ? "—" : g.freqText()) + "，" + I18n.t("s1535","再写一次"));
+    }
+
+    static void checkAprs(int index, OpenFw.Aprs a) {
+        if (index < 0 || index >= Radio.aprs.size()) {
+            return;
+        }
+        String[] g = Radio.aprs.get(index);
+        String want = a.name == null ? "" : a.name.trim();
+        String got = g.length > 1 && g[1] != null ? g[1].trim() : "";
+        if (want.equals(got)) {
+            return;
+        }
+        Conn.warn(I18n.t("s1536","⚠ APRS 第 ") + (index + 1) + I18n.t("s1537"," 条回读对不上：要写 ") + want + I18n.t("s0455","，电台是 ") + got);
+    }
+
+    /** 一致就不吵，不一致才记日志 + 弹一次。 */
+    static void warn(String text) {
+        Ser.log(text);
+        SwingUtilities.invokeLater(() -> Ui.alert(text));
     }
 
     static void moveChannel(OpenFw.Ch ch, int n) {
