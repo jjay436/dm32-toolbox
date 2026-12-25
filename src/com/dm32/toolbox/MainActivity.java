@@ -21839,7 +21839,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             if (!latest.isEmpty()) {
                 if (cmpVer(latest, verName()) > 0) {
                     msg = "有新版本 " + latest + "（这台是 " + verName() + "）· 来源 " + via
-                            + "\n点「打开 GitHub 仓库」到 Releases 下载。";
+                            + "\n点上面那颗按钮，就在 App 里下载装好。";
                 } else {
                     msg = "已经是最新的 " + verName() + "（远端 " + latest + "）· 来源 " + via;
                 }
@@ -21863,12 +21863,163 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 msg = b.toString();
             }
             final String m2 = msg;
+            final String fv = latest;
+            final String fvia = via;
+            final boolean newer = !fv.isEmpty() && cmpVer(fv, verName()) > 0;
             runOnUiThread(() -> {
                 out.setText("更新：" + m2);
                 btn.setEnabled(true);
+                if (newer) {
+                    updNewer = fv;
+                    updNewerVia = fvia;
+                    btn.setText("下载并安装 " + fv);
+                    btn.setOnClickListener(v -> downloadUpdate(out, (Button) v));
+                    android.content.SharedPreferences sp = getSharedPreferences("dm32", MODE_PRIVATE);
+                    // 同一版点过「以后再说」就别每次开页都弹；出了更新的版本还会再弹
+                    if (!fv.equals(sp.getString("upd.skip", ""))) offerUpdate(fv, fvia, out, btn);
+                }
             });
         });
     }
+
+    // ---- 自更新：查到新版 → 弹一下 → 在 App 里下安装包 → 交给系统装着 ----
+    // 以前查到新版只会在文字里写「去仓库下」，等于把最后一步又推回给人。这里把下载和安装都接了。
+
+    /** 查到的新版本号 / 来源；空表示没查到或已是最新。 */
+    String updNewer = "", updNewerVia = "";
+    /** 已经下好的安装包（同一版不用下第二遍）。 */
+    java.io.File updApk;
+    boolean updDling;
+
+    /** 有新版本时弹一次：立即更新 / 以后再说。 */
+    void offerUpdate(final String ver, final String via, final TextView out, final Button btn) {
+        themed().setTitle("有新版本 " + ver)
+                .setMessage("这台是 " + verName() + "，远端已经是 " + ver + "（来源 " + via + "）。\n\n"
+                        + "点「立即更新」就在 App 里把安装包下下来（约 1.3 MB），下完直接交给系统安装，"
+                        + "装完还是同一个包名和签名，码表和备份都不动。\n\n"
+                        + "不想现在装就点「以后再说」，这个版本不会再问，下次出新的还会提醒。")
+                .setNegativeButton("以后再说", (d, w) -> getSharedPreferences("dm32", MODE_PRIVATE)
+                        .edit().putString("upd.skip", ver).apply())
+                .setPositiveButton("立即更新", (d, w) -> downloadUpdate(out, btn))
+                .show();
+    }
+
+    /** 把安装包下到 cache，然后交给系统装。三路镜像挨着试，谁通用谁。 */
+    void downloadUpdate(final TextView out, final Button btn) {
+        if (updDling) {
+            toastLong("正在下，等一下");
+            return;
+        }
+        if (updApk != null && updApk.exists() && updApk.length() > 200 * 1024) {
+            installUpdate();
+            return;
+        }
+        if (updNewer.isEmpty()) {
+            checkUpdate(out, btn);
+            return;
+        }
+        final String ver = updNewer;
+        final String[] urls = {
+                "https://gh-proxy.com/https://github.com/jjay436/dm32-toolbox/releases/download/v" + ver + "/dm32-native.apk",
+                "https://github.com/jjay436/dm32-toolbox/releases/download/v" + ver + "/dm32-native.apk",
+                "https://ghproxy.net/https://github.com/jjay436/dm32-toolbox/releases/download/v" + ver + "/dm32-native.apk",
+        };
+        updDling = true;
+        btn.setEnabled(false);
+        out.setText("更新：正在下 " + ver + "…");
+        bg(() -> {
+            byte[] data = null;
+            StringBuilder why = new StringBuilder();
+            for (int i = 0; i < urls.length && data == null; i++) {
+                final int idx = i;
+                try {
+                    byte[] d = Remote.fetch(urls[i], (got, total, what) -> runOnUiThread(() ->
+                            out.setText("更新：下载 " + ver + "  " + (got / 1024)
+                                    + (total > 0 ? " / " + (total / 1024) : "") + " KB"
+                                    + (idx > 0 ? "（第 " + (idx + 1) + " 路）" : ""))));
+                    // 只认像样的 APK：zip 头 + 别是个错误页
+                    if (d.length > 200 * 1024 && d[0] == 'P' && d[1] == 'K') data = d;
+                    else why.append("第 ").append(i + 1).append(" 路下来的不是安装包；");
+                } catch (Throwable t) {
+                    String m = String.valueOf(t.getMessage());
+                    if (m.length() > 30) m = m.substring(0, 30) + "…";
+                    why.append("第 ").append(i + 1).append(" 路：").append(m).append("；");
+                }
+            }
+            if (data == null) {
+                final String w = why.toString();
+                runOnUiThread(() -> {
+                    updDling = false;
+                    btn.setEnabled(true);
+                    out.setText("更新：下载失败。\n" + w + "\n换网络再点一次，或点「打开 GitHub 仓库」手动下。");
+                });
+                return;
+            }
+            java.io.File f = new java.io.File(getCacheDir(), "dm32-" + ver + ".apk");
+            try {
+                java.io.FileOutputStream fo = new java.io.FileOutputStream(f);
+                fo.write(data);
+                fo.close();
+            } catch (Throwable t) {
+                runOnUiThread(() -> {
+                    updDling = false;
+                    btn.setEnabled(true);
+                    out.setText("更新：安装包存不进手机（" + t.getMessage() + "）。");
+                });
+                return;
+            }
+            updApk = f;
+            updDling = false;
+            final int kb = data.length / 1024;
+            runOnUiThread(() -> {
+                btn.setEnabled(true);
+                out.setText("更新：" + ver + " 已经下好（" + kb + " KB），正在叫系统安装…");
+                installUpdate();
+            });
+        });
+    }
+
+    /** 交给系统安装器。Android 8 以后要用户先允许「安装未知应用」，没允许就先领过去。 */
+    void installUpdate() {
+        if (updApk == null || !updApk.exists()) {
+            toastLong("安装包不在，先点「下载并安装」");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            showLong("还差一步", "系统默认不让 App 自己装安装包。\n\n"
+                            + "接下来那一页把「允许来自此来源的应用」打开，返回后安装会自己接上，不用重新下载。",
+                    "去开启", () -> {
+                        try {
+                            startActivity(new Intent(
+                                    android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:" + getPackageName())));
+                        } catch (Throwable t) {
+                            toastLong("这台系统没有那个开关页，装的时候系统会自己问一次");
+                        }
+                    });
+            return;
+        }
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(ApkShare.uriFor(updApk.getName()), "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Throwable t) {
+            toastLong("调不起系统安装器（" + t.getClass().getSimpleName() + "），可以到 GitHub 手动下");
+        }
+    }
+
+    /** 从「安装未知应用」开关页回来时，安装包还热着就直接装，省得人再点一遍。 */
+    @Override protected void onResume() {
+        super.onResume();
+        if (updApk != null && updApk.exists() && Build.VERSION.SDK_INT >= 26
+                && getPackageManager().canRequestPackageInstalls() && !updInstalling) {
+            updInstalling = true;
+            installUpdate();
+        }
+    }
+
+    boolean updInstalling;
 
     /** 从 AndroidManifest 里挑 versionName。 */
     String rawVer(String xml) {
