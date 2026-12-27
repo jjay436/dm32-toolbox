@@ -246,6 +246,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         // 开机（App 启动）就自己更新一次状态：线在就直接开串口问一遍固件，不用先点「静听/识别」
         getWindow().getDecorView().postDelayed(this::autoIdentify, 400);
         onlineRefresh();             // 开机就在后台把各家最新版本号取回来
+        autoCheckUpdate();           // 顺带静默问一次自己有没有新版（24 小时最多一次，查到就弹）
         startUiWatch();              // 主线程卡住的哨兵：再出现「卡死」，日志里能留下当时在哪
     }
 
@@ -22040,17 +22041,30 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
      * 国内直连 raw.githubusercontent 十有八九被掐，所以先走不带缓存的反代，再走 jsDelivr、raw，最后才碰 API。
      * 全都不通时，把每一路的失败原因摆出来，并回放上次查到的版本，别只丢一句“读不到”。
      */
-    void checkUpdate(final TextView out, final Button btn) {
+    void checkUpdate(final TextView out0, final Button btn0) {
+        checkUpdate(out0, btn0, false);
+    }
+
+    /**
+     * 查最新版本：几路挨着问，问到不旧于本机的值就收手；旧缓存值不会盖住更高的版本。
+     * 顺序按实时性排：反代（60 秒缓存）→ 另一个反代 → 直连 raw → tag atom → API（匿名常 403）→ jsDelivr 兜底。
+     * jsDelivr 的 @main 带 12 小时 CDN 缓存，刚发的版本可能还读到旧的，所以放最后、只当兜底。
+     * silent=true（启动自动查）：不往页面上写、没问到也不打扰，只在查到新版时弹窗。
+     */
+    void checkUpdate(final TextView out0, final Button btn0, final boolean silent) {
+        final TextView out = out0 != null ? out0 : updTv();
+        final Button btn = btn0 != null ? btn0 : updBtn();
         btn.setEnabled(false);
-        out.setText("更新：正在问版本…");
+        if (!silent) out.setText("更新：正在问版本…");
         bg(() -> {
             String[][] m = {
                     {"https://gh-proxy.com/https://raw.githubusercontent.com/jjay436/dm32-toolbox/main/AndroidManifest.xml", "gh-proxy", "manifest"},
-                    {"https://cdn.jsdelivr.net/gh/jjay436/dm32-toolbox@main/AndroidManifest.xml", "jsDelivr", "manifest"},
-                    {"https://raw.githubusercontent.com/jjay436/dm32-toolbox/main/AndroidManifest.xml", "raw", "manifest"},
                     {"https://ghproxy.net/https://raw.githubusercontent.com/jjay436/dm32-toolbox/main/AndroidManifest.xml", "ghproxy.net", "manifest"},
-                    {"https://api.github.com/repos/jjay436/dm32-toolbox/releases/latest", "API", "tag"},
+                    {"https://raw.githubusercontent.com/jjay436/dm32-toolbox/main/AndroidManifest.xml", "raw", "manifest"},
                     {"https://github.com/jjay436/dm32-toolbox/tags.atom", "atom", "atom"},
+                    {"https://api.github.com/repos/jjay436/dm32-toolbox/releases/latest", "API", "tag"},
+                    // 兜底：缓存最长，可能给旧版本号
+                    {"https://cdn.jsdelivr.net/gh/jjay436/dm32-toolbox@main/AndroidManifest.xml", "jsDelivr", "manifest"},
             };
             String latest = "";
             String via = "";
@@ -22060,13 +22074,17 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     String body = Remote.fetchText(one[0], 6000, 8000);
                     String v = rawVer(body);
                     if (v.isEmpty() && "tag".equals(one[2])) v = firstVer(body, "\"tag_name\"");
-                    if (v.isEmpty() && "atom".equals(one[2])) v = firstVer(body, "<title>");
+                    if (v.isEmpty() && "atom".equals(one[2])) v = atomVer(body);
                     if (!v.isEmpty()) {
-                        latest = v;
-                        via = one[1];
-                        break;
+                        // 取问到的最大值：缓存链路给的旧版本号不能把新的盖掉
+                        if (latest.isEmpty() || cmpVer(v, latest) > 0) {
+                            latest = v;
+                            via = one[1];
+                        }
+                        if (cmpVer(latest, verName()) >= 0) break;   // 已经不旧于本机，后面几路不用再问
+                    } else {
+                        why.append(one[1]).append("：没挑出版本号；");
                     }
-                    why.append(one[1]).append("：没挑出版本号；");
                 } catch (Throwable t) {
                     String e2 = String.valueOf(t.getMessage());
                     if (e2.length() > 26) e2 = e2.substring(0, 26) + "…";
@@ -22075,11 +22093,15 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             }
             String msg;
             if (!latest.isEmpty()) {
-                if (cmpVer(latest, verName()) > 0) {
+                int c = cmpVer(latest, verName());
+                if (c > 0) {
                     msg = "有新版本 " + latest + "（这台是 " + verName() + "）· 来源 " + via
                             + "\n点上面那颗按钮，就在 App 里下载装好。";
-                } else {
+                } else if (c == 0) {
                     msg = "已经是最新的 " + verName() + "（远端 " + latest + "）· 来源 " + via;
+                } else {
+                    msg = "问到的是 " + latest + "，比这台（" + verName() + "）还旧 · 来源 " + via
+                            + "\n多半是镜像缓存还没刷（jsDelivr 缓 12 小时）。换移动数据、或过一会儿再点一次。";
                 }
                 getSharedPreferences("dm32", MODE_PRIVATE).edit()
                         .putString("upd.ver", latest).putString("upd.via", via)
@@ -22105,7 +22127,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             final String fvia = via;
             final boolean newer = !fv.isEmpty() && cmpVer(fv, verName()) > 0;
             runOnUiThread(() -> {
-                out.setText("更新：" + m2);
+                if (!silent || newer) out.setText("更新：" + m2);
                 btn.setEnabled(true);
                 if (newer) {
                     updNewer = fv;
@@ -22118,6 +22140,36 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 }
             });
         });
+    }
+
+    /** 启动自动查版本时用的「影子」控件：页面不在眼前，也得让下游代码有东西可写。 */
+    TextView updSinkTv;
+    Button updSinkBtn;
+
+    TextView updTv() {
+        if (updSinkTv == null) updSinkTv = new TextView(this);
+        return updSinkTv;
+    }
+
+    Button updBtn() {
+        if (updSinkBtn == null) {
+            updSinkBtn = new Button(this);
+            updSinkBtn.setEnabled(false);
+        }
+        return updSinkBtn;
+    }
+
+    /** 启动后静默问一次版本：24 小时内只问一次，查到新版就弹，没问到不打扰。 */
+    void autoCheckUpdate() {
+        android.content.SharedPreferences sp = getSharedPreferences("dm32", MODE_PRIVATE);
+        long at = sp.getLong("upd.at", 0);
+        if (at > 0 && System.currentTimeMillis() - at < 24L * 3600 * 1000) return;
+        getWindow().getDecorView().postDelayed(() -> {
+            try {
+                checkUpdate(null, null, true);
+            } catch (Throwable ignore) {
+            }
+        }, 2600);
     }
 
     // ---- 自更新：查到新版 → 弹一下 → 在 App 里下安装包 → 交给系统装着 ----
@@ -22164,6 +22216,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         };
         updDling = true;
         btn.setEnabled(false);
+        if (out == updSinkTv) toastLong("正在下载 " + ver + "（约 1.3 MB），下完直接叫系统安装");
         out.setText("更新：正在下 " + ver + "…");
         bg(() -> {
             byte[] data = null;
@@ -22268,6 +22321,25 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 .compile("versionName\\s*=\\s*\"v?([0-9][0-9.]*)\"")
                 .matcher(xml == null ? "" : xml);
         return m.find() ? m.group(1) : "";
+    }
+
+    /**
+     * 从 tags.atom 里挑版本号。GitHub 的 tags.atom 用的是 Release 标题，
+     * 这里标题带后缀（「v2.33.0 · 手机版」「v0.28.4-pc · PC 版」），所以只认开头是版本号的那种，
+     * 并把 PC 版的 tag 排掉，免得拿 0.28.x 跟手机 2.x 比。
+     */
+    String atomVer(String xml) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("<title>\\s*v?([0-9][0-9.]*)[^<]*</title>")
+                .matcher(xml == null ? "" : xml);
+        String best = "";
+        while (m.find()) {
+            String whole = String.valueOf(m.group());
+            if (whole.contains("-pc") || whole.contains("-PC")) continue;
+            String v = m.group(1);
+            if (best.isEmpty() || cmpVer(v, best) > 0) best = v;
+        }
+        return best;
     }
 
     String firstVer(String json, String key) {

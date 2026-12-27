@@ -779,8 +779,24 @@ public final class Remote {
     // 直接把话说清楚（用户要的是「别干等」，不是「一直重试」）。换网络后点「重新联网取一次」会重置。
     static volatile long ghDownUntil = 0;
 
+    /**
+     * 只认真正的 GitHub 主机名。带 github 字样的反代（gh-proxy.com / ghproxy.net …）不算：
+     * 以前用 contains("github") 判，反代地址里写着 raw.githubusercontent.com 就被当成 GitHub 本体，
+     * 反代一失败就把「GitHub 不通」记上 10 分钟，连 raw、atom、API 一起连坐跳过 —— 查版本就只剩
+     * jsDelivr 一路（它带 12 小时缓存，刚发的版本读不到），表现成「查不到最新版本」。
+     */
     static boolean isGithub(String url) {
-        return url != null && url.toLowerCase().contains("github");
+        if (url == null) return false;
+        String h;
+        try {
+            h = new java.net.URL(url).getHost();
+        } catch (Throwable t) {
+            return false;
+        }
+        if (h == null) return false;
+        h = h.toLowerCase(java.util.Locale.US);
+        return h.equals("github.com") || h.endsWith(".github.com")
+                || h.endsWith(".githubusercontent.com");
     }
 
     static boolean githubDown() {
@@ -844,7 +860,10 @@ public final class Remote {
             in.close();
             return o.toString("UTF-8");
         } catch (IOException e) {
-            if (isGithub(url)) markGithubDown();
+            // 只有「连不上」才记 GitHub 不通；HTTP 403/404 是服务端明确答复（API 匿名限流常 403），
+            // 记上去会把 10 分钟内的直连全废掉，属于自己把自己掐死。
+            String m = String.valueOf(e.getMessage());
+            if (isGithub(url) && !m.startsWith("HTTP ")) markGithubDown();
             throw e;
         } finally {
             c.disconnect();
