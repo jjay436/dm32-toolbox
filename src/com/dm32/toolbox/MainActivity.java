@@ -5478,8 +5478,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     say("  " + what);
                     if (what.contains("连不上")) return;   // 失败那句只进日志，别盖掉进度
                     final String note = what;
+                    // 2.33.3：进度句只写进这一行，别污染 rmanNote。以前它会把「11/11 家…」记成结论，
+                    // 重画出来的新行就拿着最后一条进度句当结果，永远等不到「在线最新 N 家」那行。
                     runOnUiThread(() -> {
-                        rmanNote = note;
                         if (rmanRowVal != null) rmanRowVal.setText(note);
                     });
                 });
@@ -5504,6 +5505,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 rmanLoading = false;
                 rmanResolving = false;
                 runOnUiThread(() -> {
+                    // 2.33.3：结论先写进这一行，再重画；重画出来的新行也拿 rmanNote，两处都不会停在进度句上
+                    if (rmanRowVal != null) rmanRowVal.setText(rmanNote);
                     scanLocal();
                     // 正在挑固件、而且已经往下翻了：别把人家正在看的那一屏重画掉
                     boolean scrolled = body.getParent() instanceof ScrollView
