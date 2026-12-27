@@ -5408,10 +5408,35 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     }
 
     boolean manifestToastWanted;      // 用户自己点了「刷新清单」才弹结果，进页面自动拉的别弹
+    long fwPullOkAt;                  // 上次真的把在线版本号取回来的时刻：自动联网的硬闸
 
     void loadManifest(boolean force) {
         if (rmanLoading || rmanResolving) return;
         if (rman != null && !force) return;
+        // 2.33.2：换一家固件、从挑选页退回、重进刷写页都会重新走到这里。
+        // 90 秒内刚取到过就不再联网，否则一屏里来回点几次，背后会反复拉三四遍，
+        // 白耗流量、进度文案也乱跳。用户自己点「刷新清单」时 manifestToastWanted=true，绕开这道闸。
+        if (!manifestToastWanted && rman != null && fwPullOkAt > 0
+                && System.currentTimeMillis() - fwPullOkAt < 90000L) return;
+        // 2.33.2：进页面先摆上次在线取到的那份（磁盘缓存），别再一进来就退回内置旧版本号。
+        // 以前每次进页面都先画内置那份，补在线版本号要等十几秒，这十几秒里列表全是旧版本，
+        // 看着就像「根本没连上」。
+        boolean keepUi = false;
+        if (rman == null) {
+            Remote.Manifest cached = readFwCache();
+            if (cached != null && !cached.items.isEmpty()) {
+                cached.live = 1;              // 标记「这份是在线取回来的」
+                rman = cached;
+                rmanAt = System.currentTimeMillis() - 60000L;   // 别挡住这次刷新
+                rmanNote = "上次在线清单 " + cached.items.size() + " 条（"
+                        + (cached.updated.isEmpty() ? "未标" : cached.updated) + "）· 后台再核对";
+                say("清单：上次在线结果（" + (cached.updated.isEmpty() ? "未标" : cached.updated) + "），先摆上去");
+                runOnUiThread(() -> { scanLocal(); refreshFlash(); });
+            }
+        } else if (rman.live > 0) {
+            keepUi = true;   // 界面上已经是在线版本了，别又退回内置那份
+        }
+        final boolean keep = keepUi;
         rmanLoading = true;
         rmanResolving = true;
         bg(() -> {
@@ -5438,32 +5463,35 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                             + (m.updated.isEmpty() ? "" : " · 更新 " + m.updated);
                     runOnUiThread(() -> toastLong(t));
                 }
-                // 先把内置这份立刻画出来：联网慢的时候页面不能一直是「正在联网取…」。
-                rman = m;
-                rmanLoading = false;              // 内置这份已经能用了，页面不该再写「正在取最新版本」
-                rmanAt = System.currentTimeMillis();
                 final int totalN = m.items.size();
-                rmanNote = "内置 " + totalN + " 条 · 在线版本号后台补…";
-                runOnUiThread(() -> { scanLocal(); refreshFlash(); });
-                // 再逐家补在线版本号：只改「固件清单」那一行的字，不整页重画（否则正在点的行会被顶掉）。
-                final int[] live = {0};
-                final int[] done = {0};
+                if (!keep) {
+                    // 手上还没有在线版本，这时才用内置这份先顶上
+                    rman = m;
+                    rmanLoading = false;
+                    rmanAt = System.currentTimeMillis();
+                    rmanNote = "本机清单 " + totalN + " 条 · 在线版本号后台补…";
+                    runOnUiThread(() -> { scanLocal(); refreshFlash(); });
+                }
+                // 各家源并发补在线版本号（Remote.resolve 内部 3 路一批、总时限 18 秒）
                 int got = Remote.resolve(m, (l, total, what) -> {
+                    if (what == null || what.isEmpty()) return;
                     say("  " + what);
-                    done[0]++;
-                    final String note = "在线版本号 " + Math.min(done[0], totalN) + "/" + totalN + " 家…";
+                    if (what.contains("连不上")) return;   // 失败那句只进日志，别盖掉进度
+                    final String note = what;
                     runOnUiThread(() -> {
                         rmanNote = note;
                         if (rmanRowVal != null) rmanRowVal.setText(note);
                     });
                 });
-                live[0] = got;
-                say(live[0] > 0 ? "其中 " + live[0] + " 家在线拿到最新版本（不用开网页）" : "在线清单都没拉到，先用清单里内置的版本");
                 rman = m;
                 rmanAt = System.currentTimeMillis();
-                rmanNote = live[0] > 0
-                        ? live[0] + " 家已经在线取到最新版本（含说明和旧版）"
-                        : "在线没连上，先用内置 " + totalN + " 条";
+                String line = got > 0 ? ("在线最新 " + got + " 家") : "在线没连上";
+                if (m.miss > 0) line += " · " + m.miss + " 家连不上（" + m.missNames + "），保留上次那份";
+                else if (got > 0) line += " · 全部取到";
+                rmanNote = line;
+                say(line);
+                if (got > 0) writeFwCache(m);   // 只缓存成功的结果，别把失败那份固化了
+                if (got > 0) fwPullOkAt = System.currentTimeMillis();
                 if (manifestToastWanted) {
                     manifestToastWanted = false;
                     final String t = rmanNote;
@@ -5487,6 +5515,33 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         });
     }
 
+    /** 上次在线取到的清单（落盘，重启 App 也还在）。拿不到就返回 null，退回内置那份。 */
+    Remote.Manifest readFwCache() {
+        try {
+            java.io.File f = new java.io.File(getFilesDir(), "catalog-live.json");
+            if (!f.isFile() || f.length() < 200) return null;
+            if (System.currentTimeMillis() - f.lastModified() > 7L * 24L * 3600L * 1000L) return null;
+            byte[] b = new byte[(int) f.length()];
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            int off = 0, r;
+            while ((r = in.read(b, off, b.length - off)) > 0) off += r;
+            in.close();
+            return Remote.parse(new String(b, 0, off, "UTF-8"));
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    void writeFwCache(Remote.Manifest m) {
+        try {
+            java.io.File f = new java.io.File(getFilesDir(), "catalog-live.json");
+            java.io.FileOutputStream o = new java.io.FileOutputStream(f);
+            o.write(Remote.toJson(m).getBytes("UTF-8"));
+            o.close();
+        } catch (Throwable t) {
+            say("清单缓存没写成：" + em(t));
+        }
+    }
     /**
      * 进刷写页 / 挑选页就联网重取一次：最新版本号、新出的版本当场反映出来。
      * 打开时不预下任何镜像——最新版也要人点了那一行才下，旧版还得点「挑旧版本」再选。

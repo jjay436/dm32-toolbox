@@ -68,6 +68,10 @@ public final class Remote {
         public final List<Item> items = new ArrayList<>();
         /** 有几家的条目是刚从在线清单现拉的（界面拿来说「在线拿到最新」）。 */
         public int live;
+        /** 连不上的家数（族），界面拿来说「N 家连不上，保留上次那份」。 */
+        public int miss;
+        /** 连不上的那几家的名字，逗号分隔。 */
+        public String missNames = "";
     }
 
     public interface Progress {
@@ -397,66 +401,137 @@ public final class Remote {
      * 返回成功现拉到的家数。
      */
     public static int resolve(Manifest m, Progress cb) {
-        int n = 0;
-        List<Item> out = new ArrayList<>();
-        // OpenDMR 只有 GitHub Releases、WaveX 只有一张发布页，两家都没有 JSON 清单。
-        // 先各抓一次，把整份版本列表生成出来；抓不到就保留清单里写死的那几条。
+        // 各家源分批发（一次 3 路）：以前串行、每家还要试两遍再睡 1.2 s，进一次页要干等 30 秒，
+        // 这 30 秒里界面显示的仍是内置那份旧版本号，看起来就像根本没联网；
+        // 全 11 路一起冲又会被网络掐掉大半（实测 7 路并发时 WaveX/NXDN 全超时）。
+        final List<Item> src = new ArrayList<>(m.items);
+        final int total = src.size();
         Item odSeed = null, wxSeed = null;
-        for (Item it : m.items) {
+        for (Item it : src) {
             if ("opendmr".equals(it.family) && odSeed == null) odSeed = it;
             if ("wavex".equals(it.family) && wxSeed == null) wxSeed = it;
         }
-        List<Item> odLive = null, wxLive = null;
-        if (odSeed != null) {
-            try { odLive = fromOpendmr(odSeed); }
-            catch (Exception e) { if (cb != null) cb.at(0, -1, "OpenDMR：GitHub 连不上，这次用内置那份（换网络后点「重新联网取一次」拉最新）"); }
-        }
-        if (wxSeed != null) {
-            try { wxLive = fromWavex(wxSeed); }
-            catch (Exception e) { if (cb != null) cb.at(0, -1, "WaveX：GitHub 连不上，这次用内置那份（换网络后点「重新联网取一次」拉最新）"); }
-        }
-        boolean odTaken = false, wxTaken = false;
-        for (Item it : m.items) {
-            if ("opendmr".equals(it.family) && odLive != null && !odLive.isEmpty()) {
-                if (!odTaken) { out.addAll(odLive); odTaken = true; n++; }
-                continue;
-            }
-            if ("wavex".equals(it.family) && wxLive != null && !wxLive.isEmpty()) {
-                if (!wxTaken) { out.addAll(wxLive); wxTaken = true; n++; }
-                continue;
-            }
-            List<Item> got = null;
-            Exception last = null;
-            // haking-test 那台机器时不时慢半拍：同一份清单最多试两次再退回内置那份
-            for (int attempt = 0; attempt < 2 && got == null; attempt++) {
-                try {
-                    if (!it.listUrl.isEmpty()) got = fromReleases(it);
-                    else if (!it.siteUrl.isEmpty()) got = fromSite(it);
-                    else if (!it.mfn.isEmpty()) got = fromManifest(it);
-                } catch (Exception e) {
-                    last = e;
-                    if (attempt == 0) {
-                        try { Thread.sleep(1200); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+        final Item fOd = odSeed, fWx = wxSeed;
+        final java.util.concurrent.atomic.AtomicReferenceArray<List<Item>> odH = new java.util.concurrent.atomic.AtomicReferenceArray<>(1);
+        final java.util.concurrent.atomic.AtomicReferenceArray<Exception> odE = new java.util.concurrent.atomic.AtomicReferenceArray<>(1);
+        final java.util.concurrent.atomic.AtomicReferenceArray<List<Item>> wxH = new java.util.concurrent.atomic.AtomicReferenceArray<>(1);
+        final java.util.concurrent.atomic.AtomicReferenceArray<Exception> wxE = new java.util.concurrent.atomic.AtomicReferenceArray<>(1);
+        final Object odLock = new Object(), wxLock = new Object();
+        final java.util.concurrent.atomic.AtomicReferenceArray<List<Item>> gotAt = new java.util.concurrent.atomic.AtomicReferenceArray<>(total);
+        final java.util.concurrent.atomic.AtomicReferenceArray<Exception> errAt = new java.util.concurrent.atomic.AtomicReferenceArray<>(total);
+        final java.util.Map<String, Object> urlCache = new java.util.HashMap<>();
+        final java.util.concurrent.atomic.AtomicInteger done = new java.util.concurrent.atomic.AtomicInteger();
+
+        // 总时限 18 秒：有一家源慢（wavex 官网读超时能拖 15 秒）不能拖住整页，
+        // 到点还没回来的族就按「保留上次那份」处理，下一次进页面再补。
+        long deadline = System.currentTimeMillis() + 18000L;
+        for (int base = 0; base < total; base += 3) {
+            if (System.currentTimeMillis() >= deadline) break;
+            int hi = Math.min(total, base + 3);
+            Thread[] ts = new Thread[hi - base];
+            for (int k = base; k < hi; k++) {
+                final int idx = k;
+                final Item it = src.get(k);
+                ts[k - base] = new Thread(() -> {
+                    try {
+                        if ("opendmr".equals(it.family) && fOd != null) {
+                            synchronized (odLock) {
+                                if (odH.get(0) == null && odE.get(0) == null) {
+                                    try { odH.set(0, fromOpendmr(fOd)); } catch (Exception e) { odE.set(0, e); }
+                                }
+                            }
+                            if (odE.get(0) != null) throw odE.get(0);
+                            gotAt.set(idx, odH.get(0));
+                        } else if ("wavex".equals(it.family) && fWx != null) {
+                            synchronized (wxLock) {
+                                if (wxH.get(0) == null && wxE.get(0) == null) {
+                                    try { wxH.set(0, fromWavex(fWx)); } catch (Exception e) { wxE.set(0, e); }
+                                }
+                            }
+                            if (wxE.get(0) != null) throw wxE.get(0);
+                            gotAt.set(idx, wxH.get(0));
+                        } else if (!it.listUrl.isEmpty() || !it.siteUrl.isEmpty() || !it.mfn.isEmpty()) {
+                            // 两条中文版共用同一份 site.json、但 siteKey 不同：键必须带 siteKey，
+                            // 只按 siteUrl 缓存会把普通版、卫星版互相盖掉。
+                            String key = !it.listUrl.isEmpty() ? it.listUrl
+                                    : (!it.siteUrl.isEmpty() ? it.siteUrl + "#" + it.siteKey : it.mfn);
+                            Object hit;
+                            synchronized (urlCache) { hit = urlCache.get(key); }
+                            if (hit == null) {
+                                Object r = null;
+                                Exception e1 = null;
+                                try {
+                                    if (!it.listUrl.isEmpty()) r = fromReleases(it);
+                                    else if (!it.siteUrl.isEmpty()) r = fromSite(it);
+                                    else r = fromManifest(it);
+                                } catch (Exception e) {
+                                    e1 = e;
+                                }
+                                hit = r != null ? r : e1;
+                                synchronized (urlCache) { urlCache.put(key, hit); }
+                            }
+                            if (hit instanceof Exception) throw (Exception) hit;
+                            @SuppressWarnings("unchecked")
+                            List<Item> got = (List<Item>) hit;
+                            if (got == null || got.isEmpty()) throw new IOException("清单里没有对得上的版本");
+                            gotAt.set(idx, got);
+                        }
+                    } catch (Exception e) {
+                        errAt.set(idx, e);
+                    } finally {
+                        int d = done.incrementAndGet();
+                        if (cb != null) cb.at(d, total, "在线版本号 " + d + "/" + total + " 家…");
                     }
-                }
+                }, "rm-" + k);
+                ts[k - base].start();
             }
-            if (got == null && last != null && cb != null) {
-                cb.at(0, -1, it.name + " 在线清单没拉到（" + last.getMessage() + "），先用内置那份");
+            for (Thread t : ts) {
+                long left = deadline - System.currentTimeMillis();
+                if (left <= 0) break;
+                try { t.join(left); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             }
+        }
+
+        List<Item> out = new ArrayList<>();
+        boolean odTaken = false, wxTaken = false;
+        int n = 0;
+        java.util.Map<String, String> miss = new java.util.LinkedHashMap<>();
+        for (int k = 0; k < total; k++) {
+            Item it = src.get(k);
+            List<Item> got = gotAt.get(k);
+            Exception err = errAt.get(k);
+            boolean hasSource = "opendmr".equals(it.family) || "wavex".equals(it.family)
+                    || !it.listUrl.isEmpty() || !it.siteUrl.isEmpty() || !it.mfn.isEmpty();
             if (got != null && !got.isEmpty()) {
+                if ("opendmr".equals(it.family)) {
+                    if (odTaken) continue;
+                    odTaken = true;
+                } else if ("wavex".equals(it.family)) {
+                    if (wxTaken) continue;
+                    wxTaken = true;
+                }
                 out.addAll(got);
                 n++;
             } else {
+                // 连不上就照原样留着这一条（保留上次那份），别把这一族从列表里抹掉
                 out.add(it);
+                if (hasSource) {
+                    miss.put(it.family, it.name.isEmpty() ? it.family : it.name);
+                    if (cb != null) cb.at(0, -1, (it.name.isEmpty() ? it.family : it.name)
+                            + " 连不上（" + shortErr(err) + "），保留上次那份");
+                }
             }
         }
-        // WaveX 没有 JSON 清单，官方 releases 页把每版改了什么写成「What changed in 1.6 …」，抓一次按版本切开
-        attachWavexChanges(out);
-        attachGithubChanges(out);
-        attachZhChanges(out);
         m.items.clear();
         m.items.addAll(out);
         m.live = n;
+        m.miss = miss.size();
+        StringBuilder bn = new StringBuilder();
+        for (String v : miss.values()) {
+            if (bn.length() > 0) bn.append('、');
+            bn.append(v);
+        }
+        m.missNames = bn.toString();
         return n;
     }
 
@@ -506,7 +581,8 @@ public final class Remote {
 
     /** OpenDMR：GitHub Releases 的 atom 里挑出「OpenDMR x.y.z」，zip 与 SHA256SUMS.txt 按官方命名拼。 */
     static List<Item> fromOpendmr(Item seed) throws IOException {
-        String xml = fetchText("https://github.com/va3bpf/OpenDMR/releases.atom");
+        // GitHub 直连常被掐：先直连，不通再换反代（gh-proxy → ghproxy.net）
+        String xml = fetchTextProxy("https://github.com/va3bpf/OpenDMR/releases.atom");
         List<Item> out = new ArrayList<>();
         int p = 0;
         while (true) {
@@ -545,12 +621,14 @@ public final class Remote {
             c.live = true;
             out.add(c);
         }
-        return out.isEmpty() ? null : out;
+        // 抓到了页却一条都没解出来，说明页变了或反代给了空页：必须报出来，不能静默退内置
+        if (out.isEmpty()) throw new IOException("GitHub 发布页里没解析到版本");
+        return out;
     }
 
     /** WaveX：官方发布页一段一个版本（What changed in 1.6 …），镜像按 fw/wavex-dm32-<x.y>.bin 取。 */
     static List<Item> fromWavex(Item seed) throws IOException {
-        String html = fetchText("https://wavexradio.com/dm32/releases");
+        String html = fetchText("https://wavexradio.com/dm32/releases", 8000, 10000);
         String text = htmlToText(html);
         List<Item> out = new ArrayList<>();
         List<String> seen = new ArrayList<>();
@@ -587,7 +665,8 @@ public final class Remote {
             seen.add(ver);
             out.add(c);
         }
-        return out.isEmpty() ? null : out;
+        if (out.isEmpty()) throw new IOException("发布页里没找到「What changed in」版本段");
+        return out;
     }
 
     /** 从「OpenDMR 0.12.8」这种标题里取版本号。 */
@@ -1011,5 +1090,89 @@ public final class Remote {
         }
         if (cb != null) cb.at(image.length, image.length, "解包完成");
         return image;
+    }
+
+    /** 把清单写成 JSON：缓存到手机上，下次进页面直接用这份，不用再等联网，也不会闪回内置旧版本。 */
+    public static String toJson(Manifest m) {
+        StringBuilder s = new StringBuilder(8192);
+        s.append("{\"updated\":\"").append(esc(m.updated)).append("\",\"live\":").append(m.live)
+                .append(",\"items\":[");
+        boolean first = true;
+        for (Item it : m.items) {
+            if (!first) s.append(',');
+            first = false;
+            s.append('{');
+            kv(s, "id", it.id).append(',');
+            kv(s, "name", it.name).append(',');
+            kv(s, "family", it.family).append(',');
+            kv(s, "kind", it.kind).append(',');
+            kv(s, "version", it.version).append(',');
+            kv(s, "date", it.date).append(',');
+            kv(s, "url", it.url).append(',');
+            kv(s, "sumsUrl", it.sumsUrl).append(',');
+            kv(s, "member", it.member).append(',');
+            kv(s, "note", it.note).append(',');
+            kv(s, "changes", it.changes).append(',');
+            kv(s, "page", it.page).append(',');
+            kv(s, "line", it.line).append(',');
+            kv(s, "listUrl", it.listUrl).append(',');
+            kv(s, "listBoard", it.listBoard).append(',');
+            kv(s, "listVariant", it.listVariant).append(',');
+            kv(s, "siteUrl", it.siteUrl).append(',');
+            kv(s, "siteKey", it.siteKey).append(',');
+            kv(s, "baseUrl", it.baseUrl).append(',');
+            kv(s, "manifest", it.mfn).append(',');
+            s.append("\"bytes\":").append(it.bytes).append(',');
+            kv(s, "sha256", it.sha256).append(',');
+            kv(s, "imageSha256", it.imageSha256);
+            s.append('}');
+        }
+        s.append("]}");
+        return s.toString();
+    }
+
+    static StringBuilder kv(StringBuilder s, String k, String v) {
+        return s.append('"').append(k).append("\":\"").append(esc(v)).append('"');
+    }
+
+    static String esc(String v) {
+        if (v == null) return "";
+        StringBuilder b = new StringBuilder(v.length() + 8);
+        for (int i = 0; i < v.length(); i++) {
+            char c = v.charAt(i);
+            switch (c) {
+                case '"': b.append("\\\""); break;
+                case '\\': b.append("\\\\"); break;
+                case '\n': b.append("\\n"); break;
+                case '\r': b.append("\\r"); break;
+                case '\t': b.append("\\t"); break;
+                default:
+                    if (c < 0x20) b.append(String.format("\\u%04x", (int) c));
+                    else b.append(c);
+            }
+        }
+        return b.toString();
+    }
+
+    /** 给界面的一句话错误：太长的 URL 截掉，别把一整条链接塞进提示里。 */
+    static String shortErr(Throwable e) {
+        String m = e == null ? "" : String.valueOf(e.getMessage());
+        if (m == null || m.isEmpty()) m = e == null ? "连不上" : e.getClass().getSimpleName();
+        return m.length() > 60 ? m.substring(0, 60) + "…" : m;
+    }
+
+    /** GitHub 直连经常被掐：直连不通就依次换反代再试（反代不算 GitHub 主机，不会被「GitHub 不通」连坐）。 */
+    public static String fetchTextProxy(String url) throws IOException {
+        IOException last = null;
+        String[] px = {"", "https://gh-proxy.com/", "https://ghproxy.net/"};
+        for (String p : px) {
+            String u = p.isEmpty() ? url : p + url;
+            try {
+                return fetchText(u, 6000, 12000);
+            } catch (IOException e) {
+                last = e;
+            }
+        }
+        throw last == null ? new IOException("连不上：" + url) : last;
     }
 }
