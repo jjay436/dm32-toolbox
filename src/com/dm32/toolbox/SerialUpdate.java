@@ -29,6 +29,8 @@ public final class SerialUpdate {
     public static final int FLASH_BASE = 0xC000, FLASH_END = 0x100000, SECTOR = 4096;
     public static final int UPDATER_AREA = 0x44400;
     public static final String MARKER = "DM32-SERIAL-UPDATE-LOADER-1";
+    // 固件数据（opendmr_data.bin）落在数据 flash 的 0x200000：地址按 updater.c 的约定把 bit31 打上
+    public static final int DATA_FLAG = 0x80000000, DATA_BASE = 0x200000, DATA_END = 0x280000;
     static final int UART_CLOCK = 84000000 / 16;   // 84 MHz APB / 16：波特率 = 这个 / 分频
     static final int BASE_DIVISOR = 46;            // 115200
     static final int[] ERRORS = {0, 1, 2, 3, 4, 5};
@@ -262,6 +264,8 @@ public final class SerialUpdate {
                 return;
             }
         }
+        // 2.33.7：两个分频都问过、电台一个 'S' 都没答应 —— 以前这里一声不吭，只能看进度条猜
+        cb.log("这条线只认 115200（375000 / 250000 都问过，电台没答应），整片会慢一些");
     }
 
     public int sectorCrc(int addr) throws FlashError {
@@ -312,7 +316,7 @@ public final class SerialUpdate {
     static String errorText(int code) {
         switch (code) {
             case 1: return "数据在路上被弄坏了";
-            case 2: return "地址不在应用区";
+            case 2: return "地址不在它能写的区（程序区 / 数据区之外）";
             case 3: return "回读不一致";
             case 4: return "Flash 一直忙";
             case 5: return "请求被截断";
@@ -353,23 +357,46 @@ public final class SerialUpdate {
 
     /** 从「电台正常开着」到「新固件在跑」，返回真正写下去的扇区数。 */
     public int update(byte[] raw, byte[] updater) throws FlashError {
-        return update(raw, updater, true);
+        return update(raw, updater, true, null);
     }
 
     /** 借电台当前固件自带的写入器刷任意镜像（目标镜像可以没有 loader 标记）。 */
     public int update(byte[] raw, byte[] updater, boolean requireMarker) throws FlashError {
+        return update(raw, updater, requireMarker, null);
+    }
+
+    /**
+     * 程序 + 固件数据一起写。fwData 就是 opendmr_data.bin（4 KB 对齐后落 0x200000，地址带 DATA_FLAG）。
+     * 顺序照上游 fw_update.py：数据区（除头扇区）→ 程序区 → 数据头扇区最后写——中途断了也不会留下
+     * 一个「头是新版、内容还是旧版」的数据区。
+     */
+    public int update(byte[] raw, byte[] updater, boolean requireMarker, byte[] fwData) throws FlashError {
         byte[] image = prepare(raw, requireMarker);
-        int total = image.length / SECTOR;
-        cb.log("镜像 " + image.length + " 字节，" + total + " 个 4 KB 扇区（只写不一样的那些）");
+        byte[] fd = (fwData != null && fwData.length > 0) ? prepareData(fwData) : null;
+        int progN = image.length / SECTOR;
+        int dataN = fd == null ? 0 : fd.length / SECTOR;
+
+        Object[] planArr = planSectors(image, fd);
+        int[] addrs = (int[]) planArr[0];
+        byte[][] chunks = (byte[][]) planArr[1];
+        int total = addrs.length;
+
+        if (dataN > 0) {
+            cb.log("镜像 " + image.length + " 字节（程序 " + progN + " 个扇区）+ 固件数据 " + fd.length
+                    + " 字节（" + dataN + " 个扇区），共 " + total + " 个扇区");
+            cb.log("顺序：数据区 → 程序区 → 数据头扇区（最后写，中断也不会留下半套数据）");
+        } else {
+            cb.log("镜像 " + image.length + " 字节，" + total + " 个 4 KB 扇区（只写不一样的那些）");
+        }
+
         enterLoader();
         if (!inUpdater) startUpdater(updater);
         speedUp();
 
         int written = 0;
         for (int i = 0; i < total; i++) {
-            int addr = FLASH_BASE + i * SECTOR;
-            byte[] data = new byte[SECTOR];
-            System.arraycopy(image, i * SECTOR, data, 0, SECTOR);
+            int addr = addrs[i];
+            byte[] data = chunks[i];
             int want = crc32(data);
             boolean different;
             try {
@@ -389,9 +416,8 @@ public final class SerialUpdate {
         for (int round = 0; round < 2; round++) {
             int bad = 0;
             for (int i = 0; i < total; i++) {
-                int addr = FLASH_BASE + i * SECTOR;
-                byte[] data = new byte[SECTOR];
-                System.arraycopy(image, i * SECTOR, data, 0, SECTOR);
+                int addr = addrs[i];
+                byte[] data = chunks[i];
                 if (sectorCrc(addr) != crc32(data)) {
                     writeSector(addr, data);
                     bad++;
@@ -404,6 +430,56 @@ public final class SerialUpdate {
         cb.log("全部扇区回读一致，让电台重启（" + written + " 个扇区是新写的）");
         restart();
         return written;
+    }
+
+    /**
+     * 这一次要写的扇区清单：{地址数组, 数据数组}。顺序照上游 fw_update.py——
+     * 数据区（除头扇区）→ 程序区 → 数据头扇区最后。没有固件数据时就是纯程序区。
+     * 抽成静态方法是为了离线逐条核顺序（test/T9）。
+     */
+    public static Object[] planSectors(byte[] image, byte[] fd) {
+        int progN = image.length / SECTOR;
+        int dataN = fd == null ? 0 : fd.length / SECTOR;
+        int[] addrs = new int[progN + dataN];
+        byte[][] chunks = new byte[progN + dataN][];
+        int k = 0;
+        if (dataN > 0) {
+            for (int i = 1; i < dataN; i++) {
+                addrs[k] = DATA_FLAG | (DATA_BASE + i * SECTOR);
+                chunks[k] = slice(fd, i);
+                k++;
+            }
+        }
+        for (int i = 0; i < progN; i++) {
+            addrs[k] = FLASH_BASE + i * SECTOR;
+            chunks[k] = slice(image, i);
+            k++;
+        }
+        if (dataN > 0) {
+            addrs[k] = DATA_FLAG | DATA_BASE;
+            chunks[k] = slice(fd, 0);
+            k++;
+        }
+        return new Object[]{addrs, chunks};
+    }
+
+    /** 固件数据镜像：补齐到 4 KB（0xFF 填）、核一遍别超出 0x200000..0x280000。 */
+    public static byte[] prepareData(byte[] fd) throws FlashError {
+        if (fd == null || fd.length < 0x40) throw new FlashError("固件数据镜像太小，不像 opendmr_data.bin");
+        int pad = (SECTOR - (fd.length % SECTOR)) % SECTOR;
+        byte[] q = new byte[fd.length + pad];
+        System.arraycopy(fd, 0, q, 0, fd.length);
+        for (int i = fd.length; i < q.length; i++) q[i] = (byte) 0xFF;
+        if (DATA_BASE + q.length > DATA_END) {
+            throw new FlashError("固件数据 " + q.length + " 字节，超过数据区（最多 " + (DATA_END - DATA_BASE) + "）");
+        }
+        return q;
+    }
+
+    static byte[] slice(byte[] b, int i) {
+        byte[] d = new byte[SECTOR];
+        System.arraycopy(b, i * SECTOR, d, 0, SECTOR);
+        return d;
     }
 
     // ---------------------------------------------------------------- 底层小工具

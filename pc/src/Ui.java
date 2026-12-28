@@ -109,7 +109,7 @@ class Ui {
     static final int LIST_W = 328;
 
     /** 版本号只写这一处；关于卡、侧栏副标题、侧栏底都读它。 */
-    static final String VER = "0.28.4";
+    static final String VER = "0.29.0";
 
     // ================= 0.27：点一行只重画右栏，不再整页重建 =================
     // 以前 pick() → refresh() → Ui.build() 重建整棵树（信道页 543 个控件、约 96 ms），
@@ -2590,16 +2590,38 @@ class Ui {
         jLabel.setAlignmentX(0.0f);
         jPanel3.add(jLabel);
         jPanel3.add(Box.createVerticalStrut(8));
-        Btn btn = new Btn(I18n.t("s0282","选一个 .bin"), Theme.acc(), Color.WHITE, false);
+        Btn btn = new Btn(I18n.t("s0282","选一个 .bin") + " / .zip", Theme.acc(), Color.WHITE, false);
         btn.setAlignmentX(0.0f);
         btn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
         btn.addActionListener(actionEvent -> {
             JFileChooser jFileChooser = new JFileChooser();
             jFileChooser.setDialogTitle(I18n.t("s0300","选固件 .bin"));
-            jFileChooser.setFileFilter(new FileNameExtensionFilter(I18n.t("s0301","固件镜像 (*.bin)"), "bin"));
+            jFileChooser.setFileFilter(new FileNameExtensionFilter(I18n.t("s0301","固件镜像 (*.bin)") + " / *.zip", "bin", "zip"));
             if (jFileChooser.showOpenDialog(App.INST) == 0) {
-                fileArray[0] = jFileChooser.getSelectedFile();
-                jLabel.setText(fileArray[0].getName() + "  ·  " + fileArray[0].length() / 1024L + " KB");
+                File sel = jFileChooser.getSelectedFile();
+                fileArray[0] = sel;
+                if (sel.getName().toLowerCase().endsWith(".zip")) {   // 上游包里自带数据镜像，一起解出来
+                    try {
+                        byte[] z = Files.readAllBytes(sel.toPath());
+                        byte[] img = Remote.unzipImage(z, "", (n, n2, st) -> {});
+                        String base = sel.getName().replaceAll("(?i)\\.zip$", "");
+                        File out = new File(Fw.dir(), base + ".bin");
+                        Files.write(out.toPath(), img, new OpenOption[0]);
+                        if (Remote.zipData != null && Remote.zipData.length > 0) {
+                            File dz = Fw.dataSibling(out);
+                            Files.write(dz.toPath(), Remote.zipData, new OpenOption[0]);
+                            Ser.log("zip 里带数据镜像 " + Remote.zipDataName + "：" + Remote.zipData.length
+                                    + " 字节，存成 " + dz.getName());
+                        }
+                        fileArray[0] = out;
+                        Ser.log("解包出 " + out.getName() + "：" + img.length + " 字节");
+                    } catch (Throwable t) {
+                        Ui.alert("这个 zip 解不开：" + String.valueOf(t.getMessage()));
+                    }
+                }
+                File df = Fw.dataFor(fileArray[0]);
+                jLabel.setText(fileArray[0].getName() + "  ·  " + fileArray[0].length() / 1024L + " KB"
+                        + (df != null ? "  ·  数据镜像 " + df.getName() + " 配套 ✓" : "  ·  只有程序镜像（只写程序区）"));
             }
         });
         jPanel3.add(btn);

@@ -195,9 +195,12 @@ public final class Loader {
                     break;
                 }
                 cb.log("这组没回 06");
+                if (sawDash) { cb.log("电台在跑固件（回 2D）：换信号线也不会变，等你进更新模式"); break; }
             }
         }
         if (!acked) {
+            // 电台明确回了 2D（'-'，在跑固件）：换信号线、四级探针都没用，直接给能照做的解释
+            if (sawDash) throw new FlashError(noAckText(lastStray));
             // 0x52 一个字都没回。不在更新模式、或者这次上电已经问过了 —— 按阶段往下探，别一句「不在」结案
             boolean resumed = false;
             if (sig == null) resumed = resumeStage();
@@ -465,6 +468,9 @@ public final class Loader {
 
         int total = blocksNeeded(raw.length);
         cb.log("镜像 " + raw.length + " 字节，" + total + " 块");
+        long t0 = System.currentTimeMillis();
+        // 115200 下实测 ~8.1 KB/s（770 KB 约 95 秒）：先把要等多久说出来，别让人对着进度条猜
+        cb.log("这条线跑 115200：整片约 " + Math.max(1, raw.length / 8100) + " 秒（想快只能用能提速的在线升级通道）");
         if (armedFor(port)) {
             cb.log("loader 刚才已经握手过了（" + ((System.currentTimeMillis() - stageAt) / 1000)
                     + " 秒前，" + stageText() + "），不再重复发 0x52，直接开写");
@@ -473,6 +479,13 @@ public final class Loader {
                 handshake();
                 cb.log("loader 已握手（" + model.magic + "）");
             } catch (FlashError e) {
+                String why = String.valueOf(e.getMessage());
+                boolean silent = why.contains("没有回应") || why.contains("没接上") || why.contains("还在等");
+                if (!silent) {
+                    // 电台是答了、但答得不对（第 2 步参数 / 第 3 步型号）：这是另一套 loader，停下比硬写安全
+                    cb.log("握手被电台拒了（" + brief(why) + "），不再等，也不写");
+                    throw e;
+                }
                 // 线上还哑着：别直接判死。给 30 秒窗口，让用户此刻断电按键进更新模式，握手一成就接着写。
                 cb.log("第一次握手没成（" + e.getMessage() + "）");
                 cb.log("现在开始等 loader：断电 → 按住 " + model.keys + " → 开机（绿 LED 亮、屏幕黑），最多等 30 秒，进去就自动接着写");
@@ -492,12 +505,25 @@ public final class Loader {
                 handshake();
                 sendHeader(name, raw.length);
             }
+            long lastLog = t0;
+            long t1 = 0;                        // 第 1 块里含 15 秒擦除：算速率时从第 2 块起，别拿它当单块耗时
             for (int i = 0; i < total; i++) {
                 if (cb.cancelled()) throw new FlashError("已取消（应用区已擦，重刷才能开机）");
                 int off = i * BLOCK;
                 int len = Math.min(BLOCK, raw.length - off);
                 sendBlock((i + 1) & 0xFF, raw, off, len);
                 cb.progress(i + 1, total);
+                long now = System.currentTimeMillis();
+                if (i == 0) t1 = now;
+                if (now - lastLog >= 10000) {      // 每 10 秒记一行：95 秒一句话不吭，看着像卡死
+                    lastLog = now;
+                    long used = (now - t0) / 1000;
+                    // 前两块按 8.1 KB/s 粗算，第 3 块起改用实测速率（不然会写出「剩约 9558 秒」）
+                    long eta = i < 2 ? (long) ((total - i - 1) * 0.11)
+                            : (long) ((now - t1) / 1000.0 / i * (total - i - 1));
+                    cb.log("写到 " + (i + 1) + "/" + total + "（" + ((i + 1) * 100 / total) + "%）· 已 "
+                            + used + " 秒 · 剩约 " + eta + " 秒");
+                }
             }
             port.write(new byte[]{EOT});
             port.readExact(1, 500);  // 电台可能先回一个 ACK 再重启，不强制

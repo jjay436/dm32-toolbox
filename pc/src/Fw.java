@@ -208,6 +208,12 @@ class Fw {
                     }
                     byArray2 = Remote.unzipImage(byArray, (String)object, (n, n2, string) -> {});
                     Ser.log(I18n.t("s0557","解包出 ") + (String)object + "：" + byArray2.length + I18n.t("s0490"," 字节"));
+                    if (Remote.zipData != null && Remote.zipData.length > 0) {
+                        File df = dataSibling(new File(Fw.dir(), item.fileName()));
+                        Files.write(df.toPath(), Remote.zipData, new OpenOption[0]);
+                        Ser.log("包里还带着固件数据镜像 " + Remote.zipDataName + "（" + Remote.zipData.length
+                                + " 字节），已存成 " + df.getName() + "，刷的时候会一起写进数据区");
+                    }
                 }
                 File fOut = new File(Fw.dir(), item.fileName());
                 object = fOut;
@@ -227,6 +233,72 @@ class Fw {
                 SwingUtilities.invokeLater(Ui::refresh);
             }
         }, "dm32-fw").start();
+    }
+
+    /** 数据镜像的落盘名：程序镜像名去掉 .bin 加 -data.bin。 */
+    static File dataSibling(File prog) {
+        String n = prog.getName();
+        if (n.toLowerCase().endsWith(".bin")) n = n.substring(0, n.length() - 4);
+        return new File(prog.getParentFile(), n + "-data.bin");
+    }
+
+    static boolean isDataImage(byte[] b) {
+        if (b == null || b.length < 0x40) return false;
+        return b[0]=='O' && b[1]=='D' && b[2]=='M' && b[3]=='R' && b[4]=='D' && b[5]=='A' && b[6]=='T' && b[7]=='1';
+    }
+
+    /** 数据镜像头里的 build 号（offset 8，小端 u32）。 */
+    static long dataBuild(byte[] b) {
+        if (!isDataImage(b)) return -1;
+        return (b[8] & 0xFFL) | ((b[9] & 0xFFL) << 8) | ((b[10] & 0xFFL) << 16) | ((b[11] & 0xFFL) << 24);
+    }
+
+    /** 程序镜像里能不能搜到这 4 个字节——同一个 build 才会命中，用来判断两份是不是一套。 */
+    static boolean contains4(byte[] prog, byte[] d) {
+        byte a = d[8], b = d[9], c = d[10], e = d[11];
+        for (int i = 0; i + 4 <= prog.length; i++) {
+            if (prog[i] == a && prog[i + 1] == b && prog[i + 2] == c && prog[i + 3] == e) return true;
+        }
+        return false;
+    }
+
+    /**
+     * 给这份程序镜像找配套的数据镜像（跟手机版同一套判定）：
+     * 1) 同目录的 <名>-data.bin / <名>_data.bin；2) 同目录任何 ODMRDAT1 头且 build 在程序镜像里找得到的 .bin。
+     * 找到返回那个文件，找不到返回 null（说明只能写程序区）。
+     */
+    static File dataFor(File prog) {
+        if (prog == null || !prog.isFile()) return null;
+        byte[] pb;
+        try { pb = Files.readAllBytes(prog.toPath()); } catch (Throwable t) { return null; }
+        File dir = prog.getParentFile();
+        String n = prog.getName();
+        if (n.toLowerCase().endsWith(".bin")) n = n.substring(0, n.length() - 4);
+        File[] first = new File[]{new File(dir, n + "-data.bin"), new File(dir, n + "_data.bin")};
+        for (File f : first) {
+            if (!f.isFile()) continue;
+            try {
+                byte[] d = Files.readAllBytes(f.toPath());
+                if (!isDataImage(d)) continue;
+                if (d.length > 0x80000) continue;
+                if (contains4(pb, d)) return f;
+                Ser.log("✘ " + f.getName() + " 的头写着 build " + dataBuild(d)
+                        + "，和这份程序镜像不是一套（可能是上一次的旧数据），不自动配对");
+            } catch (Throwable ignored) {}
+        }
+        File[] all = dir.listFiles();
+        if (all != null) for (File f : all) {
+            String low = f.getName().toLowerCase();
+            if (!low.endsWith(".bin")) continue;
+            if (f.getAbsolutePath().equals(prog.getAbsolutePath())) continue;
+            if (low.contains("_data") || low.contains("-data")) continue;   // 上面已经试过
+            try {
+                byte[] d = Files.readAllBytes(f.toPath());
+                if (!isDataImage(d) || d.length > 0x80000) continue;
+                if (contains4(pb, d)) return f;
+            } catch (Throwable ignored) {}
+        }
+        return null;
     }
 
     private static /* synthetic */ void flashPicked(File file) {

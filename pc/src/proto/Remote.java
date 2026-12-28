@@ -919,12 +919,30 @@ public final class Remote {
         return s < 0 ? p : p.substring(s + 1);
     }
 
-    /** zip 里取镜像：优先 member，否则取第一个 .bin（跳过 readme 之类）。 */
+    /** 0.28.5：zip 里顺带解出来的固件数据镜像（opendmr_data.bin），和程序镜像是同一次发布的一对。 */
+    public static byte[] zipData;
+    public static String zipDataName = "";
+
+    /** 这份 .bin 是不是固件数据镜像：头 8 字节是 ODMRDAT1，或者名字里带 _data / -data。 */
+    public static boolean looksDataImage(String base, byte[] b) {
+        if (b != null && b.length >= 8) {
+            String m = new String(b, 0, 8, java.nio.charset.StandardCharsets.ISO_8859_1);
+            if ("ODMRDAT1".equals(m)) return true;
+        }
+        if (base == null) return false;
+        String low = base.toLowerCase();
+        return low.endsWith(".bin") && (low.contains("_data") || low.contains("-data"));
+    }
+
+    /** zip 里取镜像：优先 member，否则取第一个 .bin（跳过 readme 之类）；顺带把数据镜像收进 zipData。 */
     public static byte[] unzipImage(byte[] zip, String member, Progress cb) throws IOException {
+        zipData = null;
+        zipDataName = "";
         ZipInputStream zin = new ZipInputStream(new java.io.ByteArrayInputStream(zip));
         try {
             ZipEntry e;
             byte[] only = null;                       // 包里只有一个 .bin 时才敢用它
+            byte[] hit = null;                        // member 命中的那份
             java.util.List<String> names = new java.util.ArrayList<>();
             while ((e = zin.getNextEntry()) != null) {
                 if (e.isDirectory()) continue;
@@ -937,10 +955,19 @@ public final class Remote {
                 if (cb != null) cb.at(0, -1, I18n.t("s0925","解包 ") + base);
                 while ((r = zin.read(b)) > 0) o.write(b, 0, r);
                 byte[] data = o.toByteArray();
-                if (!member.isEmpty() && base.equalsIgnoreCase(member)) return data;
+                if (looksDataImage(base, data)) {          // 数据镜像：收起来接着扫，不当程序镜像
+                    zipData = data;
+                    zipDataName = base;
+                    continue;
+                }
+                if (!member.isEmpty() && base.equalsIgnoreCase(member) && hit == null) {
+                    hit = data;                            // 先记下来，后面还有数据镜像要收
+                    continue;
+                }
                 names.add(base);
                 only = names.size() == 1 ? data : null;    // 出现第二个就丢弃，绝不瞎猜
             }
+            if (hit != null) return hit;
             if (only != null) return only;
             if (names.size() > 1) {
                 StringBuilder s = new StringBuilder();

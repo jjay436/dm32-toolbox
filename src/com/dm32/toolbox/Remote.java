@@ -1010,12 +1010,28 @@ public final class Remote {
         return s < 0 ? p : p.substring(s + 1);
     }
 
-    /** zip 里取镜像：优先 member，否则取第一个 .bin（跳过 readme 之类）。 */
+    /** 2.34.2：zip 里顺带解出来的固件数据镜像（opendmr_data.bin）：界面拿去自动配对。 */
+    public static byte[] zipData;
+    public static String zipDataName = "";
+
+    /** 像不像数据镜像：头 8 字节是 ODMRDAT1，或者名字是 opendmr_data.bin / xxx-data.bin。 */
+    public static boolean looksDataImage(String base, byte[] b) {
+        if (b != null && b.length >= 64 && b[0] == 'O' && b[1] == 'D' && b[2] == 'M' && b[3] == 'R'
+                && b[4] == 'D' && b[5] == 'A' && b[6] == 'T' && b[7] == '1') return true;
+        if (base == null) return false;
+        String low = base.toLowerCase();
+        return low.endsWith(".bin") && (low.contains("_data") || low.contains("-data"));
+    }
+
+    /** zip 里取镜像：优先 member，否则取第一个 .bin；顺手把里面的数据镜像收进 zipData。 */
     public static byte[] unzipImage(byte[] zip, String member, Progress cb) throws IOException {
+        zipData = null;
+        zipDataName = "";
         ZipInputStream zin = new ZipInputStream(new java.io.ByteArrayInputStream(zip));
         try {
             ZipEntry e;
-            byte[] only = null;                       // 包里只有一个 .bin 时才敢用它
+            byte[] hit = null;                        // member 指名的那一份
+            byte[] only = null;                       // 包里只有一个程序镜像时才敢用它
             java.util.List<String> names = new java.util.ArrayList<>();
             while ((e = zin.getNextEntry()) != null) {
                 if (e.isDirectory()) continue;
@@ -1028,10 +1044,23 @@ public final class Remote {
                 if (cb != null) cb.at(0, -1, "解包 " + base);
                 while ((r = zin.read(b)) > 0) o.write(b, 0, r);
                 byte[] data = o.toByteArray();
-                if (!member.isEmpty() && base.equalsIgnoreCase(member)) return data;
+                // 2.34.2：数据镜像（opendmr_data.bin）顺带收下。以前这里直接跳过，用户还得自己再找一份。
+                if (looksDataImage(base, data)) {
+                    if (zipData == null) {
+                        zipData = data;
+                        zipDataName = base;
+                        if (cb != null) cb.at(0, -1, "包里带着数据镜像 " + base);
+                    }
+                    continue;
+                }
                 names.add(base);
+                if (!member.isEmpty() && base.equalsIgnoreCase(member)) {
+                    hit = data;      // 不能在这里 return：数据镜像多半排在它后面
+                    continue;
+                }
                 only = names.size() == 1 ? data : null;    // 出现第二个就丢弃，绝不瞎猜
             }
+            if (hit != null) return hit;
             if (only != null) return only;
             if (names.size() > 1) {
                 StringBuilder s = new StringBuilder();

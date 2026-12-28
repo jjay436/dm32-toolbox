@@ -43,6 +43,7 @@ public final class RomLoader {
     static final int DATA_CS = 18;
     static final int SECTOR = 4096;
     static final int MAP_LO = 0xB00000, MAP_HI = 0xF00000;   // boards/dm32：地图区 4 MiB
+    static final int FW_LO = 0x200000, FW_HI = 0x280000;     // OpenDMR 0.13.x 的固件数据镜像（opendmr_data.bin）
 
     static final int TIMER2_VALUE = 0x14000018;
     static final int QUAD_ENABLE = 0x1100005C, LCSFC_BAUDR = 0x11000030, SYS_SOFT_RSTN = 0x11000000;
@@ -530,12 +531,24 @@ public final class RomLoader {
      * 最后整段再核一遍。和程序区一样，写完要做的人是复位电台。
      */
     public int writeData(byte[] data, int start) throws FlashError {
+        return writeDataRange(data, start, MAP_LO, MAP_HI, "地图区");
+    }
+
+    /**
+     * 写 OpenDMR 0.13.x 的固件数据镜像（0x200000..0x280000，opendmr_data.bin）。
+     * 跟 fw_update.py 一样：程序和数据靠 build 号配对，所以数据要和程序一起写。
+     */
+    public int writeFwData(byte[] data, int start) throws FlashError {
+        return writeDataRange(data, start, FW_LO, FW_HI, "固件数据区");
+    }
+
+    private int writeDataRange(byte[] data, int start, int lo, int hi, String what) throws FlashError {
         if (data == null || data.length == 0 || data.length % SECTOR != 0) {
             throw new FlashError("写入的数据要按 4 KB 对齐");
         }
-        if (start < MAP_LO || start + data.length > MAP_HI) {
-            throw new FlashError("拒绝写地图区（0x" + Integer.toHexString(MAP_LO).toUpperCase()
-                    + "..0x" + Integer.toHexString(MAP_HI).toUpperCase() + "）以外的地方");
+        if (start < lo || start + data.length > hi) {
+            throw new FlashError("拒绝写" + what + "（0x" + Integer.toHexString(lo).toUpperCase()
+                    + "..0x" + Integer.toHexString(hi).toUpperCase() + "）以外的地方");
         }
         if (v6 && !configured) throw new FlashError("板级参数没确认，拒绝写 flash");
 
@@ -553,7 +566,7 @@ public final class RomLoader {
         }
         cb.log(sectors + " 个扇区里 " + n + " 个和电台上的不一样");
         if (n == 0) {
-            cb.log("电台上的地图已经和这份一致，一个扇区都没写");
+            cb.log("电台上的" + what + "已经和这份一致，一个扇区都没写");
             return 0;
         }
         int written = 0, done = 0;
@@ -576,7 +589,7 @@ public final class RomLoader {
             }
         }
         if (bad > 0) throw new FlashError("写完复查还有 " + bad + " 个扇区不一样：再写一次会补上");
-        cb.log("地图区全部扇区与文件一致");
+        cb.log(what + "全部扇区与文件一致");
         return written;
     }
 

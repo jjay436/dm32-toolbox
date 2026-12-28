@@ -29,7 +29,7 @@ if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory $inp, $out | Out-Null
 Copy-Item $jar (Join-Path $inp 'dm32-pc.jar')
 
-& $jpackage --type app-image --name 'DM32-Toolbox' --app-version '0.28.4' `
+& $jpackage --type app-image --name 'DM32-Toolbox' --app-version '0.29.0' `
   --input $inp --main-jar 'dm32-pc.jar' --main-class 'Dm32Pc' --dest $out `
   --vendor 'BD7MSL' --description 'DM-32UV 工具箱 PC 版' `
   --add-modules $mods --java-options '-Xmx512m'

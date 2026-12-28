@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.dm32.toolbox"
-    android:versionCode="3303"
-    android:versionName="2.33.3">
+    android:versionCode="3403"
+    android:versionName="2.34.3">
 
     <uses-feature android:name="android.hardware.usb.host" android:required="true"/>
     <uses-permission android:name="android.permission.INTERNET"/>
@@ -56,3 +56,4 @@
         </activity>
     </application>
 </manifest>
+

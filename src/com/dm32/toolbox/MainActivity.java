@@ -92,6 +92,10 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     String selFw = null;              // 默认不预选：刷机包必须由人自己点一个（原来的「官方原厂」预选太容易误点成降级）
     byte[] picked;
     String pickedName;
+    // OpenDMR 0.13.x 是双镜像：程序（opendmr.bin）+ 固件数据（opendmr_data.bin），靠 build 号配对，必须一起写
+    byte[] fwData;
+    String fwDataName;
+    boolean flashDual;   // 这一次刷的是不是 0.13.x 双镜像（程序+数据），决定引导问答怎么问
     boolean picking;                  // 刷写页里是不是正在「挑固件」那一屏
     boolean rfScreen;                 // 刷写页里正在「RadioFoundry 在线生成」那一屏
     boolean rfBusy;                   // 正在云端编（挡住重复点）
@@ -315,6 +319,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     }
 
     void autoIdentify() {
+        if (System.currentTimeMillis() - flashEndAt < 5000) return;   // 2.33.7：刚刷完别再自动问一遍，容易和用户点的识别撞在一条线上
         if (famProbing) return;          // 页面那边正在探，别开第二条线程抢串口
         famProbing = true;
         bgLine("读写电台", () -> {
@@ -589,6 +594,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     // ---------------------------------------------------------------- USB
 
+    String cableWhy = "";        // 2.33.7：线为什么没开成（none / permission / open），只留一处提示源
+    long flashEndAt;
+
     final BroadcastReceiver usbRx = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             if (ACTION_USB.equals(i.getAction())) {
@@ -659,6 +667,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                         .append(" ").append(d.getProductName() == null ? "" : d.getProductName());
             }
             sb.append("\n如果上面只有 0000:0000 之类的转接头，说明它只供电、没有串口芯片：换 CH340 / FTDI / CP210x / PL2303 的写频线。");
+            cableWhy = "none";
             say(sb.toString());
             return null;
         }
@@ -668,7 +677,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             PendingIntent pi = PendingIntent.getBroadcast(this, 0, new Intent(ACTION_USB).setPackage(getPackageName()),
                     PendingIntent.FLAG_IMMUTABLE);
             usb.requestPermission(dev, pi);
-            say("系统会弹窗问是否允许访问 USB 设备，允许后再点一次。");
+            cableWhy = "permission";        // 只记下来，由 noCable() 说一句，不再和「还没插线」并列
             return null;
         }
         try {
@@ -2749,7 +2758,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     /** 首页：只放「看状态 → 三步走 → 挑一件事」，术语和排查都在「高级」里。 */
     void tabHome() {
         lockPage();                       // 首页一屏装完，锁死不滚
-        final boolean wired = port != null;
+        final boolean wired = port != null || cableIn();   // 识别完会主动关串口，别把「关了口」当成「没插线」
         final boolean known = radioMode != null;
         final boolean loop = wired && !known && linkLoop;
         final boolean good = known && wired && !loop;
@@ -3925,9 +3934,11 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         Firmware.Entry cur = picked != null ? null : Firmware.byId(selFw);
         String target = picked != null ? pickedName : (cur == null ? null : cur.name);
         boolean um = radioMode != null && radioMode.contains("更新模式");
-        final boolean wired = port != null;
+        final boolean wired = port != null || cableIn();   // 识别完会主动关串口，别把「关了口」当成「没插线」
         final boolean known = radioMode != null;
         Firmware.Ident idSel = picked != null ? Firmware.identify(picked) : Firmware.identOfCatalog(selFw);
+        fwDataRestore();
+        boolean dualNeed = targetNeedsData();     // 程序 + 数据两片：App 自带的那份也算
 
         // ---------- 第一行：连接状态（没插线就一句话说清，不铺垫、不抽块）
         LinearLayout stCard = listCard();
@@ -3964,7 +3975,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         klp.topMargin = dp(12);
         kb.setLayoutParams(klp);
         kb.setPadding(dp(12), dp(11), dp(12), dp(11));
-        TextView kb1 = text(target == null ? "还没选固件" : shortName(target, 26), Theme.txt(), 15);
+        TextView kb1 = text(target == null ? "还没选固件" : shortMid(target, 30), Theme.txt(), 15);
         kb1.setTypeface(Typeface.DEFAULT_BOLD);
         kb.addView(kb1);
         String kb2;
@@ -3972,7 +3983,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             kb2 = "三类来源：官方原厂 / 开源（HK6B、RadioFoundry、WaveX）/ 中文优化版";
         } else {
             String route;
-            if (um) route = "已在更新模式 · 整片写入 · 约 1 分钟";
+            if (dualNeed) route = "双镜像（程序+数据）· 先写数据、再写程序";
+            else if (um) route = "已在更新模式 · 整片写入";
             else if (radioMode == null) route = "还没认电台 · 点了自动判断走哪条";
             else if (cur != null && cur.asset != null) route = "内置原厂 · 点了自动等你进更新模式";
             else if (picked != null && !hasLoader(picked)) route = "这份没带在线升级 · 点了自动等你进更新模式";
@@ -3983,6 +3995,37 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         kb2v.setPadding(0, dp(4), 0, 0);
         kb.addView(kb2v);
         main.addView(kb);
+
+        // 0.13.x 双镜像：程序下面挂一行数据镜像（选了才显示名字；没选就提醒去选）
+        if (dualNeed || fwData != null) {
+            LinearLayout dr = new LinearLayout(this);
+            dr.setOrientation(LinearLayout.HORIZONTAL);
+            dr.setGravity(Gravity.CENTER_VERTICAL);
+            dr.setBackground(round(Theme.inner(), 10));
+            LinearLayout.LayoutParams dwlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dwlp.leftMargin = dp(14);
+            dwlp.rightMargin = dp(14);
+            dwlp.topMargin = dp(8);
+            dr.setLayoutParams(dwlp);
+            dr.setPadding(dp(12), dp(10), dp(12), dp(10));
+            String dt;
+            if (fwData == null) {
+                dt = "数据镜像　没选 · 这版不配它，声码器 / P25 / M17 不出声";
+            } else {
+                byte[] pr = picked;
+                boolean okp = pr != null && fwDataPairedCached(pr, fwData);
+                dt = "数据镜像　" + shortMid(fwDataName, 26) + " · " + Firmware.pretty(fwData.length)
+                        + (pr == null ? "" : (okp ? "　配套 ✓" : "　build " + fwBuildText(fwData) + " · 对不上"));
+            }
+            TextView dtx = text(dt, fwData == null ? Theme.warn() : Theme.txt(), 13);
+            dr.addView(dtx, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView dab = text(fwData == null ? "选" : "换", C_BLUE, 14);
+            dab.setPadding(dp(10), 0, 0, 0);
+            dr.addView(dab);
+            dr.setOnClickListener(v -> pickFwDataNow());
+            main.addView(dr);
+        }
 
         final boolean ready = target != null;
         Button go = bigButton(ready ? "开始刷入" : "选固件", ready ? C_RED : C_BLUE, v -> {
@@ -4233,6 +4276,15 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         while (keep.length() > 4 && (keep.endsWith(".") || keep.endsWith("-") || keep.endsWith("_")))
             keep = keep.substring(0, keep.length() - 1);
         return keep + "…" + ext;
+    }
+
+    /** 2.33.7：同目录里 program / data 两个 .bin，只截头会把「-data」切掉、看着一模一样；留头也留尾。 */
+    static String shortMid(String n, int max) {
+        if (n == null) return "";
+        if (n.length() <= max) return n;
+        int tail = Math.min(16, Math.max(8, max / 2));
+        int head = Math.max(6, max - tail - 1);
+        return n.substring(0, head) + "…" + n.substring(n.length() - tail);
     }
 
     TextView sectionTitle(String t) {
@@ -5201,18 +5253,23 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         final String name = picked != null ? pickedName : e.name;
         bgLine("读写电台", () -> {
             String err = null;
+            boolean need = false;
+            boolean paired = false;
             try {
                 byte[] data = picked != null ? picked : Firmware.loadAsset(this, Firmware.byId(selFw));
                 byte[] raw = (byte[]) Firmware.unwrap(data, Loader.DM32)[0];
                 SerialUpdate.hasMarker(raw);
                 SerialUpdate.hasUpdater(raw);
                 SerialUpdate.shape(raw);
+                need = needsFwData(raw);
+                paired = fwData != null && fwDataPaired(raw, fwData);
             } catch (FlashError fe) {
                 err = fe.getMessage();
             } catch (Exception ex) {
                 err = String.valueOf(ex);
             }
             final String bad = err;
+            final boolean needData = need, okPair = paired;
             runOnUiThread(() -> {
                 if (bad != null) {
                     themed().setTitle("这份文件用不了")
@@ -5221,7 +5278,28 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                             .show();
                     return;
                 }
-                say("要刷的是「" + name + "」");
+                if (needData && fwData == null) {
+                    // 0.13.x 双镜像：没有数据镜像就刷，声码器 / P25 / M17 全哑
+                    themed().setTitle("还差固件数据镜像")
+                            .setMessage("「" + shortName(name, 22) + "」是 OpenDMR 0.13.x 的双镜像固件：\n"
+                                    + "程序和数据靠 build 号配对，只写程序会让电台的声码器、P25、M17 都不出声。\n\n"
+                                    + "先把同一版的 opendmr_data.bin（约 300 KB）选上，再点刷。")
+                            .setNegativeButton("先不刷", null)
+                            .setPositiveButton("去选数据镜像", (d, w) -> pickFwDataNow())
+                            .show();
+                    return;
+                }
+                if (needData && !okPair) {
+                    themed().setTitle("程序和数据可能不是一套")
+                            .setMessage("程序里没找到数据镜像的 build 号（" + fwBuildText(fwData) + "）。\n\n"
+                                    + "多半是拿了两个不同版本的文件。仍要刷的话，电台可能不出声，到时要两个一起重刷。")
+                            .setNegativeButton("先不刷", null)
+                            .setPositiveButton("仍要刷", (d, w) -> askCanBoot(this::flashByAnswer))
+                            .show();
+                    return;
+                }
+                say("要刷的是「" + name + "」" + (needData ? "（双镜像：程序 + " + fwDataName + "）" : ""));
+                flashDual = needData;
                 askCanBoot(this::flashByAnswer);
             });
         });
@@ -5349,6 +5427,30 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
      * · 「先不刷」→ 什么都不做。
      */
     void askCanBoot(final Runnable next) {
+        if (flashDual) {
+            // 2.34：数据区 0x200000 也能走在线通道写了（地址打 DATA_FLAG），所以双镜像默认走在线升级；
+            // 只有电台开不了机时才退更新模式，那条只写程序区，数据区写不进去。
+            themed()
+                    .setTitle("双镜像：程序 + 数据一起写")
+                    .setMessage("这是 0.13.x 的程序 + 数据双镜像。在线升级这条两片都能写：数据区 0x200000 先写，"
+                            + "再写程序区，数据头最后写——中途断了也不会留下半套数据。\n\n"
+                            + "要电台正常开着、不在发射。开不了机的话只能走更新模式，那条写不了数据区。")
+                    .setNegativeButton("开不了机 · 走更新模式", (d, w) -> {
+                        flashDead = true;
+                        bootAnswered = true;
+                        say("你选了「开不了机」：走更新模式，只写程序区（数据区这条写不进去）");
+                        next.run();
+                    })
+                    .setNeutralButton("先不刷", null)
+                    .setPositiveButton("正常开着 · 走在线升级", (d, w) -> {
+                        flashDead = false;
+                        bootAnswered = true;
+                        say("你选了这个：走在线升级，数据区 + 程序区一起写");
+                        next.run();
+                    })
+                    .show();
+            return;
+        }
         themed()
                 .setTitle("刷之前先确认：这台现在能正常开机吗")
                 .setMessage("能正常开机 → 走在线升级（读一遍电台信息，认出 OpenDMR 就直接刷，不用按键）。\n"
@@ -5379,8 +5481,26 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     void scanLocal() {
         java.util.List<File> out = new java.util.ArrayList<>();
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
         File[] fs = fwDir().listFiles();
-        if (fs != null) for (File f : fs) if (f.isFile() && f.getName().toLowerCase().endsWith(".bin")) out.add(f);
+        if (fs != null) for (File f : fs) {
+            if (!f.isFile() || !f.getName().toLowerCase().endsWith(".bin")) continue;
+            // 2.34.2：数据镜像（_fwdata.bin、xxx-data.bin、opendmr_data.bin）不是固件，不进「本机已有」
+            String low = f.getName().toLowerCase();
+            if (low.equals("_fwdata.bin") || low.contains("data")) continue;
+            if (seen.add(f.getName())) out.add(f);
+        }
+        // 2.34.1：用户自己塞进「下载/DM32/固件」的也能在「本机已有」里点到（以前只认 App 自己目录，
+        // 微信/浏览器存下来的镜像得走「自定义 → 从手机里挑」才找得到）。数据镜像不算固件，跳过。
+        File[] dl = new File(android.os.Environment.getExternalStoragePublicDirectory(
+                android.os.Environment.DIRECTORY_DOWNLOADS), "DM32/固件").listFiles();
+        if (dl != null) for (File f : dl) {
+            String n = f.getName();
+            String low = n.toLowerCase();
+            if (!f.isFile() || !low.endsWith(".bin")) continue;
+            if (low.contains("data") || n.startsWith("备份_")) continue;
+            if (seen.add(n)) out.add(f);
+        }
         java.util.Collections.sort(out, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
         localFws = out;
     }
@@ -7893,7 +8013,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         } else if ("custom".equals(mode)) {
             LinearLayout cus = cardH("从手机挑 / 粘直链",
                     "别人给的、自己编的、群文件里的都从这儿进。手机上已经有这个 .bin 就点第一个；拿到的是 http/https 直链就粘第二个。");
-            Button pk = bigButton("① 从手机里挑一个 .bin", C_GREEN, v -> pickFile());
+            Button pk = bigButton("① 从手机里挑一个 .bin / .zip", C_GREEN, v -> pickFile());
             pk.setTextSize(16);
             cus.addView(pk);
             cus.addView(sectionTitle("② 或者粘一个直链"));
@@ -8407,6 +8527,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     o.close();
                     say("已存 " + f.getName() + "（" + Firmware.pretty(image.length) + "），sha256 " + Remote.sha256(image).substring(0, 16) + "…");
                     publishDm32(DM_FW, f.getName(), image, false);   // 2.20.69：就按原名存在 下载/DM32/固件
+                    saveZipData(f.getName());                        // 2.34.2：zip 里那份数据镜像也存下来
                 }
                 final byte[] img = image;
                 final String fname = f.getName();
@@ -8420,6 +8541,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                                 fwChosenByUser = true;
                                 autoSwitchTried = true;
                                 scanLocal();
+                                fwDataAutoPair(img, fname);
                                 showTab(1);
                                 say("已选中：" + fname + "，回下面「一键刷入」才会写");
                             });
@@ -8610,6 +8732,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             o.write(image);
             o.close();
             publishDm32(DM_FW, f.getName(), image, false);   // 2.20.69：就按原名存在 下载/DM32/固件
+            saveZipData(f.getName());                        // 2.34.2：zip 里那份数据镜像也存下来
             final String fn = f.getName();
             final byte[] img = image;
             final String sum = Remote.sha256(image).substring(0, 16) + "…";
@@ -8628,6 +8751,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 zhScreen = false;
                 scanLocal();
                 showTab(1);
+                fwDataAutoPair(img, fn);
                 say("已选中：" + fn + "，回下面「一键刷入」才会写");
                 toastLong("已选中 " + fn);
             });
@@ -8756,6 +8880,11 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             else say("没选文件，字库保持原样");
             return;
         }
+        if (req == REQ_FWDATA) {
+            if (res == RESULT_OK && data != null && data.getData() != null) loadFwData(data.getData(), null);
+            else say("没选数据镜像，保持原样");
+            return;
+        }
         if (req == REQ_CPZIP) {
             // 2.20.91：一个入口认两种包 —— .zip 走电脑那套 6 张 csv，其它按旧信道包读
             if (res == RESULT_OK && data != null && data.getData() != null) anyImport(data.getData());
@@ -8837,18 +8966,44 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     int n;
                     while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
                     in.close();
-                    final byte[] bytes = o.toByteArray();
-                    final String nm = u.getLastPathSegment();
+                    byte[] bytes = o.toByteArray();
+                    String nm = uriName(u);      // 2.33.7：以前这里是 primary:Download/DM32….bin，看着像坏了
                     say("读到文件：" + nm + " " + bytes.length + " 字节");
+                    // 2.34.2：人从 GitHub 下回来的是 zip，直接挑它就行：程序和数据镜像一起拿出来
+                    boolean isZip = nm.toLowerCase().endsWith(".zip")
+                            || (bytes.length > 4 && bytes[0] == 'P' && bytes[1] == 'K');
+                    if (isZip) {
+                        say("这是压缩包，从里面取 .bin");
+                        bytes = Remote.unzipImage(bytes, "", null);
+                        nm = nm.replaceAll("(?i)\\.zip$", "") + ".bin";
+                        say("取出镜像 " + Firmware.pretty(bytes.length)
+                                + (Remote.zipData == null ? "（包里没带数据镜像）" : "，还带着数据镜像 " + Remote.zipDataName));
+                    }
+                    final byte[] fbytes = bytes;
+                    final String fnm = nm;
+                    // 下载目录归系统管，App 读不全：挑来的这份落一份到自己的目录，「本机已有」里才看得见
+                    try {
+                        File sf = new File(fwDir(), fnm);
+                        java.io.FileOutputStream so = new java.io.FileOutputStream(sf);
+                        so.write(fbytes);
+                        so.close();
+                        publishDm32(DM_FW, fnm, fbytes, false);
+                        saveZipData(fnm);
+                        say("已存进 App 目录：" + fnm);
+                    } catch (Throwable t) {
+                        say("存进 App 目录没成（不影响这次刷）：" + em(t));
+                    }
                     runOnUiThread(() -> {
-                        Firmware.Ident id2 = Firmware.identify(bytes);
-                        pickConfirm(nm, bytes, id2 == null ? null : id2.label, switchHint(id2), () -> {
-                            picked = bytes;
-                            pickedName = nm;
+                        Firmware.Ident id2 = Firmware.identify(fbytes);
+                        pickConfirm(fnm, fbytes, id2 == null ? null : id2.label, switchHint(id2), () -> {
+                            picked = fbytes;
+                            pickedName = fnm;
                             selFw = null;
                             fwChosenByUser = true;
                             autoSwitchTried = true;
-                            say("已选中：" + nm + " " + bytes.length + " 字节");
+                            scanLocal();
+                            fwDataAutoPair(fbytes, fnm);
+                            say("已选中：" + fnm + " " + fbytes.length + " 字节");
                             showTab(1);
                         });
                     });
@@ -8907,6 +9062,374 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         return raw;
     }
 
+    // ---------------------------------------------------------------- 0.13.x 双镜像（程序 + 固件数据）
+
+    /** 这份程序镜像要不要配数据镜像：0.13.x 起 fwdata.c 带 "ODMRDAT1" 这个魔数，0.12.10 及更早没有。 */
+    static boolean needsFwData(byte[] raw) {
+        return raw != null && raw.length > 0 && Firmware.indexOf(raw, "ODMRDAT1") >= 0;
+    }
+
+    /** 数据镜像读进来先核头：ODMRDAT1 + 长度上限 0x80000（数据区 0x200000..0x280000）。 */
+    static String fwDataWhy(byte[] b) {
+        if (b == null || b.length < 0x40) return "文件太小，不像固件数据镜像";
+        String magic = new String(b, 0, 8, java.nio.charset.StandardCharsets.ISO_8859_1);
+        if (!"ODMRDAT1".equals(magic)) return "头 8 个字节是「" + magic.replaceAll("[^\\x20-\\x7E]", ".") + "」，要 ODMRDAT1 才是固件数据镜像";
+        if (b.length > 0x80000) return "这份 " + Firmware.pretty(b.length) + "，超过数据区 0x80000";
+        return null;
+    }
+
+    /** 数据镜像里记的 build 号（头 offset 8，小端）：和程序里的 FWDATA_BUILD 对得上才是一套。 */
+    static int fwDataBuild(byte[] b) {
+        if (b == null || b.length < 12) return 0;
+        return (b[8] & 0xFF) | ((b[9] & 0xFF) << 8) | ((b[10] & 0xFF) << 16) | ((b[11] & 0xFF) << 24);
+    }
+
+    /** 程序里有没有记着这个 build 号：随机 32 位数，程序里出现即为同一套（不用跳着解析 image）。 */
+    static boolean fwDataPaired(byte[] raw, byte[] fd) {
+        if (raw == null || fd == null || fd.length < 12) return false;
+        byte[] v = new byte[]{fd[8], fd[9], fd[10], fd[11]};
+        for (int i = 0; i + 4 <= raw.length; i++) {
+            if (raw[i] == v[0] && raw[i + 1] == v[1] && raw[i + 2] == v[2] && raw[i + 3] == v[3]) return true;
+        }
+        return false;
+    }
+
+    /** 选中的数据镜像 → 4 KB 对齐、0xFF 补齐；没选返回 null。 */
+    byte[] fwDataImage() {
+        if (fwData == null) return null;
+        int pad = (4096 - (fwData.length % 4096)) % 4096;
+        if (pad == 0) return fwData;
+        byte[] q = new byte[fwData.length + pad];
+        System.arraycopy(fwData, 0, q, 0, fwData.length);
+        for (int i = fwData.length; i < q.length; i++) q[i] = (byte) 0xFF;
+        return q;
+    }
+
+    /** 数据镜像落位 0x200000：头一个扇区留到最后写，跟上游 fw_update.py 一个顺序。 */
+    int fwDataRest(RomLoader rl, byte[] fd) throws FlashError {
+        if (fd == null || fd.length <= 4096) return 0;
+        byte[] rest = new byte[fd.length - 4096];
+        System.arraycopy(fd, 4096, rest, 0, rest.length);
+        return rl.writeFwData(rest, RomLoader.FW_LO + 4096);
+    }
+
+    int fwDataHead(RomLoader rl, byte[] fd) throws FlashError {
+        if (fd == null || fd.length < 4096) return 0;
+        byte[] head = new byte[4096];
+        System.arraycopy(fd, 0, head, 0, 4096);
+        return rl.writeFwData(head, RomLoader.FW_LO);
+    }
+
+    void fwDataTake(byte[] b, String name) {
+        String why = fwDataWhy(b);
+        if (why != null) {
+            say("这份数据镜像用不了：" + why);
+            runOnUiThread(() -> themed().setTitle("这份数据镜像用不了").setMessage(why)
+                    .setPositiveButton("知道了", null).show());
+            return;
+        }
+        fwData = b;
+        fwDataName = name;
+        fwDataRemember(b, name);
+        say("数据镜像：" + name + "（" + Firmware.pretty(b.length) + "，build " + fwBuildText(b) + "）");
+        runOnUiThread(() -> { fwChosenByUser = true; showTab(1); toastLong("数据镜像已选：" + shortName(name, 18)); });
+    }
+
+    static String fwBuildText(byte[] b) {
+        return String.format("%08X", fwDataBuild(b) & 0xFFFFFFFFL);
+    }
+
+    // ---- 2.34.2：程序镜像选完，数据镜像自己找（zip 里解出来的 → App 目录 → 下载目录），找到就配，找不到就明说
+
+    private byte[] prRaw, prData;
+    private boolean prOk;
+
+    boolean fwDataPairedCached(byte[] raw, byte[] fd) {
+        if (raw == prRaw && fd == prData) return prOk;
+        prOk = fwDataPaired(raw, fd);
+        prRaw = raw;
+        prData = fd;
+        return prOk;
+    }
+
+    /** 一份 .bin 当数据镜像候选读进来；头不是 ODMRDAT1 的直接跳过，别白读 800 KB。 */
+    void addDataCandidate(java.util.List<Object[]> cand, java.util.List<String> seen, File f) {
+        if (f == null || !f.isFile()) return;
+        String n = f.getName();
+        if (!n.toLowerCase().endsWith(".bin")) return;
+        if (!seen.add(f.getAbsolutePath())) return;
+        try {
+            if (f.length() < 64 || f.length() > 0x100000) return;
+            byte[] head = new byte[8];
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            int got = in.read(head);
+            in.close();
+            if (got != 8 || !"ODMRDAT1".equals(new String(head, 0, 8, java.nio.charset.StandardCharsets.ISO_8859_1))) return;
+            cand.add(new Object[]{n, readAll(f)});
+        } catch (Throwable ignored) { }
+    }
+
+    void addDataCandidates(java.util.List<Object[]> cand, java.util.List<String> seen, File dir) {
+        File[] fs = dir == null ? null : dir.listFiles();
+        if (fs != null) for (File f : fs) addDataCandidate(cand, seen, f);
+    }
+
+    /** 挑一份跟这份程序配得上的数据镜像。配不上就不拿旧的凑，直接说清"只刷程序区"。 */
+    void fwDataAutoPair(byte[] raw, String progName) {
+        if (raw == null || !needsFwDataCached(raw)) return;
+        // 包里明确带了一份数据镜像，就认包里那份（同一次发布最可信），别拿记忆里的旧名字顶
+        if (Remote.zipData == null && fwData != null && fwDataWhy(fwData) == null && fwDataPairedCached(raw, fwData)) {
+            say("数据镜像还是配套的：" + fwDataName + "（build " + fwBuildText(fwData) + "），不换");
+            return;
+        }
+        bg(() -> {
+            java.util.List<Object[]> cand = new java.util.ArrayList<>();
+            java.util.List<String> seen = new java.util.ArrayList<>();
+            // ① zip 里解出来的那份最可信（同一次发布）
+            if (Remote.zipData != null) {
+                cand.add(new Object[]{Remote.zipDataName.isEmpty() ? "zip 里的数据镜像" : Remote.zipDataName, Remote.zipData});
+            }
+            // ② App 自己目录（下载、从手机挑、记忆回填的都落在这）
+            addDataCandidates(cand, seen, fwDir());
+            // ③ 下载目录：分区存储下这里常常读不到，读得到就当加分
+            File dd = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "DM32");
+            addDataCandidates(cand, seen, dd);
+            addDataCandidates(cand, seen, new File(dd, "固件"));
+            byte[] ok = null;
+            String okName = "";
+            String wrong = "";
+            for (Object[] c : cand) {
+                byte[] b = (byte[]) c[1];
+                if (fwDataWhy(b) != null) continue;
+                if (fwDataPairedCached(raw, b)) {
+                    ok = b;
+                    okName = String.valueOf(c[0]);
+                    break;
+                }
+                if (wrong.isEmpty()) wrong = String.valueOf(c[0]) + "（build " + fwBuildText(b) + "）";
+            }
+            final byte[] fok = ok;
+            final String fon = okName;
+            final String fwrong = wrong;
+            runOnUiThread(() -> {
+                if (fok != null) {
+                    fwData = fok;
+                    fwDataName = fon;
+                    fwDataRemember(fok, fon);
+                    say("自动配上了数据镜像：" + fon + "（" + Firmware.pretty(fok.length) + "，build " + fwBuildText(fok) + "）");
+                    toastLong("已自动带上数据镜像 " + shortName(fon, 14));
+                } else {
+                    say(fwrong.isEmpty()
+                            ? "这份程序要配数据镜像，机上一个都找不到：只刷程序区，数据区保持不动"
+                            : "找到的数据镜像 build 对不上（" + fwrong + "），不拿它凑：只刷程序区，数据区保持不动");
+                }
+                ndRaw = null;
+                if (tab == 1 && !subBack) showTab(1);
+            });
+        });
+    }
+
+    /** 把 zip 里带出来的数据镜像落进 App 目录（下载目录 App 读不全，自己存一份才看得见）。 */
+    void saveZipData(String progName) {
+        final byte[] zd = Remote.zipData;
+        if (zd == null) return;
+        try {
+            String dn = Remote.zipDataName.isEmpty()
+                    ? (progName.replaceAll("(?i)\\.bin$", "") + "-data.bin") : Remote.zipDataName;
+            File df = new File(fwDir(), dn);
+            java.io.FileOutputStream od = new java.io.FileOutputStream(df);
+            od.write(zd);
+            od.close();
+            publishDm32(DM_FW, dn, zd, false);
+            say("包里带着数据镜像 " + dn + "（" + Firmware.pretty(zd.length) + "），一起存进 App 目录");
+        } catch (Throwable t) {
+            say("数据镜像没存住（不影响这次刷）：" + em(t));
+        }
+    }
+
+    // ---- 2.33.7：双镜像判定按对象缓存（刷写页每重画一次就扫 770 KB，不值当）
+
+    private byte[] ndRaw;
+    private boolean ndVal;
+    private final java.util.HashMap<String, Boolean> ndAsset = new java.util.HashMap<>();
+    private boolean ndAsking;
+
+    boolean needsFwDataCached(byte[] raw) {
+        if (raw == null) return false;
+        if (raw == ndRaw) return ndVal;
+        ndVal = needsFwData(raw);
+        ndRaw = raw;
+        return ndVal;
+    }
+
+    /** 这次要刷的这一份是不是双镜像。App 自带的那份后台算一次，算完再重画。 */
+    boolean targetNeedsData() {
+        if (picked != null) return needsFwDataCached(picked);
+        if (selFw == null) return false;
+        Boolean b = ndAsset.get(selFw);
+        if (b != null) return b;
+        if (!ndAsking) {
+            ndAsking = true;
+            final String id = selFw;
+            bg(() -> {
+                boolean v = false;
+                try {
+                    byte[] dd = Firmware.loadAsset(MainActivity.this, Firmware.byId(id));
+                    v = needsFwDataCached((byte[]) Firmware.unwrap(dd, Loader.DM32)[0]);
+                } catch (Throwable ignored) { }
+                final boolean fv = v;
+                runOnUiThread(() -> {
+                    ndAsset.put(id, fv);
+                    ndAsking = false;
+                    if (tab == 1 && !subBack) showTab(1);
+                });
+            });
+        }
+        return false;
+    }
+
+    // ---- 2.33.7：数据镜像选完重启就丢（真机上踩到过）：留一份到 App 自己目录，下次自动回填
+
+    void fwDataRemember(byte[] b, String name) {
+        try {
+            java.io.File f = new java.io.File(fwDir(), "_fwdata.bin");
+            java.io.FileOutputStream o = new java.io.FileOutputStream(f);
+            o.write(b);
+            o.close();
+            getSharedPreferences("dm32", MODE_PRIVATE).edit()
+                    .putString("fwDataName", name)
+                    .putInt("fwDataLen", b.length)
+                    .putInt("fwDataBuild", fwDataBuild(b))
+                    .apply();
+        } catch (Throwable t) {
+            say("数据镜像没记住（不影响这次刷）：" + em(t));
+        }
+    }
+
+    boolean fwDataRestored;
+    void fwDataRestore() {
+        if (fwDataRestored || fwData != null) return;
+        fwDataRestored = true;
+        final android.content.SharedPreferences sp = getSharedPreferences("dm32", MODE_PRIVATE);
+        final String nm = sp.getString("fwDataName", "");
+        final int len = sp.getInt("fwDataLen", 0), bd = sp.getInt("fwDataBuild", 0);
+        if (nm.isEmpty() || len == 0) return;
+        bg(() -> {
+            try {
+                java.io.File f = new java.io.File(fwDir(), "_fwdata.bin");
+                if (!f.isFile() || f.length() != len) return;
+                byte[] b = readAll(f);
+                if (fwDataWhy(b) != null || fwDataBuild(b) != bd) return;
+                runOnUiThread(() -> {
+                    fwData = b;
+                    fwDataName = nm;
+                    say("上次用的数据镜像还在：" + nm + "（" + Firmware.pretty(b.length) + "，build " + fwBuildText(b) + "），已回填");
+                    if (tab == 1 && !subBack) showTab(1);
+                });
+            } catch (Throwable ignored) { }
+        });
+    }
+
+    /** 数据镜像从哪儿拿：App 里/下载里已经有的直接列（只列头是 ODMRDAT1 的），没有再去系统选择器。 */
+    void pickFwDataNow() {
+        bg(() -> {
+            final java.util.List<MenuItem> items = new java.util.ArrayList<>();
+            java.util.List<Object[]> hits = new java.util.ArrayList<>();   // {名字, File}
+            File d = fwDir();
+            File[] fs = d == null ? null : d.listFiles();
+            if (fs != null) for (File f : fs) if (f.isFile() && f.getName().toLowerCase().endsWith(".bin")) hits.add(new Object[]{f.getName(), f});
+            File dl = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "DM32");
+            File[] ds = dl.listFiles();
+            if (ds != null) for (File f : ds) if (f.isFile() && f.getName().toLowerCase().endsWith(".bin")) hits.add(new Object[]{f.getName() + "（下载/DM32）", f});
+            for (Object[] h : hits) {
+                File f = (File) h[1];
+                try {
+                    byte[] head = new byte[8];
+                    java.io.FileInputStream in = new java.io.FileInputStream(f);
+                    int got = in.read(head);
+                    in.close();
+                    if (got != 8 || !"ODMRDAT1".equals(new String(head, 0, 8, java.nio.charset.StandardCharsets.ISO_8859_1))) continue;
+                } catch (Throwable t) {
+                    continue;
+                }
+                final File ff = f;
+                items.add(new MenuItem(String.valueOf(h[0]) + "　" + Firmware.pretty((int) f.length()),
+                        "固件数据镜像 · 点一行就用它", C_GREEN, () -> loadFwData(null, ff)));
+            }
+            if (items.isEmpty()) {
+                // App 自己名下没有能读的数据镜像：浏览器 / 电脑放进「下载」的那份这里读不到（下载目录归系统管），
+                // 别给一个只剩「去选择器」的空面板，直接开系统选择器。
+                runOnUiThread(this::pickFwDataSystem);
+                return;
+            }
+            items.add(new MenuItem("从系统选择器挑…", "所有文件都列出来（.bin 常藏在「其他」里）", C_BLUE, this::pickFwDataSystem));
+            runOnUiThread(() -> menuSheet("选 0.13.x 的固件数据镜像",
+                    "只认头是 ODMRDAT1 的那个 .bin（opendmr_data.bin，约 300 KB）。\n"
+                            + "程序和数据要一起写：缺一个，电台的声码器 / P25 / M17 都不会出声。", items));
+        });
+    }
+
+    void pickFwDataSystem() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/octet-stream", "*/*"});
+        try {
+            startActivityForResult(i, REQ_FWDATA);
+        } catch (Throwable t) {
+            say("这台没有能挑文件的地方（" + em(t) + "）");
+        }
+    }
+
+    /** 系统选择器给的是 content://，真名要从 OpenableColumns 问；问不到再退回路径尾巴。 */
+    String uriName(Uri u) {
+        if (u == null) return "system.bin";
+        try {
+            android.database.Cursor c = getContentResolver().query(u,
+                    new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null);
+            if (c != null) {
+                try {
+                    if (c.moveToFirst()) {
+                        int i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                        if (i >= 0 && c.getString(i) != null && c.getString(i).trim().length() > 0) return c.getString(i);
+                    }
+                } finally {
+                    c.close();
+                }
+            }
+        } catch (Throwable ignored) { }
+        String s = u.getLastPathSegment();
+        return s == null ? "system.bin" : s;
+    }
+
+    void loadFwData(final Uri u, final File f) {
+        bg(() -> {
+            try {
+                byte[] raw;
+                String from;
+                if (u != null) {
+                    java.io.InputStream in = getContentResolver().openInputStream(u);
+                    if (in == null) throw new java.io.IOException("这个位置打不开（系统没给读权限）");
+                    java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+                    byte[] b = new byte[16384];
+                    int n;
+                    while ((n = in.read(b)) > 0) o.write(b, 0, n);
+                    in.close();
+                    raw = o.toByteArray();
+                    from = uriName(u);
+                } else {
+                    raw = readAll(f);
+                    from = f.getName();
+                }
+                fwDataTake(raw, from);
+            } catch (Throwable t) {
+                final String msg = em(t);
+                say("数据镜像读失败：" + msg);
+                runOnUiThread(() -> toastLong("数据镜像读失败：" + msg));
+            }
+        });
+    }
+
     /**
      * 不在更新模式：按 OpenDMR 安装手册的顺序等 ——
      * ① 电台关到底（旋钮关不掉就拔电池）② App 已经在听 ③ 按住 PTT+SK1 开机（绿 LED、黑屏）。
@@ -8927,6 +9450,12 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     }
 
     /** 这个错是不是「线没了」——写不动 / 句柄失效。这种错重开线就能接着等，不该算一次失败。 */
+    /** 线到底插没插：看系统里有没有这根 USB 串口，不看 port 开没开（识别完会主动关串口）。 */
+    boolean cableIn() {
+        try { return !UsbSerialProber.getDefaultProber().findAllDrivers(usb).isEmpty(); }
+        catch (Throwable t) { return false; }
+    }
+
     boolean portDead(FlashError e) {
         String m = e == null ? "" : String.valueOf(e.getMessage());
         return m.contains("写串口") || m.contains("rc=-1");
@@ -8995,7 +9524,14 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             rl.configure();
             say("程序 flash：" + rl.checkId());
             byte[] raw = rawImage();
+            byte[] fd = fwDataImage();
+            if (needsFwData(raw) && fd == null) {
+                throw new FlashError("这版是 0.13.x 双镜像：还差固件数据镜像 opendmr_data.bin，先回刷写页选上再刷");
+            }
+            int dw = fwDataRest(rl, fd);
             int written = rl.writeProgram(raw, 0xC000, 0xC000, 0x100000);
+            dw += fwDataHead(rl, fd);
+            if (fd != null) say("固件数据写完：" + dw + " 个扇区（头扇区最后写，跟上游顺序一致）");
             lastFlash = raw;
             rl.resetChip();
             radioMode = "更新模式";
@@ -9018,6 +9554,17 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             say("片内 ROM 这条路出错：" + why0[0]);
             return false;
         }
+    }
+
+    /** 片内 boot ROM 在这根线上被证明装不进 stub：记住，下次更新模式直接问 0x52，不再白等一圈。 */
+    boolean romHopeless() {
+        return getSharedPreferences("dm32", MODE_PRIVATE).getBoolean("romNoGood", false);
+    }
+
+    void setRomHopeless() {
+        if (romHopeless()) return;
+        getSharedPreferences("dm32", MODE_PRIVATE).edit().putBoolean("romNoGood", true).apply();
+        say("记下来了：这根线不走片内 ROM，下次更新模式直接问 0x52");
     }
 
     void startWaitThenFlash() {
@@ -9056,48 +9603,12 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
                 byte[] stub = assetFile("c7000-stub.bin");
                 String[] why = {"没走到这一步"};
-                String whyBest = null;      // 五轮里信息量最大的一条（「收得到、发不进」优先留下来）
-                final int ROUNDS = 5;
+                String whyBest = null;      // ROM 那条路里信息量最大的一条（「收得到、发不进」优先留下来）
 
-                // ① 慢线四轮：每轮换一种 DTR/RTS 电平，让用户重新上电一次。
-                // ROM 只等 48 毫秒，同一轮里错了就没法补救（它直接启动固件），所以只能一轮一轮换条件试。
-                boolean[][] combos = {{false, false}, {true, false}, {false, true}, {true, true}};
-                if (stub != null && stub.length > 0) {
-                    for (int r = 0; r < combos.length && !cancel; r++) {
-                        final boolean d = combos[r][0], t = combos[r][1];
-                        String combo = "DTR " + (d ? "高" : "低") + " · RTS " + (t ? "高" : "低");
-                        if (r > 0) {
-                            beginWait(r + 1, ROUNDS, "慢线监听（" + combo + "）", "关到底、等 2 秒，再按住 PTT+SK1 开机", 30);
-                            Loader.sleep(2000);
-                            p = reCable("换一轮之前把线重开一次");
-                            if (p == null) break;
-                        } else {
-                            beginWait(1, ROUNDS, "慢线监听（" + combo + "）", "现在按住 PTT+SK1 开机（绿 LED 亮、屏幕全黑松手）", 22);
-                        }
-                        setPins(d, t);
-                        say("第 " + (r + 1) + " 轮：" + combo + "，先只听不发；听到 02 24 00 03 再对齐回一帧，150 ms 补一次");
-                        try {
-                            RomLoader rl = new RomLoader(p, L);
-                            rl.listen(r == 0 ? 22 : 26, true);
-                            say("boot ROM 打招呼了（第 " + (r + 1) + " 轮 · " + combo + "）");
-                            if (romFlash(p, stub, L, why)) return;
-                        } catch (FlashError fe) {
-                            why[0] = fe.getMessage();
-                            if (whyBest == null && why[0].contains("收得到")) whyBest = why[0];
-                            say("第 " + (r + 1) + " 轮没成：" + Loader.brief(why[0]));
-                        }
-                    }
-                }
-                if (cancel || stub == null) {
-                    try { closePort(); } catch (Throwable ignored) { }
-                    ui(() -> { hint.setOnClickListener(null); bar.setVisibility(View.GONE); hint.setText("已停止等待"); });
-                    return;
-                }
-
-                // ② 兜底：有些机器的更新模式认的是厂商 0x52，不是片内 ROM
-                beginWait(5, ROUNDS, "厂商 loader（0x52）", "断干净电 → 按住 PTT+SK1 → 开机（绿 LED、屏幕黑）", 20);
-                say("最后一轮：试厂商 loader 的 0x52（DM-32UV 一般不认这条，只等 20 秒）");
-                p = reCable("等 loader 之前再重开一次线");
+                // ① 先问厂商 loader（0x52）：真机上只要进了更新模式 0.3 秒就通。
+                //    片内 boot ROM 那条路要试四轮、约 100 秒，而且这台答不上 —— 顺序反过来，先走便宜的。
+                beginWait(1, 2, "厂商 loader（0x52）", "断干净电 → 按住 PTT+SK1 → 开机（绿 LED、屏幕黑）", 20);
+                p = cable();
                 boolean ok = false;
                 if (p != null) {
                     try {
@@ -9105,12 +9616,13 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                         ok = true;
                         say("0x52 握手成功（这台认厂商 loader）");
                     } catch (FlashError e) {
-                        if (portDead(e)) {
-                            p = reCable("问 loader 时线掉了");
-                        }
-                        if (p != null) {
+                        why[0] = e.getMessage();
+                        say("0x52 现在没回：" + Loader.brief(why[0]));
+                        if (portDead(e)) p = reCable("问 loader 时线掉了");
+                        if (p != null && !cancel) {
+                            say("现在开始等：断干净电 → 按住 PTT+SK1 → 开机（绿 LED 亮、屏幕黑），接上就自己写");
                             try {
-                                new Loader(p, Loader.DM32, quiet(), sigs()).handshakeWaiting(20);
+                                new Loader(p, Loader.DM32, quiet(), sigs()).handshakeWaiting(25);
                                 ok = true;
                                 say("0x52 握手成功");
                             } catch (FlashError e2) {
@@ -9120,23 +9632,67 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                         }
                     }
                 }
-                if (!ok) {
-                    final String m = cancel ? "已停止等待"
-                            : (whyBest != null
+                if (ok) {
+                    radioMode = "更新模式";
+                    radioDetail = "更新模式（loader 已握手）";
+                    ui(() -> { hint.setOnClickListener(null); hint.setText("电台已在更新模式，开始写入……"); refreshStatus(); });
+                    flashWork();
+                    return;
+                }
+                if (cancel) {
+                    try { closePort(); } catch (Throwable ignored) { }
+                    ui(() -> { hint.setOnClickListener(null); bar.setVisibility(View.GONE); hint.setText("已停止等待"); });
+                    return;
+                }
+
+                // ② 0x52 不通，才试片内 boot ROM。这根线以前被证明「招呼听得到、stub 装不进去」就直接跳过，
+                //    不再让人按四次 PTT+SK1 白等 100 秒（2026-12-28 真机日志：四轮 103 秒，最后仍回 0x52）。
+                if (romHopeless()) {
+                    say("这根线以前试过片内 ROM：招呼听得到、stub 装不进去 —— 这次直接跳过（省下约 100 秒）");
+                } else if (stub != null && stub.length > 0) {
+                    boolean[][] combos = {{true, true}, {true, false}, {false, true}, {false, false}};
+                    for (int r = 0; r < combos.length && !cancel; r++) {
+                        final boolean d = combos[r][0], t = combos[r][1];
+                        String combo = "DTR " + (d ? "高" : "低") + " · RTS " + (t ? "高" : "低");
+                        if (r > 0) {
+                            beginWait(r + 2, 5, "片内 ROM（" + combo + "）", "关到底、等 2 秒，再按住 PTT+SK1 开机", 16);
+                            Loader.sleep(1500);
+                            p = reCable("换一轮之前把线重开一次");
+                            if (p == null) break;
+                        } else {
+                            beginWait(2, 5, "片内 ROM（" + combo + "）", "现在按住 PTT+SK1 开机（绿 LED 亮、屏幕全黑松手）", 14);
+                        }
+                        setPins(d, t);
+                        say("第 " + (r + 1) + " 轮：" + combo + "，先只听不发；听到 02 24 00 03 再对齐回一帧，150 ms 补一次");
+                        try {
+                            RomLoader rl = new RomLoader(p, L);
+                            rl.listen(r == 0 ? 14 : 16, true);
+                            say("boot ROM 打招呼了（第 " + (r + 1) + " 轮 · " + combo + "）");
+                            if (romFlash(p, stub, L, why)) return;
+                        } catch (FlashError fe) {
+                            why[0] = fe.getMessage();
+                            if (whyBest == null && why[0].contains("收得到")) whyBest = why[0];
+                            // 招呼听到了、stub 第 0 块又不确认：这根线走不通这条道，记住它
+                            if (why[0].contains("没被确认") || why[0].contains("stub")) setRomHopeless();
+                            say("第 " + (r + 1) + " 轮没成：" + Loader.brief(why[0]));
+                        }
+                    }
+                }
+
+                if (!cancel) {
+                    final String m = whyBest != null
                             ? "没接上，但原因很明确：\n片内 ROM 每次都打了招呼（线上收得到），"
                             + "我们的应答它一条都没收下——收得到、发不进。\n"
                             + "先换一根写频线（FTDI / CP210x / PL2303 比 CH340 稳），或换个 USB 口；"
                             + "\n顺序也对一遍：点刷入之前电台要关着，看到「正在听」再开机。"
                             : "没接上。\n最要紧的一条：点刷入之前电台必须是关着的，"
-                            + "点完之后、看到「正在听」再把电台开起来。\n" + Loader.brief(why[0]));
+                            + "点完之后、看到「正在听」再把电台开起来。\n" + Loader.brief(why[0]);
                     try { closePort(); } catch (Throwable ignored) { }
                     ui(() -> { hint.setOnClickListener(null); bar.setVisibility(View.GONE); hint.setText(m); refreshStatus(); });
                     return;
                 }
-                radioMode = "更新模式";
-                radioDetail = "更新模式（loader 已握手）";
-                ui(() -> { hint.setOnClickListener(null); hint.setText("电台已在更新模式，开始写入……"); refreshStatus(); });
-                flashWork();
+                try { closePort(); } catch (Throwable ignored) { }
+                ui(() -> { hint.setOnClickListener(null); bar.setVisibility(View.GONE); hint.setText("已停止等待"); });
             } catch (Throwable t) {
                 final String m = String.valueOf(t.getMessage());
                 say("等待中出错：" + m);
@@ -9169,7 +9725,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     bar.setProgress(0);
                     hint.setText("① 电台关机　② 按住 PTT+SK1　③ 开机（绿 LED、屏幕黑）· 点这行可以停");
                 });
-                hint.setOnClickListener(v -> { cancel = true; say("已点停止等待"); });
+                ui(() -> hint.setOnClickListener(v -> { cancel = true; say("已点停止等待"); }));
                 try {
                     try {
                         new Loader(p, Loader.DM32, quiet(), sigs()).handshakeWaiting(150);
@@ -9210,6 +9766,10 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             Object[] uw = Firmware.unwrap(data, Loader.DM32);
             byte[] raw = (byte[]) uw[0];
             say("镜像 " + raw.length + " 字节（" + uw[1] + "），sha256 " + Firmware.sha256(raw).substring(0, 16) + "……");
+            if (needsFwDataCached(raw) && fwData != null) {
+                say("注意：更新模式这条只写程序区，数据区 0x200000 写不进去（要走在线升级那条）。"
+                        + "刷完如果没声，插上线让电台正常开机重刷一次。");
+            }
             Port p = cable();
             if (p == null) {
                 ui(() -> { bar.setVisibility(View.GONE); hint.setText("线没通：写频线插到底、电台开机再试"); });
@@ -9237,6 +9797,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             radioDetail = "更新模式（刚写完，还没关机重开）";
             hint.post(() -> hint.setText("写完了：把电台关机再开一次（旋钮拧到底关，再开）就进新固件。"));
             say("结束。更新模式写完后电台不会自己重启：旋钮拧到底关机、再开机，然后回首页点「重读一次固件」看版本。");
+            flashEndAt = System.currentTimeMillis();      // 2.33.7：刷完不再自动识别，等用户自己点
             ui(this::refreshStatus);
         } catch (FlashError e) {
             say("失败：" + e.getMessage());
@@ -9368,12 +9929,20 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 if (!write) {
                     say("只搬了内存程序、认了 flash 和片选：一个扇区都没写。");
                     rl.resetChip();
-                    final String msg = "boot ROM 通了：stub v" + rl.version() + "，flash " + id + "，没写任何东西";
+                    getSharedPreferences("dm32", MODE_PRIVATE).edit().putBoolean("romNoGood", false).apply();
+                final String msg = "boot ROM 通了：stub v" + rl.version() + "，flash " + id + "，没写任何东西";
                     ui(() -> { bar.setVisibility(View.GONE); hint.setText(msg); });
                     return;
                 }
+                byte[] fd = fwDataImage();
+                if (needsFwData(raw) && fd == null) {
+                    throw new FlashError("这版是 0.13.x 双镜像：还差固件数据镜像 opendmr_data.bin，先回刷写页选上再刷");
+                }
+                int dw = fwDataRest(rl, fd);
                 int written = rl.writeProgram(raw, 0xC000, 0xC000, 0x100000);
-                say("写完：" + written + " 个扇区是新写的，整段回读一致");
+                dw += fwDataHead(rl, fd);
+                say("写完：" + written + " 个扇区是新写的，整段回读一致"
+                        + (fd == null ? "" : "；固件数据另写 " + dw + " 个扇区（头扇区最后写）"));
                 lastFlash = raw;
                 rl.resetChip();
                 ui(() -> {
@@ -9431,10 +10000,25 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         flashLockOn("在线升级 · 刷入固件");
         bgLine("读写电台", () -> {
             boolean quiet = false;
+            final boolean[] flashed = {false};
             try {
                 byte[] data = picked != null ? picked : Firmware.loadAsset(this, Firmware.byId(selFw));
                 Object[] uw = Firmware.unwrap(data, Loader.DM32);
                 byte[] raw = (byte[]) uw[0];
+                byte[] fwfd = null;
+                if (needsFwData(raw)) {
+                    // 2.34：数据区 0x200000 走同一个在线通道写（地址打 DATA_FLAG），跟上游 fw_update.py 一致。
+                    // 没选数据镜像就别说「能刷」——程序新、数据旧一样会没声码器。
+                    if (fwData == null) {
+                        throw new FlashError("这版是 0.13.x 双镜像（程序 + opendmr_data.bin），数据镜像还没选。"
+                                + "回刷写页点数据镜像那一行的「选」，挑同一版的 _data.bin 再刷。");
+                    }
+                    String dw = fwDataWhy(fwData);
+                    if (dw != null) throw new FlashError("数据镜像用不了：" + dw);
+                    fwfd = fwDataImage();
+                    say("数据镜像 " + fwDataName + "（" + Firmware.pretty(fwfd.length) + "，build "
+                            + fwBuildText(fwData) + "）一起写：数据区 → 程序区 → 数据头最后");
+                }
                 byte[] upd = updaterBin();
                 boolean marked = SerialUpdate.hasMarker(raw);
                 if (!marked) say("这个镜像自己没带在线升级 loader，借电台现在跑的那份固件自带的写入器来写（扇区级回读校验照做）");
@@ -9464,7 +10048,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     if (sp != null) sp.setParameters(b, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE);
                 };
                 Loader.sleep(300);
-                new SerialUpdate(p, bset, cb).update(raw, upd, false);
+                new SerialUpdate(p, bset, cb).update(raw, upd, false, fwfd);
                 lastFlash = raw;
                 rememberFlashed(raw, picked != null ? "" : selFw);
                 radioMode = null;                 // 刷完是新固件，重新认一遍
@@ -9475,9 +10059,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     bar.setVisibility(View.GONE);
                     hint.setText("刷完了，电台正在重启……");
                 });
-                say("结束。等它重启完，这里会自动重新识别一次（约 10 秒）。");
-                Loader.sleep(9000);
-                autoIdentify();
+                say(fwfd == null ? "结束。等它重启完，这里会自动重新识别一次（约 10 秒）。"
+                        : "程序 + 固件数据都写完，等它重启完，这里会自动重新识别一次（约 10 秒）。");
+                flashed[0] = true;
             } catch (FlashError e) {
                 if (!cancel) {
                     say("在线升级没通：" + Loader.brief(e.getMessage()));
@@ -9506,6 +10090,21 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 if (quiet && port instanceof TracePort) ((TracePort) port).quietSectors = false;
                 flashBusy = false; flashLockOff();
                 ui(() -> getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
+                if (flashed[0]) {
+                    // 2.34.2：这条线此刻还攥在本线程手里，就地识别一律被「线上正忙」挡掉（真机踩到：
+                    // 页面停在「刷完了，电台正在重启……」不动）。等收音机重启完，另起一条线程再发。
+                    new Thread(() -> {
+                        Loader.sleep(9000);
+                        runOnUiThread(MainActivity.this::autoIdentify);
+                        // 2.34.3：识别完把顶部那句「正在重启……」收个尾，别一直挂着让人以为还没完
+                        Loader.sleep(6000);
+                        runOnUiThread(() -> {
+                            hint.setText(radioMode == null
+                                    ? "刷完了 · 这次没识别上，点 ② 再认一次"
+                                    : "刷完了 · 已重新识别：" + radioMode.replace("运行固件 · ", ""));
+                        });
+                    }, "post-flash-identify").start();
+                }
             }
         });
     }
@@ -12637,6 +13236,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     static final int REQ_BK_DIR = 4242;
     static final int REQ_TIDY_DIR = 4243;   // 2.20.70：整理 下载/DM32 根上的旧文件，让用户指一次文件夹
+    static final int REQ_FWDATA = 1010;     // 0.13.x 双镜像：挑固件数据镜像 opendmr_data.bin
 
     void pickBackupDir() {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
@@ -20356,8 +20956,17 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     /** 没有可用串口时不要再闷着不动：说一句、弹一下，用户才知道是线的问题。 */
     void noCable() {
-        say("还没插写频线（或者系统没认出来）：插上再点一次。");
-        runOnUiThread(() -> toastLong("还没插写频线，插上再来"));
+        if ("permission".equals(cableWhy)) {
+            say("系统会弹个窗问是否允许访问这根写频线 —— 点「允许」就自动接着认，不用再点一次。");
+            runOnUiThread(() -> toastLong("点「允许」就接着认"));
+        } else if ("none".equals(cableWhy)) {
+            say("没找到写频线：插到底、换根线再点一次。");
+            runOnUiThread(() -> toastLong("没找到写频线，插到底再来"));
+        } else {
+            say("还没插写频线（或者系统没认出来）：插上再点一次。");
+            runOnUiThread(() -> toastLong("还没插写频线，插上再来"));
+        }
+        cableWhy = "";
     }
 
     /**
