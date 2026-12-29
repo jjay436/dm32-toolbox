@@ -70,6 +70,8 @@ public final class Remote {
         public final List<Item> items = new ArrayList<>();
         /** 有几家的条目是刚从在线清单现拉的（界面拿来说「在线拿到最新」）。 */
         public int live;
+        /** 这一轮没拉到在线清单的家族名（界面拿来说「N 家连不上，这几家先用内置版本」）。 */
+        public final List<String> failed = new ArrayList<>();
     }
 
     public interface Progress {
@@ -401,6 +403,7 @@ public final class Remote {
      */
     public static int resolve(Manifest m, Progress cb) {
         int n = 0;
+        m.failed.clear();
         List<Item> out = new ArrayList<>();
         // OpenDMR 只有 GitHub Releases、WaveX 只有一张发布页，两家都没有 JSON 清单。
         // 先各抓一次，把整份版本列表生成出来；抓不到就保留清单里写死的那几条。
@@ -412,11 +415,17 @@ public final class Remote {
         List<Item> odLive = null, wxLive = null;
         if (odSeed != null) {
             try { odLive = fromOpendmr(odSeed); }
-            catch (Exception e) { if (cb != null) cb.at(0, -1, I18n.t("s0912","OpenDMR：GitHub 连不上，这次用内置那份（换网络后点「重新联网取一次」拉最新）")); }
+            catch (Exception e) {
+                m.failed.add("OpenDMR");
+                if (cb != null) cb.at(0, -1, I18n.t("s0912","OpenDMR：GitHub 连不上，这次用内置那份（换网络后点「重新联网取一次」拉最新）"));
+            }
         }
         if (wxSeed != null) {
             try { wxLive = fromWavex(wxSeed); }
-            catch (Exception e) { if (cb != null) cb.at(0, -1, I18n.t("s0913","WaveX：GitHub 连不上，这次用内置那份（换网络后点「重新联网取一次」拉最新）")); }
+            catch (Exception e) {
+                m.failed.add("WaveX");
+                if (cb != null) cb.at(0, -1, I18n.t("s0913","WaveX：GitHub 连不上，这次用内置那份（换网络后点「重新联网取一次」拉最新）"));
+            }
         }
         boolean odTaken = false, wxTaken = false;
         for (Item it : m.items) {
@@ -443,8 +452,11 @@ public final class Remote {
                     }
                 }
             }
-            if (got == null && last != null && cb != null) {
-                cb.at(0, -1, it.name + I18n.t("s0914"," 在线清单没拉到（") + last.getMessage() + I18n.t("s0915","），先用内置那份"));
+            if (got == null) {
+                m.failed.add(it.name);
+                if (last != null && cb != null) {
+                    cb.at(0, -1, it.name + I18n.t("s0914"," 在线清单没拉到（") + last.getMessage() + I18n.t("s0915","），先用内置那份"));
+                }
             }
             if (got != null && !got.isEmpty()) {
                 out.addAll(got);
@@ -460,6 +472,13 @@ public final class Remote {
         m.items.clear();
         m.items.addAll(out);
         m.live = n;
+        // 同一家有好几条版本条目时会重复记名字，界面只要「哪几家连不上」，去个重
+        List<String> uniq = new ArrayList<>();
+        for (String s : m.failed) {
+            if (!uniq.contains(s)) uniq.add(s);
+        }
+        m.failed.clear();
+        m.failed.addAll(uniq);
         return n;
     }
 

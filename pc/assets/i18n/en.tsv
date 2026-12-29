@@ -1338,3 +1338,26 @@ s1526	Point WeChat / Alipay Scan at the screen; to keep it, save the image and p
 s1527	Save as image
 s1528	Close
 s1529	This build ships without the tip image
+s1530	Manifest not loaded yet
+s1531	Built-in list · click Check latest versions online (top right) to pull the newest
+s1532	Online latest
+s1533	vendors · all reachable
+s1534	vendors · unreachable
+s1535	vendors (
+s1536	) · these keep the built-in versions for now
+s1537	Fetch TLE online
+s1538	Source
+s1539	Only imported .tle
+s1540	Source is set to Only imported .tle, so nothing is fetched; change it back in Source to go online
+s1541	Fetching TLE online…
+s1542	Could not fetch TLE; the previous set is kept as is
+s1543	CelesTrak amateur (default, three sources in turn)
+s1544	AMSAT nasabare first, CelesTrak fallback
+s1545	Custom URL
+s1546	Only imported .tle (offline)
+s1547	TLE source
+s1548	TLE source →
+s1549	Click this row to fetch; the picks you made last time are kept
+s1550	Needs a full URL starting with https://
+s1551	Got
+s1552	TLE records; previous picks kept

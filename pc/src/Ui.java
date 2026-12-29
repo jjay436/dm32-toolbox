@@ -53,6 +53,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
+import java.util.prefs.Preferences;
 import java.awt.Frame;
 import java.awt.Image;
 import java.io.InputStream;
@@ -75,6 +76,8 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollBar;
 import javax.swing.JScrollPane;
+import javax.swing.JRadioButton;
+import javax.swing.ButtonGroup;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.Scrollable;
@@ -109,7 +112,7 @@ class Ui {
     static final int LIST_W = 328;
 
     /** 版本号只写这一处；关于卡、侧栏副标题、侧栏底都读它。 */
-    static final String VER = "0.29.0";
+    static final String VER = "0.30.0";
 
     // ================= 0.27：点一行只重画右栏，不再整页重建 =================
     // 以前 pick() → refresh() → Ui.build() 重建整棵树（信道页 543 个控件、约 96 ms），
@@ -2138,6 +2141,9 @@ class Ui {
 
         // ③ 星历与工具：一行一个入口，不再一堆按钮挤在一张卡里
         JPanel tools = Ui.cardPill(I18n.t("s1517","星历与工具"), null, null);
+        // 0.30：第一行就是在网取星历——点整行联网取一次，点右边「换源」换来源（和手机 2.34.4 同一套）
+        tools.add(Ui.satFetchRow());
+        tools.add(Box.createVerticalStrut(6));
         tools.add(Ui.rowBtn(I18n.t("s0252","导入 .tle 文件"), I18n.t("s1518","本地文件 · 逐颗问频率"), null, () -> Ui.pickTleFile()));
         tools.add(Box.createVerticalStrut(6));
         tools.add(Ui.rowBtn(I18n.t("s0253","粘贴 TLE 文本"), I18n.t("s1519","三行一组，可以多组"), null, () -> Ui.pasteTle()));
@@ -2352,6 +2358,277 @@ class Ui {
         Ui.loadTle(jTextArea.getText());
     }
 
+    // ---------- 0.30：在线拉取星历 + 换源（和手机 2.34.4 同一套口径，设置与勾选都落盘） ----------
+    static Preferences satPref() {
+        return Preferences.userNodeForPackage(Ui.class);
+    }
+
+    /** 0=默认三源轮流 1=AMSAT 优先 2=只用自定义网址（不回退别家） 3=不联网。 */
+    static int satSrcKind() {
+        try {
+            return satPref().getInt("satSrcKind", 0);
+        } catch (Throwable throwable) {
+            return 0;
+        }
+    }
+
+    static String satSrcUrl() {
+        try {
+            String string = satPref().get("satSrcUrl", "");
+            return string == null ? "" : string;
+        } catch (Throwable throwable) {
+            return "";
+        }
+    }
+
+    static void satSrcSet(int n, String string) {
+        try {
+            satPref().putInt("satSrcKind", n);
+            satPref().put("satSrcUrl", string == null ? "" : string);
+        } catch (Throwable throwable) {
+            // 存不进去也不影响这次用
+        }
+    }
+
+    /** 行里显示的那几个字：来源简称。 */
+    static String satSrcShort() {
+        switch (Ui.satSrcKind()) {
+            case 1: return "AMSAT nasabare";
+            case 3: return I18n.t("s1539","只用导入的 .tle");
+            case 2: {
+                String string = Ui.satSrcUrl();
+                if (string.isEmpty()) return I18n.t("s1545","自定义网址");
+                try {
+                    String string2 = new URI(string).getHost();
+                    return string2 == null ? string : string2;
+                } catch (Throwable throwable) {
+                    return string;
+                }
+            }
+            default: return "CelesTrak amateur";
+        }
+    }
+
+    static String satSrcLine() {
+        return I18n.t("s1547","星历来源") + "：" + Ui.satSrcShort() + "\n"
+                + I18n.t("s1549","点这一行联网取一次，取到的按上次勾选留着");
+    }
+
+    /** 「在线拉取星历」这一行：点整行联网取一次，右边「换源」胶囊换来源。 */
+    static JPanel satFetchRow() {
+        RoundPanel rp = new RoundPanel(Theme.inner(), 10);
+        rp.setLayout(new BorderLayout(10, 0));
+        rp.setBorder(new EmptyBorder(10, 12, 10, 12));
+        JPanel txt = new JPanel();
+        txt.setOpaque(false);
+        txt.setLayout(new BoxLayout(txt, 1));
+        JLabel t = new JLabel(I18n.t("s1537","在线拉取星历"));
+        t.setFont(F.of(0, 13));
+        t.setForeground(Theme.txt());
+        t.setAlignmentX(0.0f);
+        txt.add(t);
+        for (String line : Ui.satSrcLine().split("\n")) {
+            JLabel s = new JLabel(line);
+            s.setFont(F.of(0, 11));
+            s.setForeground(Theme.sub2());
+            s.setAlignmentX(0.0f);
+            txt.add(Box.createVerticalStrut(2));
+            txt.add(s);
+        }
+        rp.add(txt, BorderLayout.CENTER);
+        RoundPanel pill = new RoundPanel(Theme.card(), 12);
+        pill.setLayout(new BorderLayout());
+        pill.setBorder(new EmptyBorder(4, 10, 4, 10));
+        JLabel pl = new JLabel(I18n.t("s1538","换源"));
+        pl.setFont(F.of(1, 12));
+        pl.setForeground(Theme.acc());
+        pill.add(pl, BorderLayout.CENTER);
+        pill.setCursor(new Cursor(12));
+        pill.addMouseListener(new MouseAdapter(){
+
+            @Override
+            public void mouseClicked(MouseEvent mouseEvent) {
+                Ui.satSrcPick();
+            }
+        });
+        rp.add(pill, BorderLayout.EAST);
+        rp.setAlignmentX(0.0f);
+        rp.setMaximumSize(new Dimension(Integer.MAX_VALUE, 86));
+        rp.setPreferredSize(new Dimension(100, 86));
+        rp.setCursor(new Cursor(12));
+        rp.addMouseListener(new MouseAdapter(){
+
+            @Override
+            public void mouseClicked(MouseEvent mouseEvent) {
+                Ui.satFetchOnline();
+            }
+        });
+        return rp;
+    }
+
+    static volatile boolean satNetBusy = false;
+
+    static void satFetchOnline() {
+        int n = Ui.satSrcKind();
+        if (n == 3) {
+            Ser.log(I18n.t("s1540","来源设成「只用导入的 .tle」，这次不联网；要联网就去「换源」改回来"));
+            Ui.alert(I18n.t("s1540","来源设成「只用导入的 .tle」，这次不联网；要联网就去「换源」改回来"));
+            return;
+        }
+        if (Ui.satNetBusy) {
+            return;
+        }
+        Ui.satNetBusy = true;
+        Ser.log(I18n.t("s1541","正在联网取星历…"));
+        new Thread(() -> {
+            ArrayList<String> arrayList = new ArrayList<String>();
+            String cel = "https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=tle";
+            String ams = "https://www.amsat.org/tle/current/nasabare.txt";
+            if (n == 2) {
+                String string = Ui.satSrcUrl();
+                if (!string.isEmpty()) arrayList.add(string);
+            } else if (n == 1) {
+                arrayList.add(ams);
+                arrayList.add(cel);
+            } else {
+                arrayList.add(cel);
+                arrayList.add(ams);
+            }
+            List<Satellite.Record> got = null;
+            String err = "";
+            for (String url : arrayList) {
+                try {
+                    String text = Remote.fetchText(url, 12000, 25000);
+                    List<Satellite.Record> list = Satellite.parseTle(text);
+                    if (!list.isEmpty()) {
+                        got = list;
+                        Ser.log("✔ " + url + " · " + list.size() + I18n.t("s0454"," 颗"));
+                        break;
+                    }
+                    err = I18n.t("s0268","没解析出 TLE。要标准三行一组：名称 / 1 行 / 2 行。");
+                } catch (Throwable throwable) {
+                    err = String.valueOf(throwable.getMessage());
+                    Ser.log("✘ " + url + " · " + err);
+                }
+            }
+            final List<Satellite.Record> done = got;
+            final String lastErr = err;
+            SwingUtilities.invokeLater(() -> {
+                Ui.satNetBusy = false;
+                if (done == null) {
+                    Ser.log(I18n.t("s1542","网络没取到星历，上次那份留着不动"));
+                    Ui.alert(I18n.t("s1542","网络没取到星历，上次那份留着不动") + "\n" + (lastErr == null ? "" : lastErr));
+                    return;
+                }
+                Ui.adoptTle(done);
+            });
+        }, "dm32-tle").start();
+    }
+
+    /** 联网取回来的星历接上：勾选按「上次勾的」恢复，找不到的新列表才补勾。 */
+    static void adoptTle(List<Satellite.Record> list) {
+        Set<Integer> keep = new HashSet<Integer>(Ui.satPickLoad());
+        if (keep.isEmpty()) keep = new HashSet<Integer>(Ui.satSel);
+        satTle = list;
+        satSel.clear();
+        for (Satellite.Record record : list) {
+            int k = Ui.keyOf(record);
+            if (keep.contains(k)) satSel.add(k);
+        }
+        if (satSel.isEmpty()) {
+            for (Satellite.Record record : list) {
+                satSel.add(Ui.keyOf(record));
+            }
+        }
+        Ui.satPickSave();
+        Ser.log(I18n.t("s1551","取到") + " " + list.size() + " " + I18n.t("s1552","颗星历，勾选按上次的留着"));
+        Ui.refresh();
+    }
+
+    /** 勾过的按 key 存一串（| 分隔），关机不丢。 */
+    static Set<Integer> satPickLoad() {
+        HashSet<Integer> hashSet = new HashSet<Integer>();
+        try {
+            String string = Ui.satPref().get("satSel", "");
+            if (string != null && !string.isEmpty()) {
+                for (String s : string.split("\\|")) {
+                    try {
+                        hashSet.add(Integer.valueOf(s));
+                    } catch (Throwable throwable) {
+                        // 坏值跳过
+                    }
+                }
+            }
+        } catch (Throwable throwable) {
+            // 读不到就当没记过
+        }
+        return hashSet;
+    }
+
+    static void satPickSave() {
+        try {
+            StringBuilder b = new StringBuilder();
+            for (Integer k : satSel) {
+                if (b.length() > 0) b.append('|');
+                b.append(k);
+            }
+            Ui.satPref().put("satSel", b.toString());
+        } catch (Throwable throwable) {
+            // 存不进去不影响这次
+        }
+    }
+
+    /** 换源：四项单选 + 自定义网址，确定后存盘；自定义网址必须是 https:// 开头。 */
+    static void satSrcPick() {
+        final JRadioButton r0 = new JRadioButton(I18n.t("s1543","CelesTrak amateur（默认，三源轮流）"));
+        final JRadioButton r1 = new JRadioButton(I18n.t("s1544","AMSAT nasabare 优先，CelesTrak 兜底"));
+        final JRadioButton r2 = new JRadioButton(I18n.t("s1545","自定义网址"));
+        final JRadioButton r3 = new JRadioButton(I18n.t("s1546","只用导入的 .tle（不联网）"));
+        ButtonGroup group = new ButtonGroup();
+        for (JRadioButton rb : new JRadioButton[]{r0, r1, r2, r3}) {
+            rb.setOpaque(false);
+            rb.setFont(F.of(0, 12));
+            rb.setForeground(Theme.txt());
+            group.add(rb);
+        }
+        int kind = Ui.satSrcKind();
+        (kind == 1 ? r1 : kind == 2 ? r2 : kind == 3 ? r3 : r0).setSelected(true);
+        final JTextField tf = new JTextField(Ui.satSrcUrl());
+        tf.setFont(F.of(0, 12));
+        tf.setMaximumSize(new Dimension(Integer.MAX_VALUE, 28));
+        tf.setPreferredSize(new Dimension(360, 28));
+        JLabel tip = new JLabel(I18n.t("s1550","要以 https:// 开头的完整地址"));
+        tip.setFont(F.of(0, 11));
+        tip.setForeground(Theme.sub2());
+        tip.setAlignmentX(0.0f);
+        JPanel box = new JPanel();
+        box.setOpaque(false);
+        box.setLayout(new BoxLayout(box, 1));
+        box.add(r0);
+        box.add(Box.createVerticalStrut(2));
+        box.add(r1);
+        box.add(Box.createVerticalStrut(2));
+        box.add(r2);
+        box.add(Box.createVerticalStrut(4));
+        box.add(tf);
+        box.add(tip);
+        box.add(Box.createVerticalStrut(6));
+        box.add(r3);
+        int n = JOptionPane.showConfirmDialog(App.INST, box, I18n.t("s1547","星历来源"), 2);
+        if (n != 0) {
+            return;
+        }
+        String url = tf.getText().trim();
+        int picked = r1.isSelected() ? 1 : r2.isSelected() ? 2 : r3.isSelected() ? 3 : 0;
+        if (picked == 2 && (!url.startsWith("https://") || url.length() < 12)) {
+            Ui.alert(I18n.t("s1550","要以 https:// 开头的完整地址"));
+            return;
+        }
+        Ui.satSrcSet(picked, url);
+        Ser.log(I18n.t("s1548","星历来源 →") + " " + Ui.satSrcShort());
+        Ui.refresh();
+    }
+
     static void loadTle(String string) {
         try {
             List<Satellite.Record> list = Satellite.parseTle(string);
@@ -2364,6 +2641,7 @@ class Ui {
             for (Satellite.Record record : list) {
                 satSel.add(Ui.keyOf(record));
             }
+            Ui.satPickSave();
             Ser.log(I18n.t("s0484","解析出 ") + list.size() + I18n.t("s0485"," 颗 TLE，默认全勾上"));
             Ui.refresh();
         }
@@ -2659,6 +2937,38 @@ class Ui {
         return wrapFw;
     }
 
+    /** 0.30：固件清单状态一行 —— 在线拿到几家、哪几家连不上（连不上就继续用内置版本，界面不空白）。 */
+    static JComponent fwStatusLine() {
+        String text;
+        Color color = Theme.sub2();
+        if (Fw.man == null) {
+            text = I18n.t("s1530","清单还没读进来");
+        } else if (Fw.man.live <= 0) {
+            text = I18n.t("s1531","内置清单 · 点右上「联网查各家最新版本号」拉最新版本");
+        } else if (Fw.man.failed.isEmpty()) {
+            text = I18n.t("s1532","在线最新") + " " + Fw.man.live + " " + I18n.t("s1533","家 · 全部连上");
+            color = Theme.ok();
+        } else {
+            StringBuilder b = new StringBuilder();
+            b.append(I18n.t("s1532","在线最新")).append(' ').append(Fw.man.live).append(' ')
+                    .append(I18n.t("s1534","家 · 连不上")).append(' ').append(Fw.man.failed.size()).append(' ')
+                    .append(I18n.t("s1535","家（"));
+            for (int i = 0; i < Fw.man.failed.size(); i++) {
+                if (i > 0) b.append(" / ");
+                b.append(Fw.man.failed.get(i));
+            }
+            b.append(I18n.t("s1536","）· 这几家先用内置版本"));
+            text = b.toString();
+            color = Theme.acc();
+        }
+        JLabel label = new JLabel(text);
+        label.setFont(F.of(0, 11));
+        label.setForeground(color);
+        label.setAlignmentX(0.0f);
+        label.setBorder(new EmptyBorder(0, 2, 0, 0));
+        return label;
+    }
+
     static JComponent firmwarePage() {
         Fw.load();
         JPanel jPanel = Ui.column();
@@ -2677,6 +2987,9 @@ class Ui {
         top.add(Ui.pageHead(I18n.t("s0169","固件"), headRight));
         top.add(Box.createVerticalStrut(10));
         top.add(Ui.fwTabs("firmware"));
+        // 0.30：点右上「联网查各家最新版本号」之后这里会说人话——在线拿到几家、哪几家连不上（连不上的保留内置版本）
+        top.add(Box.createVerticalStrut(8));
+        top.add(Ui.fwStatusLine());
         wrapFw.add(top, BorderLayout.NORTH);
         JPanel jPanel3 = Ui.listCol();
         Ui.addToCol(jPanel, jPanel3);
@@ -3972,6 +4285,8 @@ class Ui {
         } else {
             satSel.remove(Ui.keyOf(record));
         }
+        // 0.30：勾一下就存一次，重启还记着
+        Ui.satPickSave();
     }
 
     static {
