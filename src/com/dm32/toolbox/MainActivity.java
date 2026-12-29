@@ -1079,6 +1079,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
         final PageScroll sv = new PageScroll(this);
         pageScroll = sv;
+        sv.host = this;                   // 2.34.4：下拉刷新要回调宿主（挑固件那层才生效）
         // fillViewport：内容比一屏短时把正文拉到一屏高，首页四个方块才能按剩余高度拉伸（不留空白）；
         // 内容比一屏长的页面照旧滚动，不受影响。
         sv.setFillViewport(true);
@@ -1229,6 +1230,30 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             wrap.addView(logOverlay, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
+        // 2.34.4：下拉刷新的浮条（默认不占位）。它是成员，转屏重画时先摘下来再挂。
+        if (pullTip == null) {
+            pullTip = new TextView(this);
+            pullTip.setTextSize(12);
+            pullTip.setGravity(android.view.Gravity.CENTER);
+            pullTip.setPadding(dp(14), dp(7), dp(14), dp(7));
+            android.graphics.drawable.GradientDrawable pg =
+                    new android.graphics.drawable.GradientDrawable();
+            pg.setColor(Theme.card());
+            pg.setCornerRadius(dp(16));
+            pg.setStroke(dp(1), Theme.sep());
+            pullTip.setBackground(pg);
+            if (android.os.Build.VERSION.SDK_INT >= 21) pullTip.setElevation(dp(3));
+        }
+        pullTip.setVisibility(View.GONE);
+        if (pullTip.getParent() instanceof ViewGroup)
+            ((ViewGroup) pullTip.getParent()).removeView(pullTip);
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.gravity = android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL;
+        plp.topMargin = dp(l ? 10 : 64);   // 竖屏让开标题栏；横屏标题栏矮，贴上去就够
+        wrap.addView(pullTip, plp);
+        pullOn = false;                   // 每回重建都从「不许下拉」起，tabFwPicker 自己会打开
+        pullBusy = false;
         lock = buildLock();
         if (lock.getParent() instanceof ViewGroup)
             ((ViewGroup) lock.getParent()).removeView(lock);
@@ -1347,6 +1372,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     /** 换页并记住「从哪一页来的」：页头的「\u2039 Xxx」和返回键都按这个回去。 */
     void showTabFrom(int i, int from) {
         picking = false;
+        pullOn = false;                   // 2.34.4：离开挑固件那层就关掉下拉，其它页不许刷
         rfScreen = false;
         zhScreen = false;
         subBack = false;
@@ -5530,6 +5556,56 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     boolean manifestToastWanted;      // 用户自己点了「刷新清单」才弹结果，进页面自动拉的别弹
     long fwPullOkAt;                  // 上次真的把在线版本号取回来的时刻：自动联网的硬闸
 
+    // 2.34.4：挑固件那层两个「马上重取」入口——A 整页下拉，B 清单那行右侧的「↻ 重取」。
+    // 两处都走 pullFire()：只有它会先把 90 秒硬闸清零。以前用户刷不出来再点一次，
+    // 其实是被那道闸挡回去（没联网、界面也不动），看着像按钮坏了。
+    TextView pullTip;                 // A：下拉时浮在页顶的一句提示，默认 GONE
+    boolean pullOn;                   // 只有挑固件那层允许下拉；其它页不许，免得刷出一堆误触
+    boolean pullBusy;                 // 正在取：提示条留着，别被手指回弹抹掉
+
+    /** A：手指往下拖时顶上那句。文字没变就不重设，免得每帧刷一遍。 */
+    void pullTipShow(boolean hot) {
+        if (pullTip == null || pullBusy) return;
+        String s = hot ? "松手更新在线清单" : "下拉更新在线清单";
+        if (!s.equals(String.valueOf(pullTip.getText()))) pullTip.setText(s);
+        pullTip.setTextColor(hot ? Theme.acc() : Theme.sub2());
+        pullTip.setVisibility(View.VISIBLE);
+    }
+
+    void pullTipHide() {
+        if (pullTip == null || pullBusy) return;
+        pullTip.setVisibility(View.GONE);
+    }
+
+    /**
+     * A/B 共用：手动重取在线清单。先把 90 秒硬闸清零再叫 loadManifest——
+     * 不然刚取过一次的那分半里再点，会被闸挡回去，看到的就是「点了没动静」。
+     */
+    void pullFire() {
+        if (rmanLoading || rmanResolving) {
+            if (pullTip != null) {
+                pullTip.setText("还在取，稍等…");
+                pullTip.setTextColor(Theme.sub2());
+                pullTip.setVisibility(View.VISIBLE);
+            }
+            final android.os.Handler h = new android.os.Handler(getMainLooper());
+            h.postDelayed(this::pullTipHide, 2400);
+            return;
+        }
+        pullBusy = true;
+        if (pullTip != null) {
+            pullTip.setText("正在联网取最新版本…");
+            pullTip.setTextColor(Theme.acc());
+            pullTip.setVisibility(View.VISIBLE);
+        }
+        say("在线清单：手动重取（下拉 / 重取）");
+        fwPullOkAt = 0;                   // 破闸：人自己点的，必须当场联网
+        manifestToastWanted = false;      // 结论落在那一行，别再弹个 toast 盖住它
+        final android.os.Handler h = new android.os.Handler(getMainLooper());
+        h.postDelayed(() -> { pullBusy = false; pullTipHide(); }, 26000);   // 兜底：别让浮条卡死
+        loadManifest(true);
+    }
+
     void loadManifest(boolean force) {
         if (rmanLoading || rmanResolving) return;
         if (rman != null && !force) return;
@@ -5624,7 +5700,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             } finally {
                 rmanLoading = false;
                 rmanResolving = false;
+                pullBusy = false;                 // 2.34.4：手动重取的浮条到这收掉
                 runOnUiThread(() -> {
+                    pullTipHide();
                     // 2.33.3：结论先写进这一行，再重画；重画出来的新行也拿 rmanNote，两处都不会停在进度句上
                     if (rmanRowVal != null) rmanRowVal.setText(rmanNote);
                     scanLocal();
@@ -7987,11 +8065,33 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         }
 
         LinearLayout top = cardH("挑一份固件 · " + label, help);
+        // 2.34.4：这层跟别处不一样，多给一个「马上重取」的口子。
+        // A＝整页往下拉，B＝这行右边的「↻ 重取」；两处都走 pullFire()，都会先破 90 秒硬闸。
+        pullOn = true;
+        LinearLayout hrow = new LinearLayout(this);
+        hrow.setOrientation(LinearLayout.HORIZONTAL);
+        hrow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        hrow.setPadding(0, dp(8), 0, 0);
         hint = text(rman == null ? (rmanLoading ? "在线清单：正在联网取最新版本…" : "在线清单：还没取")
                         : (rmanNote.isEmpty() ? "在线清单：已读内置那份" : "在线清单：" + rmanNote),
                 Theme.sub2(), 12);
-        hint.setPadding(0, dp(8), 0, 0);
-        top.addView(hint);
+        hrow.addView(hint, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView reget = new TextView(this);
+        reget.setText("↻ 重取");
+        reget.setTextSize(12);
+        reget.setTextColor(Theme.acc());
+        reget.setPadding(dp(10), dp(4), dp(10), dp(4));
+        android.graphics.drawable.GradientDrawable rgbd =
+                new android.graphics.drawable.GradientDrawable();
+        rgbd.setColor(Theme.rowOn());
+        rgbd.setCornerRadius(dp(12));
+        reget.setBackground(rgbd);
+        reget.setOnClickListener(v -> pullFire());
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.leftMargin = dp(8);
+        hrow.addView(reget, rlp);
+        top.addView(hrow);
         if ("open".equals(mode) && pickProject != null) {
             top.addView(button("← 换一家固件", v -> {
                 pickProject = null;
@@ -16076,6 +16176,11 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         private boolean onInner;
         /** 这一页锁死不滚（刷写页：内容按一屏排好，底下没有要滑出来看的东西）。 */
         boolean lock;
+        // 2.34.4：整页下拉刷新（只在挑固件那层开）。
+        // 不引 AndroidX，所以拿不到 SwipeRefreshLayout，自己判：到顶了还继续往下拖、超过阈值就认。
+        MainActivity host;
+        private float pullY;
+        private boolean pullTrack, pullHot;
 
         PageScroll(android.content.Context c) { super(c); }
 
@@ -16093,6 +16198,41 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         public boolean onTouchEvent(android.view.MotionEvent e) {
             if (lock) return false;
             return super.onTouchEvent(e);
+        }
+
+        // 事件最后给谁（子卡片、按钮、还是 ScrollView 自己）不管，先在分发口旁听一遍。
+        // 写在 onTouchEvent 里不保险：手指按在卡片上、ScrollView 又不需要滚的时候，
+        // 事件不一定回到这里，下拉就没反应。
+        // 也不看 lock：挑固件这一层是一级页、整页锁死不滚，锁的只是"上下翻页"，"往下拉一下重取"要照常认。
+        @Override
+        public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+            if (host != null && host.pullOn) pullWatch(e);
+            return super.dispatchTouchEvent(e);
+        }
+
+        /** 手指在顶上往下拖：先说「下拉更新」，过线改口「松手更新」，松手才真去联网。 */
+        private void pullWatch(android.view.MotionEvent e) {
+            int a = e.getActionMasked();
+            if (a == android.view.MotionEvent.ACTION_DOWN) {
+                pullTrack = getScrollY() <= 0;      // 没在顶上就说明是在翻页，不认这一下
+                pullY = e.getY();
+                pullHot = false;
+            } else if (a == android.view.MotionEvent.ACTION_MOVE && pullTrack) {
+                float dy = e.getY() - pullY;
+                if (dy > host.dp(10)) {
+                    boolean hot = dy > host.dp(84);
+                    pullHot = hot;
+                    host.pullTipShow(hot);
+                }
+            } else if (a == android.view.MotionEvent.ACTION_UP
+                    || a == android.view.MotionEvent.ACTION_CANCEL) {
+                if (pullTrack) {
+                    if (pullHot && a == android.view.MotionEvent.ACTION_UP) host.pullFire();
+                    else host.pullTipHide();
+                    pullHot = false;
+                }
+                pullTrack = false;
+            }
         }
 
         /** 从落点往下找：这一路上有没有碰到表（InnerScroll）。 */
@@ -20461,6 +20601,15 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     /** 选中的卫星名（就是 SAT_FREQ 里的那一列键）。默认 ISS / SO-50 / AO-91，和网站一致。 */
     final java.util.LinkedHashSet<String> satPick = new java.util.LinkedHashSet<>();
+    /** 2.34.4：勾选落盘。键不存在＝从来没勾过（才给示例档那 3 颗）；键存在（哪怕是空串）＝按用户的来。 */
+    boolean satPickLoaded;
+    static final String SAT_PICK_KEY = "satPick";
+    /** 2.34.4：星历来源。0 CelesTrak amateur（默认）/ 1 AMSAT nasabare / 2 自定义网址 / 3 只用导入的 .tle */
+    static final String SAT_SRC_CELESTRAK = "https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=TLE";
+    static final String SAT_SRC_AMSAT = "https://www.amsat.org/tle/current/nasabare.txt";
+    static final String SAT_SRC_CELESTRAK_OLD = "https://celestrak.com/NORAD/elements/amateur.txt";
+    /** 「在线拉取星历」那一行右边的值（来源 / 上次拉的结果） */
+    TextView satFetchVal;
     /**
      * 名字对得上才算。要同时照顾三种写法：
      * CelesTrak "OSCAR 7 (AO-7)" / "ISS (ZARYA)"、AMSAT "AO-07"、站点里直接写 "AO-7"。
@@ -20589,7 +20738,10 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         final int fk = famKind();
         // RadioFoundry 的卫星块也在开放固件的 custom data（码表基址 + 0x20000），一样能写
         boolean can = fk == 1 || fk == 2 || fk == 3;
-        if (satPick.isEmpty()) {
+        satPickLoad();                  // 2.34.4：先认上次勾的那一套
+        if (satPick.isEmpty()
+                && getSharedPreferences("dm32", MODE_PRIVATE).getString(SAT_PICK_KEY, null) == null) {
+            // 2.34.4：从来没勾过才给「示例档」——照网站默认那 3 颗。勾过一次就再也不自动补。
             satPick.add("ISS");
             satPick.add("SO-50");
             satPick.add("AO-91");
@@ -20655,7 +20807,14 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         // 2.23.30：这一页锁死不滚，说明行会挤掉最后一行，所以卡头不再挂说明，
         // 上限那句挪到能滚的「勾选清单」二级页顶部（satAlmanac 里读 satCapNote()）
         LinearLayout cB = listCardT("星历与工具", null);
-        rowSatFetch = addRow(cB, "在线拉取星历", satTleNote.isEmpty() ? "CelesTrak · 几秒" : satTleNote, () -> satFetchTle());
+        // 2.34.4：不新增行 —— 左点＝照当前来源拉一次，右边「换源」＝换来源（见 satSrcPick）
+        rowSatFetch = addRowPick(cB, "在线拉取星历", satFetchValueText(), "换源",
+                () -> satFetchTle(), () -> satSrcPick());
+        satFetchVal = (TextView) ((LinearLayout) rowSatFetch.getChildAt(0)).getChildAt(1);
+        TextView satSrcPill = (TextView) rowSatFetch.getChildAt(1);
+        satSrcPill.setTextColor(Theme.acc());
+        satSrcPill.setBackground(round(Theme.rowOn(), 12));
+        satSrcPill.setPadding(dp(12), dp(4), dp(12), dp(4));
         rowSatAlm = addRow(cB, "勾选清单", satEntryTextValue(), () -> satAlmanac());
         final int satUnk = satInRadioUnknown().size();
         if (can && satUnk > 0) {
@@ -20811,6 +20970,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 row.setOnClickListener(v -> {
                     if (key.isEmpty()) return;
                     if (!satPick.remove(key)) satPick.add(key);
+                    satPickSave();
                     refillSatList();
                     satCountsRefresh();
                 });
@@ -20861,6 +21021,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
             row.setOnClickListener(v -> {
                 if (!satPick.remove(f[0])) satPick.add(f[0]);
+                satPickSave();
                 refillSatList();
                 satCountsRefresh();
             });
@@ -21076,7 +21237,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         if (segNote != null && radioSeg == 1) segNote.setText(satelliteLine());
         // 2.20.69：读完电台 / 拉到星历以后，这三行的右值也跟着变，不然页面上一半新一半旧
         setRowValue(rowSatAlm, satEntryTextValue());
-        setRowValue(rowSatFetch, satTleNote.isEmpty() ? "CelesTrak" : satTleNote);
+        setSatFetchValue(satTleNote.isEmpty() ? satFetchValueText() : satTleNote);
         setRowValue(rowSatInRadio, satInRadio.isEmpty() ? "只读 · 读完自动勾上" : "已读 " + satInRadio.size() + " 颗");
     }
 
@@ -21405,6 +21566,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 nowIn.add(nm);
                 satPick.add(nm);
             }
+            satPickSave();
             satCountsRefresh();
             refillSatList();
             if (!nowIn.isEmpty()) say("电台里这几颗已勾上：" + nowIn);
@@ -21550,6 +21712,140 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
 
     /** 二级页：卫星星历（常用表 + 本次拉到的全量），「‹ 卫星 · 回上一层」回来。 */
+    // ---------------- 2.34.4：星历来源 / 勾选落盘 ----------------
+
+    /** 星历来源：0 CelesTrak amateur（默认）1 AMSAT nasabare 2 自定义网址 3 只用导入的 .tle */
+    int satSrcKind() { return getSharedPreferences("dm32", MODE_PRIVATE).getInt("satSrcKind", 0); }
+
+    String satSrcUrl() { return getSharedPreferences("dm32", MODE_PRIVATE).getString("satSrcUrl", ""); }
+
+    String satSrcHost() {
+        try {
+            String h = Uri.parse(satSrcUrl()).getHost();
+            return h == null || h.isEmpty() ? "自定义网址" : h;
+        } catch (Throwable t) { return "自定义网址"; }
+    }
+
+    /** 行里显示的来源短名。 */
+    String satSrcShort() {
+        switch (satSrcKind()) {
+            case 1: return "AMSAT nasabare";
+            case 2: return satSrcHost();
+            case 3: return "只用导入的 .tle";
+            default: return "CelesTrak amateur";
+        }
+    }
+
+    /** 「在线拉取星历」那行右边的字：有上次结果就报结果，没有就报来源。 */
+    String satFetchValueText() {
+        String n = satTleNote;
+        return n == null || n.isEmpty() ? satSrcShort() : n;
+    }
+
+    void setSatFetchValue(String v) {
+        if (satFetchVal != null && v != null) satFetchVal.setText(v);
+    }
+
+    /** 换源：记在手机上，下次开机还是它。 */
+    void satSrcSet(int kind, String url) {
+        getSharedPreferences("dm32", MODE_PRIVATE).edit()
+                .putInt("satSrcKind", kind)
+                .putString("satSrcUrl", url == null ? "" : url)
+                .apply();
+        setSatFetchValue(satSrcShort());
+        say("星历来源换成：" + satSrcShort()
+                + (kind == 2 ? "（" + satSrcUrl() + "）" : "")
+                + (kind == 3 ? "" : "；下次「在线拉取星历」就用它"));
+        toastLong("来源：" + satSrcShort());
+    }
+
+    void satSrcPick() {
+        final String[] names = {
+                "CelesTrak amateur（默认）",
+                "AMSAT nasabare",
+                "自定义网址…",
+                "只用导入的 .tle"};
+        new AlertDialog.Builder(this)
+                .setTitle("星历从哪儿取")
+                .setSingleChoiceItems(names, satSrcKind(), (d, which) -> {
+                    d.dismiss();
+                    if (which == 2) satSrcEdit();
+                    else satSrcSet(which, "");
+                })
+                .setNegativeButton("算了", null)
+                .show();
+    }
+
+    void satSrcEdit() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(4), dp(18), 0);
+        TextView tip = text("填一个能下 TLE 的 https 地址：整组的 .txt，或 gp.php?GROUP=… / gp.php?CATNR=… 。"
+                + "拉不到只会说一声，上次那份星历留着，不会清空。", Theme.sub2(), 12);
+        box.addView(tip);
+        final EditText in = new EditText(this);
+        in.setSingleLine(true);
+        in.setText(satSrcUrl());
+        in.setHint("https://…/amateur.txt");
+        box.addView(in);
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("自定义星历网址")
+                .setView(box)
+                .setPositiveButton("用这个", null)
+                .setNegativeButton("算了", null)
+                .create();
+        dlg.show();
+        sizeDialog(dlg);
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String u = in.getText().toString().trim();
+            if (!u.startsWith("https://") || u.length() < 12) {
+                toastLong("要以 https:// 开头的完整地址");
+                return;
+            }
+            dlg.dismiss();
+            satSrcSet(2, u);
+        });
+    }
+
+    void satPickLoad() {
+        if (satPickLoaded) return;
+        satPickLoaded = true;
+        String sv = getSharedPreferences("dm32", MODE_PRIVATE).getString(SAT_PICK_KEY, null);
+        if (sv == null) return;              // 从没勾过：留给示例档那 3 颗
+        for (String k : sv.split("\\|")) if (!k.trim().isEmpty()) satPick.add(k.trim());
+    }
+
+    void satPickSave() {
+        StringBuilder sb = new StringBuilder();
+        for (String k : satPick) {
+            if (sb.length() > 0) sb.append('|');
+            sb.append(k);
+        }
+        getSharedPreferences("dm32", MODE_PRIVATE).edit().putString(SAT_PICK_KEY, sb.toString()).apply();
+    }
+
+    /** 回到网站默认那 3 颗（示例档）。 */
+    void satSamplePick() {
+        satPick.clear();
+        satPick.add("ISS");
+        satPick.add("SO-50");
+        satPick.add("AO-91");
+        satPickSave();
+        refillSatList();
+        satCountsRefresh();
+        say("勾选清单回到示例那 3 颗：ISS / SO-50 / AO-91");
+        toastLong("已回到示例 3 颗");
+    }
+
+    void satClearPick() {
+        satPick.clear();
+        satPickSave();
+        refillSatList();
+        satCountsRefresh();
+        say("勾选清单已全不选（这次不写卫星）");
+        toastLong("已全不选");
+    }
+
     void satAlmanac() {
         body.removeAllViews();
         if (body.getParent() instanceof ScrollView) ((ScrollView) body.getParent()).scrollTo(0, 0);
@@ -21565,7 +21861,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         body.addView(back);
 
         LinearLayout c1 = cardH("勾选清单",
-                "以电台为准：电台里有几颗就列几颗，名字和收发都用它自己那份；还没读电台才列常用 "
+                "勾过的会记住（关机、换页面都不丢）；从来没勾过才先给网站那 3 颗示例档 ISS / SO-50 / AO-91，"
+                + "想回到这一套点下面「恢复示例 3 颗」。\n"
+                + "以电台为准：电台里有几颗就列几颗，名字和收发都用它自己那份；还没读电台才列常用 "
                 + SAT_FREQ.length + " 颗。\n"
                 + "点一行勾 / 取消：右边 ✓ 选中、○ 没选。标「无星历」的要先回上一层拉一次；「查不到」是这颗在 CelesTrak 里已经没有对应条目了。\n"
                 + satCapNote() + "。");
@@ -21574,6 +21872,30 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         satListHead.setTextColor(Theme.sub2());
         satListHead.setPadding(dp(6), dp(2), dp(6), dp(6));
         c1.addView(satListHead);
+        // 2.34.4：一键回示例档 / 一键全不选 —— 勾在预置里滚错太多时不用一颗颗点回去
+        LinearLayout satQ = new LinearLayout(this);
+        satQ.setOrientation(LinearLayout.HORIZONTAL);
+        TextView satQ1 = text("恢复示例 3 颗", Theme.acc(), 13);
+        satQ1.setGravity(Gravity.CENTER);
+        satQ1.setBackground(round(Theme.rowOn(), 12));
+        satQ1.setPadding(0, dp(9), 0, dp(9));
+        satQ1.setOnClickListener(v -> satSamplePick());
+        TextView satQ2 = text("全不选", Theme.sub2(), 13);
+        satQ2.setGravity(Gravity.CENTER);
+        satQ2.setBackground(round(Theme.zebra(), 12));
+        satQ2.setPadding(0, dp(9), 0, dp(9));
+        satQ2.setOnClickListener(v -> satClearPick());
+        LinearLayout.LayoutParams qlp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams qlp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        qlp2.leftMargin = dp(8);
+        satQ.addView(satQ1, qlp1);
+        satQ.addView(satQ2, qlp2);
+        satQ.setPadding(dp(6), 0, dp(6), dp(6));
+        c1.addView(satQ);
+        // 说明藏在卡头「i」里，小白不会点：这句常驻在按钮下面
+        TextView satQTip = text("勾过的会记住，关机也不丢；从来没勾过才先给这 3 颗示例档。", Theme.sub3(), 12);
+        satQTip.setPadding(dp(8), 0, dp(8), dp(8));
+        c1.addView(satQTip);
         satListBox = new LinearLayout(this);
         satListBox.setOrientation(LinearLayout.VERTICAL);
         c1.addView(satListBox);
@@ -21799,12 +22121,20 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         satFetching = true;
         bg(() -> {
             String txt = null;
-            String[] urls = {
-                    "https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=TLE",
-                    "https://www.amsat.org/tle/current/nasabare.txt",
-                    "https://celestrak.com/NORAD/elements/amateur.txt",
-            };
-            say("拉星历：依次试 " + urls.length + " 个源（最多 40 秒）");
+            final int kind = satSrcKind();
+            if (kind == 3) {
+                satFetching = false;
+                say("来源设成「只用导入的 .tle」，这次不联网。用卡二下面那行「从 .tle 文件写入」，或在「换源」里换回来。");
+                ui(() -> toastLong("来源是「只用导入的 .tle」，没联网"));
+                return;
+            }
+            // 2.34.4：自定义网址只用用户自己那一个，不偷偷回退到别家源 —— 免得以为自己的源生效了
+            String[] urls = kind == 2
+                    ? new String[]{satSrcUrl()}
+                    : (kind == 1
+                        ? new String[]{SAT_SRC_AMSAT, SAT_SRC_CELESTRAK}
+                        : new String[]{SAT_SRC_CELESTRAK, SAT_SRC_AMSAT, SAT_SRC_CELESTRAK_OLD});
+            say("拉星历：来源 " + satSrcShort() + "，依次试 " + urls.length + " 个源（最多 40 秒）");
             for (int i = 0; i < urls.length && txt == null; i++) {
                 try {
                     String got = Remote.fetchText(urls[i], 8000, 15000);
@@ -21816,8 +22146,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             }
             if (txt == null) {
                 satFetching = false;
-                say("三个源都没拉到。可以换网再试，或把 celestrak 的 .txt 存下来用「从 .tle 文件写入」。");
-                ui(() -> toastLong("星历没拉到，看日志"));
+                say("这次一个源都没拉到（上次那份星历留着没动）。换网再试、在「换源」里换个来源，或把 .txt 存下来用「从 .tle 文件写入」。");
+                ui(() -> toastLong("没拉到，上次那份还留着"));
                 return;
             }
             java.util.List<Satellite.Record> all = Satellite.parseTle(txt);
