@@ -1,12 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     package="com.dm32.toolbox"
-    android:versionCode="3404"
-    android:versionName="2.34.4">
+    android:versionCode="3406"
+    android:versionName="2.34.6">
 
     <uses-feature android:name="android.hardware.usb.host" android:required="true"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <!-- 2.34.5：「本机已有」要能读「下载/DM32/固件」里浏览器/微信存下来的镜像。
+         Android 11+ 的 .bin/.zip 不是媒体文件，分区存储下没有全盘权限就只能看到空目录 ——
+         2.34.1 那条「用户自己塞进下载目录也能点到」其实一直没生效，就缺这两行。 -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage"/>
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32"/>
     <!-- 自更新：查到新版就地下载安装包再交给系统装 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
 

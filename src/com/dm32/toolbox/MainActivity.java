@@ -114,6 +114,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
      */
     String lastFlashedKey = "";
     java.util.List<File> localFws;    // 本地已下载的镜像
+    /** 2.34.5：「本机已有」顶部筛选。-1=全部，0=程序镜像，1=整机包，2=数据镜像（取值同 fwFileKind）。 */
+    int localFilter = -1;
     File markedLocal;                 // 本地第一个带在线升级 loader 的镜像（扫一次就记住）
     boolean fwChosenByUser;           // 用户自己点过镜像（之后就不再自动替他换）
     boolean autoSwitchTried;          // 自动改选本地镜像只试一次
@@ -141,6 +143,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     int cpBaseOff = Integer.MIN_VALUE;      // 码表在区 1 里的基址（老构建 0、新构建 0x700000），探出来就记住
     String fwNow;         // 从电台上读到的「现在装的是什么」（型号+版本），首页直接显示
     TextView fwNowView;   // 首页那句「现在装的：…」，读的时候先当进度提示用
+    TextView fwNowSubView; // 2.34.5：它下面那行小字（build / 大小），首页两行显示用
     boolean readingFw;    // 首页在后台补读固件版本（防重入）
     String chipUid;
     byte[] lastFlash;
@@ -238,6 +241,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         Evt.tidy(logDir(), 50, 50L * 1024 * 1024);   // 2.24.0：事件日志最多留 50 份 / 50 MB
         loadPrevLog();               // 上一次的日志尾巴接在前面：退出再进来还能看见上次跑到哪
         scanLocal();
+        adoptBkFromDisk();          // 重装后账本空了，先把备份目录里还在的底稿认回来
         // 开关调试模式会重建界面：把当时停在哪一页记一下，重建后还回那一页，别把人甩回首页
         tab = getSharedPreferences("dm32", MODE_PRIVATE).getInt("openTab", 0);
         if (tab != 0) getSharedPreferences("dm32", MODE_PRIVATE).edit().remove("openTab").apply();
@@ -747,6 +751,12 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         return g;
     }
 
+    /** 2.34.6：胶囊按钮的唯一出处。半径给得比高度大，GradientDrawable 会自动收到「高的一半」，
+     *  所以按钮不论多高，两头都是正圆。全站的方角按钮一律换到这里来。 */
+    android.graphics.drawable.GradientDrawable cap(int fill) {
+        return round(fill, 999);
+    }
+
     /** iOS 风格的圆角底：卡片、按钮、输入框都走这个。 */
     android.graphics.drawable.GradientDrawable round(int fill, int r) {
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
@@ -862,6 +872,34 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 || t.startsWith("强行") || t.startsWith("覆盖") || t.startsWith("删");
     }
 
+    /** 在弹窗视图树里找那个列表（单选 / 多选弹窗的 ListView 没挂 android.R.id.list，只能按类型找）。 */
+    android.widget.ListView findLv(android.view.View v) {
+        try {
+            if (v == null) return null;
+            if (v instanceof android.widget.ListView) return (android.widget.ListView) v;
+            if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    android.widget.ListView r = findLv(g.getChildAt(i));
+                    if (r != null) return r;
+                }
+            }
+        } catch (Throwable ignored) { }
+        return null;
+    }
+    /** 弹窗里的一行（单选 / 多选列表）套胶囊；内边距给圆角留白。 */
+    void pillItem(android.view.View c) {
+        try {
+            if (c == null) return;
+            int l = dp(16), t = dp(10), r = dp(14), b = dp(10);
+            if (c.getPaddingLeft() != l || c.getPaddingTop() != t
+                    || c.getPaddingRight() != r || c.getPaddingBottom() != b)
+                c.setPadding(l, t, r, b);
+            if (!(c.getBackground() instanceof android.graphics.drawable.GradientDrawable))
+                c.setBackground(cap(Theme.inner()));
+        } catch (Throwable ignored) { }
+    }
+
     void skin(final AlertDialog d) {
         if (d == null) return;
         Runnable fix = () -> {
@@ -880,6 +918,31 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     bb.setTypeface(android.graphics.Typeface.DEFAULT,
                             b == AlertDialog.BUTTON_POSITIVE
                                     ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+                    // 2.34.6：系统弹窗的「取消 / 算了 / 知道了」也做成胶囊，跟页内按钮一套口径
+                    bb.setBackground(cap(dangerLabel(bb.getText()) ? C_RED_BG : Theme.rowOn()));
+                    bb.setPadding(dp(16), dp(9), dp(16), dp(9));
+                    bb.setMinWidth(0);
+                    bb.setMinimumWidth(0);
+                    bb.setMinHeight(0);
+                    bb.setMinimumHeight(0);
+                }
+                // 单选 / 多选型弹窗的每一行也做成胶囊（跟页内一套口径）
+                android.widget.ListView lv = findLv(d.getWindow() == null ? null : d.getWindow().getDecorView());
+                if (lv != null) {
+                    lv.setDivider(new android.graphics.drawable.ColorDrawable(0x00000000));
+                    lv.setDividerHeight(dp(6));
+                    lv.setPadding(dp(10), dp(6), dp(10), dp(6));
+                    lv.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+                        @Override public void onChildViewAdded(View p, View c) { pillItem(c); }
+                        @Override public void onChildViewRemoved(View p, View c) { }
+                    });
+                    Runnable again = () -> {
+                        for (int i = 0; i < lv.getChildCount(); i++) pillItem(lv.getChildAt(i));
+                    };
+                    again.run();
+                    lv.postDelayed(again, 60);
+                    lv.postDelayed(again, 200);
+                    lv.addOnLayoutChangeListener((v1, l1, t1, r1, b1, o1, o2, o3, o4) -> again.run());
                 }
             } catch (Throwable ignored) { }
         };
@@ -910,6 +973,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         C_RED = Theme.red();
         C_RED_BG = Theme.redBg();
         C_RED_TEXT = Theme.redTx();
+        C_BLUE_PALE = Theme.rowOn();     // 2.34.6：选中胶囊的淡底以前是写死淡蓝，日落皮肤上发冷
         if (Build.VERSION.SDK_INT >= 21) {
             getWindow().setStatusBarColor(Theme.bg());
             getWindow().setNavigationBarColor(Theme.card());
@@ -996,12 +1060,15 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         backBtn.setText("\u2039 返回");
         backBtn.setTextSize(17);
         backBtn.setTextColor(Theme.acc());
-        backBtn.setPadding(dp(2), 0, dp(12), 0);
-        backBtn.setGravity(Gravity.CENTER_VERTICAL);
+        backBtn.setPadding(dp(14), 0, dp(14), 0);
+        backBtn.setGravity(Gravity.CENTER);
+        backBtn.setBackground(cap(Theme.rowOn()));
         backBtn.setVisibility(View.GONE);
         backBtn.setOnClickListener(v -> goBack());
-        // 整块 120×56dp 都能点，不用去够那四个字
-        head.addView(backBtn, new LinearLayout.LayoutParams(dp(120), dp(56)));
+        // 一整颗胶囊都能点，不用去够那四个字
+        LinearLayout.LayoutParams bkLp = new LinearLayout.LayoutParams(dp(104), dp(40));
+        bkLp.rightMargin = dp(8);
+        head.addView(backBtn, bkLp);
 
         title = new TextView(this);
         title.setText("DM32 工具箱");
@@ -1015,7 +1082,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         verChip.setTextSize(10.5f);
         verChip.setTextColor(Theme.sub2());
         verChip.setGravity(Gravity.CENTER);
-        verChip.setPadding(dp(8), 0, dp(8), 0);
+        verChip.setPadding(dp(10), 0, dp(10), 0);
+        verChip.setBackground(cap(Theme.rowOn()));
         verChip.setVisibility(View.GONE);
         verChip.setOnClickListener(v -> openAbout());
         head.addView(verChip, new LinearLayout.LayoutParams(
@@ -1023,7 +1091,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         head.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
 
         FrameLayout gear = new FrameLayout(this);
-        gear.setBackground(round(Theme.rowOn(), 99));
+        gear.setBackground(cap(Theme.rowOn()));
         Ic gi = new Ic(this, 4);
         gi.tint(Theme.sub2());
         gear.addView(gi, new FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER));
@@ -1581,7 +1649,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         b.setAllCaps(false);
         b.setTextSize(15);
         b.setTextColor(Theme.acc());
-        b.setBackground(round(Theme.inner(), 12));
+        b.setBackground(cap(Theme.inner()));
         b.setMinHeight(dp(46));
         b.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
         b.setPadding(dp(16), dp(10), dp(16), dp(10));
@@ -1633,7 +1701,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         b.setTextSize(17);
         b.setTextColor(Theme.onColor(color));
         b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setBackground(round(color, 12));
+        b.setBackground(cap(color));
         boolean lnd = land();
         b.setMinHeight(dp(lnd ? 46 : 50));   // 横屏一屏要装得下，矮一点点；竖屏仍是 50dp
         b.setPadding(dp(12), dp(lnd ? 10 : 13), dp(12), dp(lnd ? 10 : 13));
@@ -1762,7 +1830,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(44));
         row.setPadding(dp(14), dp(10), dp(14), dp(10));
-        row.setBackground(round(Theme.inner(), 11));
+        row.setBackground(cap(Theme.inner()));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.leftMargin = dp(14);
@@ -1789,10 +1857,10 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         return row;
     }
 
-    /** 要强调的那一行：浅蓝底 + 蓝字（现在只给「刷坏了 → 整片备份」用）。 */
+    /** 要强调的那一行：强调色浅底 + 强调色字（现在只给「刷坏了 → 整片备份」用）。 */
     LinearLayout greyRowHi(LinearLayout card, String title, String value, Runnable act) {
         LinearLayout row = greyRow(card, title, value, act);
-        row.setBackground(round(0xFFEAF4FF, 11));
+        row.setBackground(cap(Theme.rowOn()));
         View first = row.getChildAt(0);
         if (first instanceof TextView) ((TextView) first).setTextColor(C_BLUE);
         return row;
@@ -1830,13 +1898,34 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
      * 2.23.22：一行里两个动作。「选文件」吸进「写进去」那一行 —— 左边点＝用手机里这份写，
      * 右边「换一份」＝去挑/去下。这样字库页六行收成四行，选文件不再是独立的一步。
      */
+    LinearLayout addRowPickP(LinearLayout card, String title, String sub, String pickText,
+                             Runnable mainAct, Runnable pickAct) {
+        return addRowPick(card, title, sub, pickText, mainAct, pickAct, true);
+    }
+
     LinearLayout addRowPick(LinearLayout card, String title, String sub, String pickText,
                             Runnable mainAct, Runnable pickAct) {
+        return addRowPick(card, title, sub, pickText, mainAct, pickAct, false);
+    }
+
+    /** pill=true：带右侧小胶囊的一行也做成胶囊（在线拉取星历那一行）。 */
+    LinearLayout addRowPick(LinearLayout card, String title, String sub, String pickText,
+                            Runnable mainAct, Runnable pickAct, boolean pill) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(52));
         row.setPadding(dp(16), dp(10), dp(16), dp(10));
+        if (pill) {
+            row.setBackground(cap(Theme.inner()));
+            row.setPadding(dp(16), dp(8), dp(16), dp(8));
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            plp.leftMargin = dp(10);
+            plp.rightMargin = dp(10);
+            plp.topMargin = dp(2);
+            row.setLayoutParams(plp);
+        }
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -1856,13 +1945,24 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         pick.setOnClickListener(v -> { if (pickAct != null) pickAct.run(); });
         row.addView(pick);
 
-        if (card.getChildCount() > 0) card.addView(hairline());
+        if (!pill && card.getChildCount() > 0) card.addView(hairline());
         card.addView(row);
         return row;
     }
 
+    /** 2.34.6：卡片里「点一下会做事」的功能行统一走这颗——同样一行，画成胶囊。 */
+    LinearLayout addRowP(LinearLayout card, String title, String value, Runnable act) {
+        return addRow(card, title, value, act, true, true);
+    }
+
     /** arrow=false：行本身可点，但右边只留「ⓘ」，不再多一个箭头。 */
     LinearLayout addRow(LinearLayout card, String title, String value, Runnable act, boolean arrow) {
+        return addRow(card, title, value, act, arrow, false);
+    }
+
+    /** pill=true：这一行做成胶囊（有功能的行都用它）；方角行之间才补分隔线。 */
+    LinearLayout addRow(LinearLayout card, String title, String value, Runnable act,
+                        boolean arrow, boolean pill) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -1870,6 +1970,17 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         row.setMinimumHeight(dp(lndRow ? 40 : 48));
         row.setPadding(dp(16), dp(lndRow ? 8 : 11), dp(16), dp(lndRow ? 8 : 11));
         row.setBackgroundColor(0x00000000);
+        if (pill) {
+            row.setBackground(cap(Theme.inner()));
+            row.setMinimumHeight(dp(lndRow ? 38 : 44));
+            row.setPadding(dp(16), dp(lndRow ? 7 : 9), dp(16), dp(lndRow ? 7 : 9));
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            plp.leftMargin = dp(10);
+            plp.rightMargin = dp(10);
+            plp.topMargin = dp(2);
+            row.setLayoutParams(plp);
+        }
 
         TextView t = text(title, Theme.txt(), 16);
         row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1898,7 +2009,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         } else if (value == null) {
             // 无值、不可点的纯标题行（分组说明用）
         }
-        if (card.getChildCount() > 0) card.addView(hairline());
+        if (!pill && card.getChildCount() > 0) card.addView(hairline());
         card.addView(row);
         return row;
     }
@@ -1912,8 +2023,15 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(54));
-        row.setPadding(dp(16), dp(10), dp(16), dp(10));
+        row.setMinimumHeight(dp(56));
+        row.setPadding(dp(20), dp(10), dp(16), dp(10));
+        row.setBackground(cap(Theme.inner()));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.leftMargin = dp(12);
+        blp.rightMargin = dp(12);
+        blp.topMargin = dp(4);
+        row.setLayoutParams(blp);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.addView(text(title, Theme.txt(), 16));
@@ -1936,7 +2054,6 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             list.run();
             return true;
         });
-        if (card.getChildCount() > 0) card.addView(hairline());
         card.addView(row);
         return row;
     }
@@ -1945,10 +2062,13 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     void addRowRed(LinearLayout card, String title, Runnable act) {
         TextView t = text(title, C_RED_TEXT, 16);
         t.setGravity(Gravity.CENTER);
-        t.setMinimumHeight(dp(50));
-        t.setPadding(dp(16), dp(12), dp(16), dp(12));
+        t.setBackground(cap(C_RED_BG));
+        t.setPadding(dp(16), dp(13), dp(16), dp(13));
         if (act != null) t.setOnClickListener(v -> act.run());
-        card.addView(t);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.setMargins(dp(10), dp(6), dp(10), dp(8));
+        card.addView(t, rlp);
     }
 
     /** 带「!」说明的卡片：标题旁一个圆点，说明点开才看。 */
@@ -2038,8 +2158,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     /** 最上面那颗「!」旁边的两颗小按钮：导出到 Download、分享这段文字。 */
     LinearLayout logTools() {
         LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(dp(10), dp(4), dp(10), dp(4));
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(dp(7), dp(1), dp(7), dp(1));
         // 2.24.0：「只看失败」放第一颗 —— 出问题时用户只想看那几条，不想在两万行里翻
         TextView f = logToolBtn("只看失败");
         f.setOnClickListener(v -> showFailures());
@@ -2069,12 +2189,18 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             if (row != null) row.setVisibility(View.GONE);
             if (logHead != null) logHead.setText("看日志  \u25B8");
         });
-        row.addView(f, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(a, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(d, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(c, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(e, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout lr1 = new LinearLayout(this);
+        lr1.setOrientation(LinearLayout.HORIZONTAL);
+        lr1.addView(f, logToolLp());
+        lr1.addView(a, logToolLp());
+        lr1.addView(b, logToolLp());
+        LinearLayout lr2 = new LinearLayout(this);
+        lr2.setOrientation(LinearLayout.HORIZONTAL);
+        lr2.addView(d, logToolLp());
+        lr2.addView(c, logToolLp());
+        lr2.addView(e, logToolLp());
+        row.addView(lr1);
+        row.addView(lr2);
         return row;
     }
 
@@ -2213,8 +2339,17 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         t.setTextSize(11.5f);
         t.setGravity(Gravity.CENTER);
         t.setTextColor(Theme.acc());
+        t.setSingleLine(true);
+        t.setBackground(cap(Theme.inner()));
         t.setPadding(dp(4), dp(8), dp(4), dp(8));
         return t;
+    }
+
+    /** 日志工具条上每颗胶囊的排布：三颗一行，等宽、左右留缝。 */
+    LinearLayout.LayoutParams logToolLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+        return lp;
     }
 
     /** 把 logs/ 里所有日志复制一份到 Download/DM32：文件管理器、电脑 adb 都能直接拿走。 */
@@ -2812,9 +2947,20 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         r2.setMinimumHeight(dp(land() ? 40 : 48));
         r2.setPadding(dp(16), dp(land() ? 8 : 11), dp(16), dp(land() ? 8 : 11));
         r2.addView(text("现在装的", Theme.txt(), 16), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView fw = text(fwShort(), Theme.sub2(), 13);
+        // 2.34.5：两行显示 —— 上一行完整版本号（不再被 fwShort 切成省略号），下一行小字放 build，
+        // 首页一眼看全，不用再进刷写页。
+        LinearLayout fwBox = new LinearLayout(this);
+        fwBox.setOrientation(LinearLayout.VERTICAL);
+        fwBox.setGravity(android.view.Gravity.END);
+        TextView fw = text(fwMain(), Theme.sub2(), 13);
+        fw.setSingleLine(true);
         fwNowView = fw;
-        r2.addView(fw);
+        TextView fwSub = text(fwSubText(), Theme.sub3(), 11);
+        fwSub.setSingleLine(true);
+        fwNowSubView = fwSub;
+        fwBox.addView(fw);
+        fwBox.addView(fwSub);
+        r2.addView(fwBox);
         st.addView(r2);
         st.addView(hairline());
 
@@ -2824,7 +2970,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             addRow(st, "芯片 UID", chipUid, null);
         }
         if ("更新模式".equals(radioMode)) {
-            addRow(st, "电台在更新模式", "去刷写页", () -> showTab(1));
+            addRowP(st, "电台在更新模式", "去刷写页", () -> showTab(1));
         }
         // ---- 唯一主操作：读固件
         // 主按钮用这套皮肤的主强调色（跟 PC 一样实心一坨，不再是灰底）
@@ -3047,15 +3193,23 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         }
     }
 
-    /** 首页那句「现在装的：…」：真读到版本就用它，没读到就明说。 */
-    /** 首页那行「现在装的」只留短名：完整版本号在「!」里，别在卡面上折成两行。 */
-    String fwShort() {
+    /** 首页「现在装的」上一行：完整版本号，括号里的 build 挪到下一行，整句不再截断。 */
+    String fwMain() {
         if (radioMode == null) return "还没读到";
         String f = nowFwText();
         int i = f.indexOf('（');
         if (i > 0) f = f.substring(0, i);
-        if (f.length() > 18) f = f.substring(0, 18) + "…";
         return f;
+    }
+
+    /** 首页「现在装的」下一行：括号里那句（build / 大小一类），没有就空着。 */
+    String fwSubText() {
+        if (radioMode == null || fwNow == null) return "";
+        int i = fwNow.indexOf('（');
+        if (i < 0) return "";
+        int j = fwNow.indexOf('）', i);
+        if (j < 0) return "";
+        return fwNow.substring(i + 1, j);
     }
 
     String nowFwText() {
@@ -3901,7 +4055,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     void showFwNow() {
         final String f = nowFwText();
         runOnUiThread(() -> {
-            if (fwNowView != null) fwNowView.setText(fwShort());
+            if (fwNowView != null) fwNowView.setText(fwMain());
+            if (fwNowSubView != null) fwNowSubView.setText(fwSubText());
             refreshStatus();
             if (tab == 0) showTab(0);
         });
@@ -3921,7 +4076,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     LinearLayout fwRow(Firmware.Entry e, boolean on) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
-        row.setBackground(round(on ? Theme.rowOnB() : Theme.row(), 12));
+        row.setBackground(cap(on ? Theme.rowOnB() : Theme.row()));
         row.setPadding(dp(13), dp(9), dp(13), dp(9));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -3974,7 +4129,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         sr.setMinimumHeight(dp(48));
         sr.setPadding(dp(16), dp(11), dp(16), dp(11));
         View dot = new View(this);
-        dot.setBackground(oval(known && wired ? C_GREEN : 0xFFFF9500));
+        dot.setBackground(oval(known && wired ? C_GREEN : Theme.warn()));
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(8), dp(8));
         dlp.rightMargin = dp(9);
         sr.addView(dot, dlp);
@@ -4027,7 +4182,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             LinearLayout dr = new LinearLayout(this);
             dr.setOrientation(LinearLayout.HORIZONTAL);
             dr.setGravity(Gravity.CENTER_VERTICAL);
-            dr.setBackground(round(Theme.inner(), 10));
+            dr.setBackground(cap(Theme.inner()));
             LinearLayout.LayoutParams dwlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             dwlp.leftMargin = dp(14);
@@ -4088,6 +4243,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         }
 
         // 底稿状态：没存的两项标红，点一下就进备份页（不用自己去找）
+        adoptBkFromDisk();
         boolean bp = progOk(), bf = flashOk();
         String progTxt = bp ? hhmm(bkProgAt) + " ✓"
                 : bkProgAt > 0 ? "文件不在了"
@@ -4170,40 +4326,22 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         // ---------- 刷完补几样：按「选中的固件」是哪一族给，不按电台回话猜
         // 这几家各缺各的：OpenDMR 缺字库、dm32-zh 缺中文点阵和开机图、HK6B 缺外挂字库和离线地图；
         // 射频树上的纯构建（RadioFoundry / NXDN / Mayhem）和 WaveX 刷完什么都不用补。
-        String famKey = idSel != null ? idSel.key : "";
-        if (famKey == null || famKey.isEmpty()) {
-            if (isMayhem()) famKey = "mayhem";
-            else if (famKind() == 1) famKey = "opendmr";
-            else if (famKind() == 2) famKey = "wavex";
-            else if (famKind() == 3) famKey = "radiofoundry";
-            else if (famKind() == 0) famKey = "stock";
-        }
+        String famKey = selFamKey();
         boolean isHk = "hk6b".equals(famKey);
         boolean isOd = "opendmr".equals(famKey);
         boolean isZh = "zh".equals(famKey);
+        // 2.34.5：原来这几样铺成一串灰字，越堆越长 —— 「救急通道」被挤到屏幕外只剩 3px，等于点不到。
+        // 现在各收成一条整条可点的大按钮，点进去每一项也是整条按钮。
         if (isHk || isOd || isZh) {
-            LinearLayout after = listCardS(isHk ? "刷完补三样" : "刷完补两样");
-            if (isHk) {
-                greyRow(after, "外挂字库", "0xEC0000 · 显示中文", () -> advSub(1, "外挂字库", this::tabHkFont));
-                greyRow(after, "离线地图 · APRS Map", "4 MB · V11 P130 起", () -> advSub(1, "离线地图", this::tabHkMap));
-                greyRow(after, "开机画面", "换图 / 恢复默认", () -> advSub(1, "开机画面", this::tabArt));
-            } else if (isOd) {
-                greyRow(after, "字库与界面语言", "中文 / 多语言包", () -> advSub(1, "字库与界面语言", this::tabFont));
-                greyRow(after, "开机画面", "换图 / 恢复默认", () -> advSub(1, "开机画面", this::tabArt));
-            } else {
-                greyRow(after, "中文字库 16/20/24px", "7,445 字 · 0xEC0000", () -> advSub(1, "中文字库", this::tabHkFont));
-                greyRow(after, "开机图与壁纸", "换图 / 恢复默认", () -> advSub(1, "开机图与壁纸", this::tabArt));
-            }
-            body.addView(after);
+            body.addView(entryCard(isHk ? "刷完补三样" : "刷完补两样",
+                    isHk ? "外挂字库 · 离线地图 · 开机画面"
+                            : isOd ? "字库与界面语言 · 开机画面" : "中文字库 · 开机图与壁纸",
+                    () -> advSub(1, isHk ? "刷完补三样" : "刷完补两样", this::tabAfterCare)));
         }
 
         // ---------- 刷坏了怎么办：越往下越严重（能连上就写回备份 → 不行再走 boot ROM）
-        LinearLayout hazard = listCardS("刷坏了怎么办");
-        boolean bkOk = flashOk();
-        greyRowHi(hazard, "整片备份", bkOk ? "有 · " + hhmm(bkFlashAt) : "还没有 · 点这里先建", () -> showTabFrom(4, 1));
-        greyRow(hazard, "中文固件入口", "中文菜单 / 中文显示", this::pickZhFirmware);
-        greyRow(hazard, "救急通道（boot ROM）", "连不上时才用", this::rescueSheet);
-        body.addView(hazard);
+        body.addView(entryCard("刷坏了怎么办", "整片备份 · 中文固件入口 · 救急通道",
+                () -> advSub(1, "刷坏了怎么办", this::tabHazard)));
 
         // ---------- 上次刷入：不是入口，收成主卡底下一行小字（省一张卡，补三样的族也放得下）
         TextView lastLine = text(lastFlash != null
@@ -4218,6 +4356,104 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             pageScroll.lock = true;
             pageScroll.setVerticalScrollBarEnabled(false);
         }
+    }
+
+    /** 现在选中的那份固件是哪一族（决定刷完要不要补东西、能不能写码表）。 */
+    String selFamKey() {
+        Firmware.Ident id = picked != null ? Firmware.identify(picked)
+                : Firmware.identOfCatalog(selFw);
+        String k = id != null ? id.key : "";
+        if (k != null && !k.isEmpty()) return k;
+        if (isMayhem()) return "mayhem";
+        int fk = famKind();
+        if (fk == 1) return "opendmr";
+        if (fk == 2) return "wavex";
+        if (fk == 3) return "radiofoundry";
+        if (fk == 0) return "stock";
+        return "";
+    }
+
+    /** 一条整块可点的大按钮：左边标题 + 一行说明，右边箭头。刷写页那两个二级入口用。 */
+    LinearLayout entryCard(String title, String sub, Runnable r) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.HORIZONTAL);
+        c.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        c.setBackground(cap(Theme.card()));
+        c.setPadding(dp(22), dp(13), dp(16), dp(13));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(10);
+        c.setLayoutParams(lp);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(text(title, Theme.txt(), 16));
+        if (sub != null && !sub.isEmpty()) box.addView(text(sub, Theme.sub2(), 11));
+        c.addView(box, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        c.addView(text("\u203A", Theme.sub3(), 17));
+        c.setOnClickListener(v -> r.run());
+        return c;
+    }
+
+    /** 二级页：刷完要补的那几样，按族给，每一项都是整条大按钮。 */
+    void tabAfterCare() {
+        String k = selFamKey();
+        boolean hk = "hk6b".equals(k), od = "opendmr".equals(k), zh = "zh".equals(k);
+        LinearLayout c = cardH("刷完补什么",
+                "选中的是 " + fwMain() + "。这一族缺什么就补什么，跟刷固件是分开的两次写入，"
+                        + "刷完再点也不会重刷程序和码表。");
+        if (hk) {
+            c.addView(bigButton("外挂字库 · 0xEC0000 · 显示中文", C_GREEN,
+                    v -> advSub(1, "外挂字库", this::tabHkFont)));
+            c.addView(bigButton("离线地图 · APRS Map · 4 MB", C_BLUE,
+                    v -> advSub(1, "离线地图", this::tabHkMap)));
+            c.addView(bigButton("开机画面 · 换图 / 恢复默认", Theme.acc(),
+                    v -> advSub(1, "开机画面", this::tabArt)));
+        } else if (od) {
+            c.addView(bigButton("字库与界面语言 · 中文 / 多语言包", C_GREEN,
+                    v -> advSub(1, "字库与界面语言", this::tabFont)));
+            c.addView(bigButton("开机画面 · 换图 / 恢复默认", C_BLUE,
+                    v -> advSub(1, "开机画面", this::tabArt)));
+        } else if (zh) {
+            c.addView(bigButton("中文字库 16/20/24px · 7,445 字", C_GREEN,
+                    v -> advSub(1, "中文字库", this::tabHkFont)));
+            c.addView(bigButton("开机图与壁纸 · 换图 / 恢复默认", C_BLUE,
+                    v -> advSub(1, "开机图与壁纸", this::tabArt)));
+        } else {
+            c.addView(text("这一族刷完不用补：纯构建（RadioFoundry / NXDN / Mayhem）和 WaveX "
+                    + "的镜像都是完整的，字库、开机图都自带。", Theme.sub2(), 12));
+        }
+        body.addView(c);
+    }
+
+    /** 二级页：刷坏了怎么办 —— 越往下越严重，每项一整条按钮。 */
+    void tabHazard() {
+        boolean bkOk = flashOk();
+        LinearLayout c = cardH("刷坏了怎么办",
+                "越往下越严重：还能连上就先写回备份，连排线都不回话才走 boot ROM。");
+        c.addView(bigButton(bkOk ? "整片备份 · 有 " + hhmm(bkFlashAt) + " · 写回"
+                        : "整片备份 · 还没有，先建一份", C_GREEN,
+                v -> showTabFrom(4, 1)));
+        c.addView(bigButton("中文固件入口 · 中文菜单 / 中文显示", Theme.acc(),
+                v -> pickZhFirmware()));
+        c.addView(bigButton("救急通道（boot ROM）· 连不上时才用", C_RED,
+                v -> rescueSheet()));
+        body.addView(c);
+    }
+
+    /** 2.34.5：刚刷完，顺手问一句「接着写字库 / 语言包？」—— 这几族刷完字库是空的，
+     *  界面会是英文或方框；以前得自己想起来再进「字库与界面语言」换一份，0.13.3 就容易漏。 */
+    void askFontAfterFlash() {
+        if (isFinishing()) return;
+        String k = selFamKey();
+        if (!("opendmr".equals(k) || "hk6b".equals(k) || "zh".equals(k))) return;
+        String ver = fwMain();
+        themed()
+                .setTitle("接着写字库 / 语言包？")
+                .setMessage("这一族刷完字库是空的：菜单要么是英文，要么是方框。\n"
+                        + "现在补一份跟 " + ver + " 同版本的语言包，界面才是完整的；以后也能从刷写页进去补。")
+                .setNegativeButton("以后再说", null)
+                .setPositiveButton("去写", (d, w) -> advSub(1, "字库与界面语言", this::tabFont))
+                .show();
     }
 
     /** 挑固件：四类入口 + 中文界面固件，全部在这一张二级菜单里。 */
@@ -4325,7 +4561,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(round(Theme.row(), 12));
+        row.setBackground(cap(Theme.row()));
         row.setPadding(dp(14), dp(10), dp(12), dp(10));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -4386,13 +4622,19 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     boolean bkFileOk(String name, long size) {
         if (name == null || name.isEmpty() || size <= 0) return false;
         File f = new File(privDir(), name);
-        return f.isFile() && f.length() == size;
+        if (f.isFile() && f.length() == size) return true;
+        // 2.34.5：私有目录那份会随卸载重装消失，但「下载/DM32/备份」里那份还在，照样算数
+        File g = new File(bkPubDir(), name);
+        return g.isFile() && g.length() == size;
     }
 
     boolean progOk() { return bkProgAt > 0 && bkFileOk(bkProgName, bkProgSize); }
     boolean flashOk() { return bkFlashAt > 0 && bkFileOk(bkFlashName, bkFlashSize); }
     /** 记过时间戳、文件却没了：闸门里要说出来，并且不许拿它当底稿。 */
-    boolean bkGone() { return (bkProgAt > 0 && !progOk()) || (bkFlashAt > 0 && !flashOk()); }
+    boolean bkGone() {
+        if (bkGoneAdopted) return false;
+        return (bkProgAt > 0 && !progOk()) || (bkFlashAt > 0 && !flashOk());
+    }
 
     /** 下载 / 存下来的东西统一放到 下载/DM32 下面，按用途分格：文件管理器里一眼找得到，不堆在根上。 */
     static final String DM_ROOT = "DM32";
@@ -4607,7 +4849,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
         lockTag = text("", 0xFFFFFFFF, 12);
         lockTag.setTypeface(Typeface.DEFAULT_BOLD);
-        lockTag.setBackground(oval2(0xFFD32F2F, 20));
+        lockTag.setBackground(oval2(Theme.red(), 20));
         lockTag.setPadding(dp(12), dp(5), dp(12), dp(5));
         p.addView(lockTag);
 
@@ -4656,7 +4898,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         lockAct.setAllCaps(false);
         lockAct.setTextSize(15);
         lockAct.setTextColor(Theme.sub());
-        lockAct.setBackground(round(Theme.row(), 12));
+        lockAct.setBackground(cap(Theme.row()));
         LinearLayout.LayoutParams la = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
         la.topMargin = dp(12);
         lockAct.setLayoutParams(la);
@@ -4722,6 +4964,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         lockBusy = true;
         keepOn(true);                        // 跑着时屏幕别睡：整机备份 35 分钟，一息屏系统就可能收掉 USB
         lockCancel = false;
+        lockSyncHold = null;
         lockDone = 0;
         lockTotal = 0;
         lockStartAt = System.currentTimeMillis();
@@ -4729,7 +4972,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         if (lock == null) return;
         ui(() -> {
             lockTag.setText(tag);
-            lockTag.setBackground(oval2(0xFFD32F2F, 20));
+            lockTag.setBackground(oval2(Theme.red(), 20));
             lockTag.setTextColor(0xFFFFFFFF);
             lockTitle.setText(title);
             lockBig.setText("0%");
@@ -4743,7 +4986,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             lockWarn.setTextColor(Theme.warn());
             lockAct.setText("停止（不存了）");
             lockAct.setTextColor(Theme.sub());
-            lockAct.setBackground(round(Theme.row(), 12));
+            lockAct.setBackground(cap(Theme.row()));
             lockActRun = () -> {
                 lockCancel = true;
                 lockPct.setText("正在停……别再点");
@@ -4752,6 +4995,12 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             lock.setVisibility(View.VISIBLE);
             lock.postDelayed(() -> {           // 三秒半还没进度：多半电台没回话，直接说出来
                 if (!lockBusy || lockCancel || lockDone > 0) return;
+                String hold = lockSyncHold;    // 等 boot ROM 这种「只在等、没进度」的活自己给文案
+                if (hold != null) {
+                    lockSync.setText(hold);
+                    lockSync.setTextColor(Theme.warn());
+                    return;
+                }
                 lockSync.setText("● 电台 · 还没回话（正常开机了吗？）");
                 lockSync.setTextColor(Theme.warn());
             }, 3500);
@@ -4786,6 +5035,16 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         });
     }
 
+    /** 锁屏上的「阶段名」那一行（刷写时是「正在和电台握手……」）。任何线程可调。 */
+    void lockStepText(String s) {
+        if (lockStep == null) return;
+        ui(() -> {
+            if (!lockBusy || lockStep == null) return;
+            lockStep.setVisibility(View.VISIBLE);
+            lockStep.setText(s);
+        });
+    }
+
     /** 按已读速度估个剩余时间；刚起步不瞎猜。 */
     long etaSec(long done, long total) {
         if (done <= 0 || total <= done) return 0;
@@ -4796,6 +5055,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     long lockStartAt;
     long lockLastUi;
+    /** 等 boot ROM 这类「没有进度、只有等」的活：锁屏上那句常驻提示（null = 走默认） */
+    volatile String lockSyncHold;
 
     /** 结束（ok=true 走完成卡，false 走失败卡）。任何线程可调。 */
     void lockEnd(String tag, String title, String body, boolean ok, Runnable after) {
@@ -4811,10 +5072,11 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         lockBusy = false;
         keepOn(false);
         lockCancel = false;
+        lockSyncHold = null;
         if (lock == null) return;
         ui(() -> {
             lockTag.setText(tag);
-            lockTag.setBackground(oval2(ok ? Theme.ok() : 0xFFD32F2F, 20));
+            lockTag.setBackground(oval2(ok ? Theme.ok() : Theme.red(), 20));
             lockTag.setTextColor(0xFFFFFFFF);
             lockTitle.setText(title);
             lockBig.setText(ok ? "✓ 完成" : (wasFlash ? "✕ 没刷成" : "✕ 没读成"));
@@ -4859,7 +5121,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             if (lock == null) return;
             if (lockTag != null) {
                 lockTag.setText("正在刷入 · 别动线");
-                lockTag.setBackground(oval2(0xFFD32F2F, 20));
+                lockTag.setBackground(oval2(Theme.red(), 20));
                 lockTag.setTextColor(0xFFFFFFFF);
             }
             if (lockTitle != null) lockTitle.setText(title);
@@ -5142,8 +5404,56 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         return new SimpleDateFormat("MM-dd HH:mm", Locale.US).format(new Date(t));
     }
 
+    /**
+     * 2.34.5：账本（SharedPreferences）会被卸载重装清掉，但备份文件多半还躺在「下载/DM32/备份」里。
+     * 这里反查一遍磁盘，把还在的整机包 / 程序区备份认回来——不然刷机闸门会一直说「整片 还没存」，
+     * 明明有 9 MB 的数据区底稿也不让刷。只跑一次（bkAdopted 挡住），认回来的会写回账本。
+     */
+    boolean bkAdopted;
+    void adoptBkFromDisk() {
+        if (bkAdopted) return;
+        bkAdopted = true;
+        boolean dirty = false;
+        if (bkFlashAt <= 0) {
+            File best = null;
+            for (File f : myWholeBackups()) {          // 取最大的那份：完整整片 9 MB 比部分备份 5 MB 更该当底稿
+                if (best == null || f.length() > best.length()) best = f;
+            }
+            if (best != null) {
+                bkFlashAt = best.lastModified();
+                bkFlashName = best.getName();
+                bkFlashSize = best.length();
+                dirty = true;
+                say("备份目录里还留着整机包 " + best.getName() + "（" + Firmware.pretty((int) best.length())
+                        + "），认回成数据区底稿");
+            }
+        }
+        if (bkProgAt <= 0) {
+            java.util.List<File> ps = myProgBackups();
+            if (!ps.isEmpty()) {
+                File f = ps.get(0);
+                bkProgAt = f.lastModified();
+                bkProgName = f.getName();
+                bkProgSize = f.length();
+                dirty = true;
+                say("备份目录里还留着程序区备份 " + f.getName() + "（" + Firmware.pretty((int) f.length())
+                        + "），认回成程序区底稿");
+            }
+        }
+        if (!dirty) return;
+        getSharedPreferences("dm32", MODE_PRIVATE).edit()
+                .putLong("bkProgAt", bkProgAt).putLong("bkFlashAt", bkFlashAt)
+                .putString("bkProgName", bkProgName).putString("bkFlashName", bkFlashName)
+                .putLong("bkProgSize", bkProgSize).putLong("bkFlashSize", bkFlashSize).apply();
+        if (flashOk()) clearFlashNoRead();              // 整片认回来了：别再拿「底稿存不了」拦人
+        bkGoneAdopted = true;
+    }
+    /** 走的是「从磁盘认回来」这条路时，闸门不要弹「文件已经不在手机里了」。 */
+    boolean bkGoneAdopted;
+
     /** 这台的两份底稿是不是都在手机里（文件删了就不算）。 */
     boolean hasBase() {
+        adoptBkFromDisk();
         boolean needProg = !area5No;
         return flashOk() && (progOk() || !needProg);
     }
@@ -5510,25 +5820,57 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         java.util.HashSet<String> seen = new java.util.HashSet<>();
         File[] fs = fwDir().listFiles();
         if (fs != null) for (File f : fs) {
-            if (!f.isFile() || !f.getName().toLowerCase().endsWith(".bin")) continue;
-            // 2.34.2：数据镜像（_fwdata.bin、xxx-data.bin、opendmr_data.bin）不是固件，不进「本机已有」
-            String low = f.getName().toLowerCase();
-            if (low.equals("_fwdata.bin") || low.contains("data")) continue;
+            if (!f.isFile() || !isFwFileName(f.getName())) continue;
             if (seen.add(f.getName())) out.add(f);
         }
         // 2.34.1：用户自己塞进「下载/DM32/固件」的也能在「本机已有」里点到（以前只认 App 自己目录，
-        // 微信/浏览器存下来的镜像得走「自定义 → 从手机里挑」才找得到）。数据镜像不算固件，跳过。
-        File[] dl = new File(android.os.Environment.getExternalStoragePublicDirectory(
-                android.os.Environment.DIRECTORY_DOWNLOADS), "DM32/固件").listFiles();
+        // 微信/浏览器存下来的镜像得走「自定义 → 从手机里挑」才找得到）。
+        // 2.34.5：这条以前其实一直是空的 —— manifest 里没申请全盘权限，分区存储下 listFiles 返回 null，
+        // 40 多份文件一份都认不到；现在权限补上了，zip 与数据镜像也一起收，靠行尾徽标区分，
+        // 不再像 2.34.2 那样一把 contains("data") 把名字带 data 的正常固件也扔掉。
+        File[] dl = dlFwDir().listFiles();
         if (dl != null) for (File f : dl) {
             String n = f.getName();
-            String low = n.toLowerCase();
-            if (!f.isFile() || !low.endsWith(".bin")) continue;
-            if (low.contains("data") || n.startsWith("备份_")) continue;
+            if (!f.isFile() || !isFwFileName(n)) continue;
+            if (n.startsWith("备份_")) continue;
             if (seen.add(n)) out.add(f);
         }
-        java.util.Collections.sort(out, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        // 2.34.5：按放进来的时间倒序 —— 刚拷进来、刚下完的那份永远在第一行，不用再翻半天
+        java.util.Collections.sort(out, (a, b) -> {
+            long d = b.lastModified() - a.lastModified();
+            if (d != 0) return d > 0 ? 1 : -1;
+            return a.getName().compareToIgnoreCase(b.getName());
+        });
         localFws = out;
+    }
+
+    /** 「下载/DM32/固件」：拷进去的东西都在这儿，全盘权限到手前读不到。 */
+    File dlFwDir() {
+        return new File(android.os.Environment.getExternalStoragePublicDirectory(
+                android.os.Environment.DIRECTORY_DOWNLOADS), "DM32/固件");
+    }
+
+    /** 列表认的文件：.bin 与 .zip（.zip 是整机包，2.34.3 起带数据镜像）。 */
+    static boolean isFwFileName(String n) {
+        String low = n.toLowerCase();
+        return low.endsWith(".bin") || low.endsWith(".zip");
+    }
+
+    /** 真正的数据镜像：_fwdata.bin / xxx-data.bin / xxx_data.bin。 */
+    static boolean isDataImageName(String n) {
+        String low = n.toLowerCase();
+        if (low.equals("_fwdata.bin")) return true;
+        String core = low.endsWith(".zip") ? low.substring(0, low.length() - 4) : low;
+        if (core.endsWith(".bin")) core = core.substring(0, core.length() - 4);
+        return core.endsWith("-data") || core.endsWith("_data");
+    }
+
+    /** 列表每行的类型：1=整机包（程序+数据） 2=数据镜像 0=程序镜像。 */
+    static int fwFileKind(String name) {
+        if (isDataImageName(name)) return 2;
+        String low = name.toLowerCase();
+        if (low.endsWith(".zip") || low.contains("dual")) return 1;
+        return 0;
     }
 
     /** 本地已下载里第一个「带在线升级」的镜像：新手在有它的前提下，就不用被推进更新模式。 */
@@ -7875,7 +8217,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(round(on ? Theme.rowOn() : Theme.row(), 12));
+        row.setBackground(cap(on ? Theme.rowOn() : Theme.row()));
         row.setPadding(dp(10), dp(8), dp(10), dp(8));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -8122,8 +8464,14 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             cus.addView(button("下这个地址", v -> downloadFromField(cl)));
             body.addView(cus);
         } else if ("local".equals(mode)) {
-            LinearLayout c = cardH("已经下好的固件", "App 的 firmware 目录里的 .bin，点一行就选它；长按一行删掉它（只删手机上的文件，电台不碰）。"
-                    + "\n要清一堆旧的，点下面那颗「多选删除」。");
+            // 2.34.5：这页内容会超一屏（几十份镜像 + 多选删除），从锁死的一级页进来必须放开纵向滚动，
+            // 否则整页连顶部都拖不动，第 10 份之后永远看不到。
+            unlockScroll();
+            LinearLayout c = cardH("已经下好的固件",
+                    "按放进来的时间从新到旧排，点一行就选它；长按一行删掉它（只删手机上的文件，电台不碰）。"
+                            + "\n整机包（zip）和程序镜像都能选，数据镜像是配着写的、点了会说明。");
+            if (localFws == null) scanLocal();
+            if (localFws != null && localFws.size() > 3) c.addView(filterBar());
             localInto(c);
             if (localFws != null && !localFws.isEmpty()) {
                 // 不再用整条大红填充按钮：跟 iOS 风其它页一致，就一行红字
@@ -8266,7 +8614,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         final TextView more = text("展开全部 ▾", Theme.acc(), 12);
         more.setGravity(Gravity.CENTER);
         more.setPadding(dp(12), dp(7), dp(12), dp(7));
-        more.setBackground(round(Theme.inner(), 10));
+        more.setBackground(cap(Theme.inner()));
         more.setOnClickListener(v -> {
             boolean open = n.getMaxLines() == 2;
             n.setMaxLines(open ? 200 : 2);
@@ -8292,7 +8640,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         final boolean isRf = "radiofoundry".equals(it.family);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
-        row.setBackground(round(newest ? Theme.row() : Theme.zebra(), 12));
+        row.setBackground(cap(newest ? Theme.row() : Theme.zebra()));
         row.setPadding(dp(14), dp(10), dp(12), dp(10));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -8312,11 +8660,14 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             TextView badge = text("最新", Theme.ok(), 11);
             badge.setTypeface(Typeface.DEFAULT_BOLD);
             badge.setPadding(dp(8), dp(2), dp(8), dp(2));
-            badge.setBackground(round(Theme.okBg(), 9));
+            badge.setBackground(cap(Theme.okBg()));
             head.addView(badge);
         }
         final boolean on = isPinned(it.id);
         TextView star = text(on ? "★" : "☆", on ? Theme.star() : Theme.sub3(), 17);
+        star.setGravity(Gravity.CENTER);
+        star.setBackground(cap(Theme.inner()));
+        star.setPadding(dp(9), dp(3), dp(9), dp(3));
         star.setPadding(dp(12), 0, 0, 0);
         star.setOnClickListener(v -> togglePin(it));
         head.addView(star);
@@ -8491,7 +8842,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         boolean lineOn = isPinned(it.id);
         if (older != null) for (Remote.Item o : older) if (isPinned(o.id)) lineOn = true;
         TextView star = text(lineOn ? "★ 已置顶" : "☆ 置顶", lineOn ? Theme.star() : Theme.sub3(), 13);
-        star.setPadding(dp(10), dp(2), 0, dp(2));
+        star.setGravity(Gravity.CENTER);
+        star.setBackground(cap(Theme.inner()));
+        star.setPadding(dp(10), dp(3), dp(10), dp(3));
         final boolean on0 = lineOn;
         star.setOnClickListener(v -> togglePinLine(it, older, on0));
         line.addView(star);
@@ -8518,13 +8871,17 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         // 想先看版本说明/校验值再去下载的人有地方点。
         if (!isRf && !it.page.isEmpty() && !it.url.isEmpty()) {
             TextView pv = text("↗ 先看官方页（版本说明、校验值）", Theme.acc(), 12);
-            pv.setPadding(dp(20), dp(8), 0, 2);
+            pv.setGravity(Gravity.CENTER);
+            pv.setBackground(cap(Theme.rowOn()));
+            pv.setPadding(dp(12), dp(6), dp(12), dp(6));
             row.addView(pv);
             pv.setOnClickListener(v -> openFwPage(it));
         }
         if (isRf) {
             TextView pv = text("↗ 想自己编的话，开官方网页", Theme.acc(), 12);
-            pv.setPadding(dp(20), dp(8), 0, 2);
+            pv.setGravity(Gravity.CENTER);
+            pv.setBackground(cap(Theme.rowOn()));
+            pv.setPadding(dp(12), dp(6), dp(12), dp(6));
             row.addView(pv);
             pv.setOnClickListener(v -> openFwPage(it));
         }
@@ -8891,39 +9248,68 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             c.addView(text("firmware 目录里还没有镜像。用上面「从手机里选」挑一个，或下面在线下载一份。", Theme.sub2(), 12));
             return;
         }
+        int shown = 0;
         for (File f : localFws) {
+            // 2.34.5：顶部那排筛选，-1=全部，其余同 fwFileKind（0 程序 / 1 整机 / 2 数据）
+            if (localFilter >= 0 && fwFileKind(f.getName()) != localFilter) continue;
+            shown++;
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.VERTICAL);
             row.setPadding(dp(14), dp(10), dp(12), dp(10));
-            row.setBackground(round(Theme.row(), 12));
+            row.setBackground(cap(Theme.row()));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.bottomMargin = dp(6);
             row.setLayoutParams(lp);
+
+            // 第一行：文件名（放不下就中间省略）+ 类型徽标
+            LinearLayout head = new LinearLayout(this);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            TextView nm = text(f.getName(), Theme.txt(), 14);
+            nm.setSingleLine(true);
+            nm.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            head.addView(nm, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            int kind = fwFileKind(f.getName());
+            head.addView(fwKindTag(kind));
+            row.addView(head);
+
             final byte[] data;
             String fam;
             try {
-                data = readAll(f);
-                Firmware.Ident id = Firmware.identify(data);
-                fam = id == null ? "认不出族" : id.label;
+                // zip 是整机包：里面是程序镜像 + 数据镜像，这一行不解，点了给条明路
+                data = f.getName().toLowerCase().endsWith(".zip") ? null : readAll(f);
+                if (data == null) {
+                    fam = "整机包 · 含程序与数据";
+                } else {
+                    Firmware.Ident id = Firmware.identify(data);
+                    fam = id == null ? "认不出族" : id.label;
+                }
             } catch (Exception e) {
-                row.addView(text(f.getName() + "（读不了）", Theme.warn(), 14));
+                row.addView(text("读不了：" + oneLine(e.toString(), 60), Theme.warn(), 12));
                 c.addView(row);
                 continue;
             }
-            row.addView(text(f.getName(), Theme.txt(), 14));
-            row.addView(text(Firmware.pretty(data.length) + " · " + fam, Theme.sub2(), 11));
+            row.addView(text(Firmware.pretty((int) f.length()) + " · " + stamp(f.lastModified())
+                    + " · " + fam, Theme.sub2(), 11));
             final String family = fam;
-            row.setOnClickListener(v -> pickConfirm(f.getName(), data, family,
-                    switchHint(Firmware.identify(data)), () -> {
-                        picked = data;
-                        pickedName = f.getName();
-                        selFw = null;
-                        fwChosenByUser = true;
-                        autoSwitchTried = true;
-                        say("已选中本地镜像：" + f.getName());
-                        showTab(1);
-                    }));
+            if (kind == 2) {
+                // 数据镜像单独点没用：它得配一份程序镜像一起写，别让人以为点下去就能刷
+                row.setOnClickListener(v -> say("这是数据镜像，得跟程序镜像配着写：先点程序那行选好，再来「换」里换数据区。"));
+            } else if (data == null) {
+                row.setOnClickListener(v -> say("这是整机包（zip）：用「自定义 / 直链 → 从手机里挑」选它，App 会自己拆出程序和数据。"));
+            } else {
+                row.setOnClickListener(v -> pickConfirm(f.getName(), data, family,
+                        switchHint(Firmware.identify(data)), () -> {
+                            picked = data;
+                            pickedName = f.getName();
+                            selFw = null;
+                            fwChosenByUser = true;
+                            autoSwitchTried = true;
+                            say("已选中本地镜像：" + f.getName());
+                            showTab(1);
+                        }));
+            }
             // 长按删掉这份镜像：本机固件越攒越多，占地方又碍事；删的只是手机上的文件
             final File lf = f;
             row.setOnLongClickListener(v -> {
@@ -8932,6 +9318,77 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             });
             c.addView(row);
         }
+        if (shown == 0) {
+            c.addView(text("按当前筛选这里没有别的了，切回「全部」看看。", Theme.sub2(), 12));
+        }
+        // 2.34.5：底部那句「还有几份」+ 滚动条，让人知道这页能往下滑
+        if (shown > 0) {
+            TextView left = text(shown == localFws.size()
+                    ? "共 " + shown + " 份，已到底"
+                    : "↓ 还有 " + (localFws.size() - shown) + " 份，往下滑", Theme.sub2(), 11);
+            left.setPadding(0, dp(4), 0, dp(2));
+            left.setGravity(android.view.Gravity.CENTER);
+            c.addView(left);
+        }
+    }
+
+    /** 2.34.5：「本机已有」顶部那排筛选 —— 全部 / 整机包 / 程序镜像 / 数据镜像。 */
+    LinearLayout filterBar() {
+        int nAll = localFws.size(), nFull = 0, nProg = 0, nData = 0;
+        for (File f : localFws) {
+            int k = fwFileKind(f.getName());
+            if (k == 1) nFull++;
+            else if (k == 2) nData++;
+            else nProg++;
+        }
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setBackground(cap(Theme.rowOn()));
+        bar.setPadding(dp(4), dp(4), dp(4), dp(4));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.bottomMargin = dp(10);
+        bar.setLayoutParams(blp);
+        addFilterChip(bar, "全部", -1, nAll);
+        addFilterChip(bar, "整机", 1, nFull);
+        addFilterChip(bar, "程序", 0, nProg);
+        addFilterChip(bar, "数据", 2, nData);
+        return bar;
+    }
+
+    void addFilterChip(LinearLayout bar, String label, int code, int n) {
+        TextView v = text(n > 0 ? label + " " + n : label,
+                localFilter == code ? Theme.acc() : Theme.sub2(), 12);
+        v.setGravity(android.view.Gravity.CENTER);
+        v.setPadding(dp(6), dp(8), dp(6), dp(8));
+        if (localFilter == code) v.setBackground(cap(Theme.card()));
+        v.setOnClickListener(x -> {
+            localFilter = code;
+            body.removeAllViews();
+            tabFwPicker("local");
+        });
+        bar.addView(v, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+    }
+
+    /** 本地固件行尾的类型徽标：整机包 / 程序镜像 / 数据镜像。 */
+    TextView fwKindTag(int kind) {
+        String t = kind == 1 ? "整机包" : kind == 2 ? "数据镜像" : "程序镜像";
+        int bgC = kind == 1 ? Theme.okBg() : kind == 2 ? Theme.warnBg() : Theme.rowOn();
+        int txC = kind == 1 ? Theme.ok() : kind == 2 ? Theme.warn() : Theme.blue();
+        TextView v = text(t, txC, 10);
+        v.setPadding(dp(6), dp(3), dp(6), dp(3));
+        v.setBackground(cap(bgC));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(8);
+        v.setLayoutParams(lp);
+        return v;
+    }
+
+    /** 列表里那行时间：12-30 09:35。 */
+    static String stamp(long ms) {
+        return new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US)
+                .format(new java.util.Date(ms));
     }
 
     /** 删掉 firmware 目录里的一份镜像。只动手机上的文件，电台一点不碰。 */
@@ -9069,6 +9526,38 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     byte[] bytes = o.toByteArray();
                     String nm = uriName(u);      // 2.33.7：以前这里是 primary:Download/DM32….bin，看着像坏了
                     say("读到文件：" + nm + " " + bytes.length + " 字节");
+                    // 2.34.5：挑来的东西先看一眼像不像固件。原来不管选到什么（照片、apk、文档）
+                    // 都一声不响当整机镜像往下读，真写进电台就开不了机了。
+                    final boolean zip0 = nm.toLowerCase().endsWith(".zip")
+                            || (bytes.length > 4 && bytes[0] == 'P' && bytes[1] == 'K');
+                    final boolean seems = zip0 || nm.toLowerCase().endsWith(".bin")
+                            || (bytes.length > 300000 && bytes.length < 1200000);
+                    if (!seems) {
+                        final String nn = nm;
+                        final int sz = bytes.length;
+                        final java.util.concurrent.CountDownLatch latch =
+                                new java.util.concurrent.CountDownLatch(1);
+                        final boolean[] go = new boolean[]{false};
+                        runOnUiThread(() -> themed()
+                                .setTitle("这看着不像固件")
+                                .setMessage("文件：" + nn + "\n大小：" + Firmware.pretty(sz)
+                                        + "\n\n既不是 .bin 也不是 .zip，名字也认不出是哪一家的镜像。\n"
+                                        + "硬当成整机镜像写进电台，可能开不了机，只能走救急通道救回来。")
+                                .setNegativeButton("算了", (d, w) -> latch.countDown())
+                                .setPositiveButton("仍然继续", (d, w) -> {
+                                    go[0] = true;
+                                    latch.countDown();
+                                })
+                                .show());
+                        try {
+                            latch.await();
+                        } catch (InterruptedException ignored) {
+                        }
+                        if (!go[0]) {
+                            say("这一份没动，换个文件再挑");
+                            return;
+                        }
+                    }
                     // 2.34.2：人从 GitHub 下回来的是 zip，直接挑它就行：程序和数据镜像一起拿出来
                     boolean isZip = nm.toLowerCase().endsWith(".zip")
                             || (bytes.length > 4 && bytes[0] == 'P' && bytes[1] == 'K');
@@ -10202,6 +10691,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                             hint.setText(radioMode == null
                                     ? "刷完了 · 这次没识别上，点 ② 再认一次"
                                     : "刷完了 · 已重新识别：" + radioMode.replace("运行固件 · ", ""));
+                            // 2.34.5：刷完顺手问一句语言包，别让人忘了新页面还没中文
+                            askFontAfterFlash();
                         });
                     }, "post-flash-identify").start();
                 }
@@ -10306,7 +10797,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         addBkRow(one, "信道 · 码表", (famKind() == 2 ? "WaveX 48 扇区 · 10 秒" : "32 KB · 10 秒") + " · 点这一行备份",
                 n == 0 ? "还没有" : n + " 份",
                 () -> preBackup("信道", this::doBackupChannel), this::pickMyBackup);
-        addRow(one, "自动快照 · 写前", snaps.isEmpty() ? "暂时没有"
+        addRowP(one, "自动快照 · 写前", snaps.isEmpty() ? "暂时没有"
                 : snaps.size() + " 份 · " + Firmware.pretty((int) snapBytes), this::pickAutoSnaps);
         addRowRed(one, "从备份写回（整机 / 程序区 / 码表）", () -> {
             bkRestorePage = true;
@@ -10371,7 +10862,22 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 if (holder[0] != null) holder[0].dismiss();
                 it.act.run();
             };
-            LinearLayout row = addRow(list, it.label, null, go, false);
+            int beforeIdx = list.getChildCount();
+            LinearLayout row = addRowP(list, it.label, null, go);
+            // 菜单行也做成胶囊：去掉自动加的细线，给底色和留边
+            // addRow 会先塞一条 hairline 在 index=beforeIdx；胶囊之间不要那根线
+            if (list.getChildCount() > beforeIdx
+                    && !(list.getChildAt(beforeIdx) instanceof LinearLayout)) {
+                list.removeViewAt(beforeIdx);
+            }
+            row.setBackground(cap(Theme.inner()));
+            row.setPadding(dp(20), dp(10), dp(16), dp(10));
+            LinearLayout.LayoutParams mlp2 = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mlp2.leftMargin = dp(10);
+            mlp2.rightMargin = dp(10);
+            mlp2.topMargin = dp(4);
+            row.setLayoutParams(mlp2);
             TextView tl = (TextView) row.getChildAt(0);
             if (it.danger || it.color == C_RED || it.color == C_RED_BG) {
                 tl.setTextColor(C_RED_TEXT);
@@ -10406,6 +10912,14 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         cancel.setOnClickListener(v -> {
             if (holder[0] != null) holder[0].dismiss();
         });
+        cancel.setBackground(cap(Theme.inner()));
+        LinearLayout.LayoutParams clp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp2.leftMargin = dp(14);
+        clp2.rightMargin = dp(14);
+        clp2.topMargin = dp(10);
+        clp2.bottomMargin = dp(10);
+        cancel.setLayoutParams(clp2);
         cancelCard.addView(cancel);
         outer.addView(cancelCard);
 
@@ -10459,7 +10973,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         final AlertDialog[] holder = new AlertDialog[1];
         TextView close = text("知道了", Theme.blue(), 16);
         close.setGravity(Gravity.CENTER);
-        close.setPadding(0, dp(16), 0, dp(10));
+        close.setBackground(cap(Theme.inner()));
+        close.setPadding(0, dp(13), 0, dp(13));
         close.setOnClickListener(v -> {
             if (holder[0] != null) holder[0].dismiss();
         });
@@ -10518,7 +11033,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         if (edit != null) {
             TextView ed = text("改这一条", Theme.blue(), 16);
             ed.setGravity(Gravity.CENTER);
-            ed.setPadding(0, dp(12), 0, dp(8));
+            ed.setBackground(cap(Theme.inner()));
+            ed.setPadding(0, dp(11), 0, dp(11));
             ed.setOnClickListener(v -> {
                 if (holder[0] != null) holder[0].dismiss();
                 edit.run();
@@ -10527,7 +11043,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         }
         TextView close = text("关闭", Theme.acc(), 16);
         close.setGravity(Gravity.CENTER);
-        close.setPadding(0, dp(12), 0, dp(8));
+        close.setBackground(cap(Theme.inner()));
+        close.setPadding(0, dp(11), 0, dp(11));
         close.setOnClickListener(v -> { if (holder[0] != null) holder[0].dismiss(); });
         btns.addView(close, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         box.addView(btns);
@@ -10740,13 +11257,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     /** 自动保底快照：写回、改设置、改写卫星前 App 自己留的那几类，故意不进「我的备份」列表。 */
     java.util.List<File> autoSnaps() {
-        java.util.List<File> out = new java.util.ArrayList<>();
-        File[] all = privDir().listFiles((dir, n) -> n.toLowerCase().endsWith(".bin") && isSnapName(n));
-        if (all != null) {
-            java.util.Arrays.sort(all, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
-            out.addAll(java.util.Arrays.asList(all));
-        }
-        return out;
+        return scanBkDirs((dir, n) -> n.toLowerCase().endsWith(".bin") && isSnapName(n));
     }
 
     long totalBytes(java.util.List<File> fs) {
@@ -10827,7 +11338,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         final java.util.List<TextView> rows = new java.util.ArrayList<>();
 
         TextView sel = text("全选", Theme.acc(), 13);
-        sel.setPadding(dp(2), dp(2), 0, dp(8));
+        sel.setGravity(Gravity.CENTER);
+        sel.setBackground(cap(Theme.rowOn()));
+        sel.setPadding(dp(12), dp(7), dp(12), dp(7));
 
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
@@ -10837,7 +11350,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             final TextView r = new TextView(this);
             r.setTextSize(14);
             r.setPadding(dp(14), dp(12), dp(14), dp(12));
-            r.setBackground(round(Theme.inner(), 10));
+            r.setBackground(cap(Theme.inner()));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.bottomMargin = dp(6);
@@ -10903,7 +11416,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
         TextView close = text("算了", Theme.sub(), 16);
         close.setGravity(Gravity.CENTER);
-        close.setPadding(0, dp(12), 0, dp(8));
+        close.setBackground(cap(Theme.inner()));
+        close.setPadding(0, dp(11), 0, dp(11));
         close.setOnClickListener(v -> {
             if (holder[0] != null) holder[0].dismiss();
         });
@@ -11026,16 +11540,10 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         return f != null && isProgSize(f.length()) && !isSnapName(f.getName().toLowerCase());
     }
 
-    /** App 备份目录里的程序区备份（1 MB / 4 MB 的 .bin），新的在前。 */
+    /** 备份目录里的程序区备份（1 MB / 4 MB 的 .bin），新的在前。 */
     java.util.List<File> myProgBackups() {
-        java.util.List<File> out = new java.util.ArrayList<>();
-        File[] all = privDir().listFiles((dir, n) -> n.toLowerCase().endsWith(".bin")
+        return scanBkDirs((dir, n) -> n.toLowerCase().endsWith(".bin")
                 && !isSnapName(n) && isProgSize(new File(dir, n).length()));
-        if (all != null) {
-            java.util.Arrays.sort(all, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
-            out.addAll(java.util.Arrays.asList(all));
-        }
-        return out;
     }
 
     /** 「程序区 · 固件本体」那一行：列出来、点开看信息、长按删。 */
@@ -11103,15 +11611,30 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 .show();
     }
 
-    /** App 自己目录里的整机包（.zip）：整机备份 / 部分备份压出来的那些。 */
-    java.util.List<File> myWholeBackups() {
+    /** 备份真正落地的地方是公用的「下载/DM32/备份」（DM_BK），私有 backup 只留老版本存的那点。 */
+    File bkPubDir() {
+        return new File(android.os.Environment.getExternalStoragePublicDirectory(
+                android.os.Environment.DIRECTORY_DOWNLOADS), "DM32/备份");
+    }
+
+    /** 公用目录 + 私有目录一起扫，按「名字+大小」去重，新的在前。 */
+    java.util.List<File> scanBkDirs(java.io.FilenameFilter only) {
         java.util.List<File> out = new java.util.ArrayList<>();
-        File[] zs = privDir().listFiles((dir, n) -> n.toLowerCase().endsWith(".zip"));
-        if (zs != null) {
-            java.util.Arrays.sort(zs, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
-            out.addAll(java.util.Arrays.asList(zs));
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (File d : new File[]{bkPubDir(), privDir()}) {
+            File[] fs = d.listFiles(only);
+            if (fs == null) continue;
+            for (File f : fs) {
+                if (seen.add(f.getName() + "|" + f.length())) out.add(f);
+            }
         }
+        java.util.Collections.sort(out, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
         return out;
+    }
+
+    /** 「下载/DM32/备份」+ 私有目录里的整机包（.zip）：整机备份 / 部分备份压出来的那些。 */
+    java.util.List<File> myWholeBackups() {
+        return scanBkDirs((dir, n) -> n.toLowerCase().endsWith(".zip"));
     }
 
     void pickWholeBackups() {
@@ -11320,16 +11843,10 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         return sb.toString();
     }
 
-    /** App 备份目录里真正的码表备份（不含写回前自动保底快照），新的在前。 */
+    /** 备份目录里真正的码表备份（不含写回前自动保底快照），新的在前。 */
     java.util.List<File> myBackupFiles() {
-        java.util.List<File> out = new java.util.ArrayList<>();
-        File[] all = privDir().listFiles((dir, n) -> n.toLowerCase().endsWith(".bin")
+        return scanBkDirs((dir, n) -> n.toLowerCase().endsWith(".bin")
                 && !isSnapName(n) && new File(dir, n).length() == 0x8000);
-        if (all != null) {
-            java.util.Arrays.sort(all, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
-            out.addAll(java.util.Arrays.asList(all));
-        }
-        return out;
     }
 
     /** 收一份备份的信息：有卡就读卡，没卡现算一张。 */
@@ -11344,7 +11861,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         }
         String card = null;
         try {
-            File c = new File(privDir(), f.getName().replace(".bin", "") + "_信息卡.txt");
+            File c = new File(f.getParentFile() == null ? privDir() : f.getParentFile(), f.getName().replace(".bin", "") + "_信息卡.txt");
             if (c.exists()) card = new String(readAll(c), java.nio.charset.Charset.forName("UTF-8"));
         } catch (Exception ignored) { }
         if (card == null) card = cpCard(data, f.getName(), "App 备份目录",
@@ -11394,8 +11911,11 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     void pickCpRestore(final boolean withSnaps, boolean needCable) {
         if (lockBusy) { say("还有活儿在跑，等它完再点"); return; }
         if (needCable && cable() == null) { lockNoRadio("写回码表", this::pickCpRestore); return; }
-        final File[] all = privDir().listFiles((dir, n) ->
+        // 2.34.6：码表备份真正落在「下载/DM32/备份」，只扫私有目录会永远说「没有」——
+        // 这里跟整机/程序区一样走 scanBkDirs，两个目录都认。
+        final java.util.List<File> cpAll = scanBkDirs((dir, n) ->
                 n.toLowerCase().endsWith(".bin") && new File(dir, n).length() == 0x8000);
+        final File[] all = cpAll.toArray(new File[0]);
         if (all == null || all.length == 0) {
             lockEnd("还没有备份", "没有能写回的码表",
                     "App 的备份目录里一份 32 KB 的码表备份都没有。\n\n"
@@ -11457,7 +11977,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     /** 一份码表备份的来历：从信息卡里捞「固件 / 信道数 / UID」，没有信息卡就是老备份。 */
     String cpMetaLine(File f) {
         try {
-            File c = new File(privDir(), f.getName().replace(".bin", "") + "_信息卡.txt");
+            File c = new File(f.getParentFile() == null ? privDir() : f.getParentFile(), f.getName().replace(".bin", "") + "_信息卡.txt");
             if (!c.exists()) return "老备份：没有信息卡，看不出是哪台、哪族存的。";
             String t = new String(readAll(c), java.nio.charset.Charset.forName("UTF-8"));
             String fw = "", ch = "", uid = "";
@@ -11512,7 +12032,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             b.setTextSize(12.5f);
             b.setTextColor(on ? C_BLUE : Theme.txt());
             b.setTypeface(null, on ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
-            b.setBackground(round(on ? C_BLUE_PALE : Theme.inner(), 99));
+            b.setBackground(cap(on ? C_BLUE_PALE : Theme.inner()));
             b.setMinHeight(dp(34)); b.setMinimumHeight(dp(34)); b.setMinWidth(0); b.setMinimumWidth(0);
             b.setPadding(dp(8), 0, dp(8), 0);
             b.setSingleLine(true);
@@ -11531,7 +12051,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         LinearLayout pk = new LinearLayout(this);
         pk.setOrientation(LinearLayout.VERTICAL);
         pk.setPadding(dp(14), dp(10), dp(14), dp(10));
-        pk.setBackground(round(Theme.inner(), 14));
+        pk.setBackground(cap(Theme.inner()));
         LinearLayout.LayoutParams pkp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pkp.leftMargin = dp(16); pkp.rightMargin = dp(16); pkp.bottomMargin = dp(8);
@@ -11568,7 +12088,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         c.addView(pk);
 
         // 还没选备份时这一行不摆范围，免得跟「先选一份备份」的灰按钮对不上口径
-        addRow(c, "写哪几块", restorePick == null ? "先选一份备份" : restoreRangeText(),
+        addRowP(c, "写哪几块", restorePick == null ? "先选一份备份" : restoreRangeText(),
                 restorePick == null ? () -> say("先在上面挑一份备份") : this::pickRestoreRange);
         body.addView(c);
 
@@ -11822,7 +12342,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     /** 备份信息卡里「固件：」那行原文。 */
     String cpFwText(File f) {
         try {
-            File c = new File(privDir(), f.getName().replace(".bin", "") + "_信息卡.txt");
+            File c = new File(f.getParentFile() == null ? privDir() : f.getParentFile(), f.getName().replace(".bin", "") + "_信息卡.txt");
             if (!c.exists()) return null;
             String t = new String(readAll(c), java.nio.charset.Charset.forName("UTF-8"));
             for (String line : t.split("\n")) {
@@ -12272,7 +12792,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     LinearLayout bkRow(String name, String sub, Runnable act) {
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.VERTICAL);
-        r.setBackground(round(Theme.row(), 12));
+        r.setBackground(cap(Theme.row()));
         r.setPadding(dp(14), dp(11), dp(14), dp(11));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -13148,12 +13668,16 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     void askBackupProgramRom() {
         if (lockBusy) { say("还有一份备份在跑，等它完再点"); return; }
         themed().setTitle("用更新模式读程序区？")
-                .setMessage("固件不给 CPS 读区 5，所以走芯片自带的那条：\n\n"
-                        + "① 把电台关掉\n② 写频线插到底\n③ 只按电源键开机（PTT、SK1 都别按）\n\n"
-                        + "点「开始」以后 App 先听 3 分钟。开机那一瞬间它只打招呼几十毫秒，没赶上就再关一次电、重新开机，"
-                        + "App 会一直听着，不用重新点。\n\n"
-                        + "接上就读 1 MB 程序区，读完自动复位电台，回普通开机。"
-                        + "只读不写，电台里的东西一个字节都不动。")
+                .setMessage("固件不给 CPS 读区 5，所以走芯片自带的那条（读的是芯片里的 boot ROM，跟你装的固件无关）：\n\n"
+                        + "① 把电台关掉（旋钮拧到关）\n② 写频线插到底\n"
+                        + "③ 开机：先试只按电源键；一轮没接上，就关掉重来、这次按住 PTT+SK1 开机"
+                        + "（绿灯亮、屏幕黑着就松手）\n\n"
+                        + "点「开始」以后 App 一直听着，最多听 3 分钟。开机那一瞬间 boot ROM 只打招呼几十毫秒，"
+                        + "没赶上它自己会接着听下一轮，你不用重新点，只要反复关机再开。\n\n"
+                        + "接上就读 1 MB 程序区，读完自动复位电台，回普通开机。只读不写，电台里的东西一个字节都不动。\n\n"
+                        + "提醒：程序区不用非从机器里读——你下载的固件 bin（-dual.zip 里的程序镜像）就是程序区本体，"
+                        + "跟这里读出来的是同一块内容。真正只存在于机器里的是数据区（码表 / 设置 / 卫星），"
+                        + "那块走「整片备份 · 数据区」，稳得多。")
                 .setNegativeButton("先不读", null)
                 .setPositiveButton("开始", (d, w) -> doBackupProgramRom())
                 .show();
@@ -13163,9 +13687,25 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     void doBackupProgramRom() {
         if (lockBusy) { say("还有一份备份在跑，等它完再点"); return; }
         lockOpen("更新模式读程序区", "正在读程序区 1 MB",
-                "电台关掉 → 只按电源键开机（别按 PTT / SK1）。读完 App 会复位电台。");
+                "电台关掉 → 开机时按住 PTT+SK1（绿灯亮、屏幕黑着就松手）。读完 App 会复位电台。");
+        lockSyncHold = "● 电台 · 还没进 boot ROM（按住 PTT+SK1 开机，绿灯亮了就松手）";
         lockAt(0, 1024 * 1024);
         say("更新模式读程序区：先等电台进 boot ROM（最多 3 分钟，可以反复开关电台）");
+        // 等 boot ROM 这 3 分钟以前锁屏上只有 0% 和一句「还没回话」，看着就像卡死。
+        // 这里每半秒把「听了几秒 / 线上收到多少字节 / 还剩几秒」打在阶段名那行上。
+        final long t0 = System.currentTimeMillis();
+        final int[] rxSum = { 0 };
+        final Runnable[] tick = new Runnable[1];
+        tick[0] = () -> {
+            if (lock == null) return;
+            if (!lockBusy || lockCancel) return;
+            long sec = (System.currentTimeMillis() - t0) / 1000;
+            long left = Math.max(0, 180 - sec);
+            lockStepText("在等 boot ROM · 已听 " + sec + " 秒（还剩 " + left + " 秒）· 线上收到 " + rxSum[0]
+                    + " 字节" + (rxSum[0] == 0 ? "（电台一声没吭）" : ""));
+            lock.postDelayed(tick[0], 500);
+        };
+        if (lock != null) lock.postDelayed(tick[0], 300);
         bgLine("更新模式读程序区", () -> {
             try {
                 byte[] stub = assetFile("c7000-stub.bin");
@@ -13175,10 +13715,13 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     public void log(String s) { say(s); }
                     public void progress(int done, int total) { lockAt(done, total); }
                     public boolean cancelled() { return lockCancel; }
+                    public void rx(int bytes) { rxSum[0] += bytes; }
                 };
                 RomLoader rl = new RomLoader(p, cb);
-                say("按这个顺序：① 电台关掉　② 线插到底　③ 只按电源键开机（PTT / SK1 别按）");
+                say("按这个顺序：① 电台关掉　② 线插到底　③ 按住 PTT+SK1 开机（绿灯亮就松手；"
+                        + "FTDI / CP210x 这类快线直接按电源键也抢得到那几十毫秒）");
                 rl.enter(stub, 180);
+                lockSyncHold = null;
                 rl.configure();
                 say("ROM 已接管，开始读程序 flash 0 起的 1 MB");
                 byte[] mem;
@@ -13215,14 +13758,24 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                                 + "写回时走「整片 / 固件」那条，别拿它当码表。"
                                 + "\n\n电台已复位，回普通开机。", true, null);
             } catch (FlashError e) {
-                final String m = e.getMessage();
+                final String m = e.getMessage() == null ? "" : e.getMessage();
                 say("读失败：" + m);
-                try { releaseRadio(); } catch (Throwable ignored) { }
-                lockEnd("程序区备份", "这次没读成", m + "\n\n电台没被改动。再试就重新走一遍：关掉 → 按住 PTT+SK1 开机。",
-                        false, "再试一次", this::doBackupProgramRom);
+                lockSyncHold = null;
+                // 这条路失败时电台多半还关着或刚开机：别再按 CPS 那套去发重启命令，
+                // 每一步都要等 1.5 秒超时，白白多卡七八秒。直接放开串口就行，电台本来一个字节都没被写。
+                try { closePort(); } catch (Throwable ignored) { }
+                String why = m + "\n\n● 这版固件没有重启命令 · 串口已放开\n"
+                        + "电台没被改动，自己按电源键开机就能回普通开机。\n\n"
+                        + "两条替代，拿到的东西一样：\n"
+                        + "① 程序区：你下载的固件 bin（-dual.zip 里的程序镜像）就是程序区本体，不用从机器里读\n"
+                        + "② 数据区（码表 / 设置 / 卫星）：走「整片备份 · 数据区」，那条稳\n\n"
+                        + "要是两三分钟都听不到 boot ROM 的招呼（线上一直 0 字节），多半是这根线太慢——"
+                        + "boot ROM 只打招呼几十毫秒，FTDI / CP210x 的线最稳。";
+                lockEnd("程序区备份", "这次没读成", why, false, "再试一次", this::doBackupProgramRom);
             } catch (Throwable t) {
                 say("出错：" + t);
-                try { releaseRadio(); } catch (Throwable ignored) { }
+                lockSyncHold = null;
+                try { closePort(); } catch (Throwable ignored) { }
                 lockEnd("程序区备份", "这次没读成", String.valueOf(t), false, "再试一次", this::doBackupProgramRom);
             }
         });
@@ -13788,7 +14341,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         r.setOrientation(LinearLayout.HORIZONTAL);
         r.setGravity(Gravity.CENTER_VERTICAL);
         View dot = new View(this);
-        dot.setBackground(oval(k >= 0 ? C_GREEN : (famProbing ? Theme.sub3() : 0xFFFF9500)));
+        dot.setBackground(oval(k >= 0 ? C_GREEN : (famProbing ? Theme.sub3() : Theme.warn())));
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(8), dp(8));
         dlp.rightMargin = dp(8);
         r.addView(dot, dlp);
@@ -13796,7 +14349,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         nm.setTypeface(Typeface.DEFAULT_BOLD);
         r.addView(nm, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView again = text("重识别 \u203A", Theme.acc(), 13);
-        again.setPadding(dp(10), dp(4), dp(2), dp(4));
+        again.setGravity(Gravity.CENTER);
+        again.setBackground(cap(Theme.rowOn()));
+        again.setPadding(dp(12), dp(6), dp(12), dp(6));
         again.setOnClickListener(v -> {
             // 认过的也要清：换过固件以后 radioMode 是过期的，不清就永远不会重新探
             radioMode = null;
@@ -13982,7 +14537,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         TextView b = text(txt, fg, 13);
         b.setGravity(Gravity.CENTER);
         b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setBackground(round(bg, 10));
+        b.setBackground(cap(bg));
         b.setPadding(dp(13), dp(7), dp(13), dp(7));
         b.setClickable(true);
         return b;
@@ -14002,7 +14557,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     /** 码表卡里的一行：跟 addRow 一样，另挂长按（只进排序模式）和右侧 ≡ 拖动柄（长按后才露出来）。 */
     LinearLayout cpRow(String key, LinearLayout card, String title, String value, Runnable act) {
-        LinearLayout row = addRow(card, title, value, act, true);
+        LinearLayout row = addRowP(card, title, value, act);
         row.setTag(key);
         cpRowViews.add(row);
         cpRowKeys.add(key);
@@ -14093,7 +14648,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     if (!cpDragArmed) {
                         if (Math.abs(e.getRawY() - cpDragDown) < dp(6)) return true;
                         cpDragArmed = true;
-                        cpDragRow.setBackground(round(Theme.inner(), 10));
+                        cpDragRow.setBackground(cap(Theme.inner()));
                     }
                     float y = e.getRawY();
                     View up = cpSibling(cpDragRow, -1);
@@ -16079,7 +16634,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             // 2.20.88：选中不再整块蓝填充（那样和旁边灰块不像同一种胶囊），改浅蓝底+蓝字加粗
             b.setTextColor(on ? C_BLUE : Theme.txt());
             b.setTypeface(null, on ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
-            b.setBackground(round(on ? C_BLUE_PALE : Theme.inner(), 99));
+            b.setBackground(cap(on ? C_BLUE_PALE : Theme.inner()));
         }
     }
 
@@ -16132,13 +16687,13 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         // 没读过就是灰的、按不动也不能按，读过才变成浅蓝底蓝字，位置不再颠倒。
         if (famKind() < 0) {
             chWriteBtn.setText("写入电台");
-            chWriteBtn.setBackground(round(Theme.grey(), 12));
+            chWriteBtn.setBackground(cap(Theme.grey()));
             chWriteBtn.setTextColor(Theme.sub2());
             chWriteBtn.setEnabled(false);
             return;
         }
         chWriteBtn.setEnabled(true);
-        chWriteBtn.setBackground(round(C_BLUE, 12));
+        chWriteBtn.setBackground(cap(C_BLUE));
         chWriteBtn.setTextColor(Theme.onColor(C_BLUE));
         int n = 0;
         if ((chKind == 1 || chKind == 3) && ofList != null) {
@@ -16149,7 +16704,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 : n > 0 ? "（待写 " + n + " 条改动）"
                 : d > 0 ? "（待删 " + d + " 条）" : "";
         chWriteBtn.setText(ex.isEmpty()
-                ? "写入电台 · 按 " + famOf() + " 写"
+                ? "写入电台"
                 : "写入电台" + ex);
     }
 
@@ -16420,7 +16975,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         b.setTextSize(13);
         b.setTextColor(Theme.acc());
         b.setGravity(Gravity.CENTER);
-        b.setBackground(round(Theme.inner(), 6));
+        b.setBackground(cap(Theme.inner()));
         b.setPadding(0, 0, 0, 0);
         final ArrowRun[] run = new ArrowRun[1];
         final Runnable kick = new Runnable() {
@@ -16510,7 +17065,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             tickPill.setTypeface(Typeface.DEFAULT_BOLD);
             tickPill.setTextColor(0xFFFFFFFF);
             tickPill.setGravity(Gravity.CENTER);
-            tickPill.setBackground(round(0xE61C1C1E, 14));
+            tickPill.setBackground(cap(0xE61C1C1E));
             tickPill.setPadding(dp(16), dp(9), dp(16), dp(9));
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -16565,7 +17120,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         b.setTextSize(13);
         b.setTextColor(Theme.acc());
         b.setGravity(Gravity.CENTER);
-        b.setBackground(round(Theme.inner(), 6));
+        b.setBackground(cap(Theme.inner()));
         b.setPadding(0, 0, 0, 0);
         b.setOnClickListener(v -> { if (rowMoverNow != null) rowMoverNow.move(i, dir); });
         return b;
@@ -16646,7 +17201,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         t.setTextSize(11);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setTextColor(digital ? C_BLUE : Theme.sub2());
-        t.setBackground(round(digital ? C_BLUE_PALE : Theme.inner(), 99));
+        t.setBackground(cap(digital ? C_BLUE_PALE : Theme.inner()));
         t.setPadding(dp(9), dp(2), dp(9), dp(2));
         t.setSingleLine(true);
         return t;
@@ -16658,12 +17213,16 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         dragBox = list;                 // 2.22.1：这一批行归哪个容器，拖动排序要用
         int end = Math.min(rows.size(), from[0] + 80);
         for (int i = from[0]; i < end; i++) {
-            if (list.getChildCount() > 0) list.addView(hairline());
+            // 2.34.6：一行一条数据也做成胶囊（用户口径：能点的都药丸）
             View rv = chRow(rows.get(i), i, taps.get(i));
             rv.setTag(i);               // 行号：拖完按这个还原成「哪条排第几」
+            rv.setBackground(cap(Theme.inner()));
+            rv.setPadding(dp(16), rv.getPaddingTop(), dp(14), rv.getPaddingBottom());  // 圆角留白，右尾类型徽标不被切
             if (chRowChs != null && i < chRowChs.size()) dragRowCh.put(rv, chRowChs.get(i));
-            list.addView(rv, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.topMargin = dp(2);
+            list.addView(rv, rlp);
         }
         from[0] = end;
         if (end >= rows.size()) {
@@ -16708,7 +17267,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                         if (Math.abs(e.getRawY() - dragDownRaw) < dp(6)) return true;
                         dragArmed = true;
                         dragRow.setAlpha(0.9f);
-                        dragRow.setBackground(round(Theme.inner(), 12));
+                        dragRow.setBackground(cap(Theme.inner()));
                     }
                     dragMoveTo(e.getRawY());
                     return true;
@@ -16896,7 +17455,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     dragRow = row;
                     dragArmed = true;
                     row.setAlpha(0.9f);
-                    row.setBackground(round(Theme.inner(), 12));
+                    row.setBackground(cap(Theme.inner()));
                 }
                 dragMoveTo(e.getRawY());
                 return true;
@@ -17325,7 +17884,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         open.setAllCaps(false);
         open.setTextSize(14);
         open.setTextColor(Theme.acc());
-        open.setBackground(round(Theme.inner(), 12));
+        open.setBackground(cap(Theme.inner()));
         open.setPadding(0, dp(13), 0, dp(13));
         final java.util.List<Runnable> showDels = dels;
         final String subLine = line + " · 点一行看详情";
@@ -17445,7 +18004,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         row2.setOrientation(LinearLayout.HORIZONTAL);
         row2.setGravity(Gravity.CENTER_VERTICAL);
         TextView back = text("\u2039 返回", Theme.acc(), 15);
-        back.setPadding(dp(8), dp(2), dp(12), dp(8));
+        back.setGravity(Gravity.CENTER);
+        back.setBackground(cap(Theme.rowOn()));
+        back.setPadding(dp(12), dp(6), dp(12), dp(6));
         pageBack = () -> {
             closePage();
             if (onBack != null) onBack.run();
@@ -17469,7 +18030,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         if (headLabel != null && headAction != null && !twoAct) {
             TextView hb = text(headLabel, Theme.acc(), 14);
             hb.setTypeface(Typeface.DEFAULT_BOLD);
-            hb.setPadding(dp(8), dp(6), dp(8), dp(6));
+            hb.setBackground(cap(Theme.rowOn()));
+            hb.setPadding(dp(12), dp(7), dp(12), dp(7));
             hb.setOnClickListener(v -> headAction.run());
             row1.addView(hb);
         }
@@ -17477,7 +18039,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         if (pageHeadExtra != null && pageHeadExtraRun != null) {   // 2.32.3：第三个动作（读电脑包）
             TextView hx = text(pageHeadExtra, Theme.acc(), 14);
             hx.setTypeface(Typeface.DEFAULT_BOLD);
-            hx.setPadding(dp(10), dp(6), dp(4), dp(6));
+            hx.setBackground(cap(Theme.rowOn()));
+            hx.setPadding(dp(12), dp(7), dp(12), dp(7));
             hx.setOnClickListener(v -> pageHeadExtraRun.run());
             row1.addView(hx);
         }
@@ -17502,7 +18065,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         list.setBackground(round(Theme.card(), 12));   // 2.21.3：列表装进一张白卡（圆角、左右留边）
         final TextView more = text("", Theme.acc(), 12);
         more.setGravity(Gravity.CENTER);
-        more.setPadding(dp(8), dp(12), dp(8), dp(16));
+        more.setGravity(Gravity.CENTER);
+        more.setBackground(cap(Theme.rowOn()));
+        more.setPadding(dp(12), dp(10), dp(12), dp(10));
         final LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(
@@ -17711,7 +18276,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         t.setTextSize(14);
         t.setGravity(Gravity.CENTER);
         t.setTextColor(fg);
-        t.setBackground(round(bg, 12));
+        t.setBackground(cap(bg));
         t.setPadding(dp(14), dp(11), dp(14), dp(11));
         t.setSingleLine(true);
         return t;
@@ -17745,7 +18310,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         for (java.util.Map.Entry<Integer, android.view.View> e : selX.entrySet())
             e.getValue().setVisibility(selMode ? android.view.View.GONE : android.view.View.VISIBLE);
         for (java.util.Map.Entry<Integer, android.view.View> e : selBox.entrySet())
-            e.getValue().setBackgroundColor(selSet.contains(e.getKey()) ? C_BLUE_PALE : Theme.card());
+            e.getValue().setBackground(cap(selSet.contains(e.getKey()) ? C_BLUE_PALE : Theme.inner()));
     }
 
     /** 点一行：多选时勾/取消，平常还是进详情。 */
@@ -17775,13 +18340,12 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             boolean zebra = i % 2 == 0;
             final Runnable tap = taps.get(i);
             Runnable del = (dels != null && i < dels.size()) ? dels.get(i) : null;
-            if (list.getChildCount() > 0) list.addView(hairline());
             if (del == null) {
                 LinearLayout only = new LinearLayout(this);
                 only.setOrientation(LinearLayout.HORIZONTAL);
                 only.setGravity(Gravity.CENTER_VERTICAL);
-                only.setPadding(dp(14), dp(14), dp(8), dp(14));
-                only.setBackgroundColor(Theme.card());
+                only.setPadding(dp(16), dp(12), dp(14), dp(12));
+                only.setBackground(cap(Theme.inner()));
                 TextView rt = text(rows.get(i)[0], Theme.txt(), 13);
                 only.addView(rt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 TextView ch = text("\u203a", Theme.sub3(), 15);
@@ -17799,16 +18363,18 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     holdToDrag(onlyV);
                     return true;
                 });
-                list.addView(only, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                olp.topMargin = dp(2);
+                list.addView(only, olp);
             } else {
                 final Runnable delTap = del;
                 final int idx = i;
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(14), dp(14), dp(8), dp(14));
-                row.setBackgroundColor(selSet.contains(i) ? C_BLUE_PALE : Theme.card());
+                row.setPadding(dp(16), dp(12), dp(14), dp(12));
+                row.setBackground(cap(selSet.contains(i) ? C_BLUE_PALE : Theme.inner()));
                 TextView dot = text(selSet.contains(i) ? "\u25CF" : "\u25CB",
                         selSet.contains(i) ? C_BLUE : Theme.sub3(), 14);
                 dot.setGravity(Gravity.CENTER);
@@ -17833,8 +18399,10 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     holdToDrag(row);
                     return true;
                 });
-                list.addView(row, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                LinearLayout.LayoutParams xlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                xlp.topMargin = dp(2);
+                list.addView(row, xlp);
             }
         }
         from[0] = end;
@@ -18608,7 +19176,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             open.setAllCaps(false);
             open.setTextSize(14);
             open.setTextColor(Theme.acc());
-            open.setBackground(round(Theme.inner(), 12));
+            open.setBackground(cap(Theme.inner()));
             open.setPadding(0, dp(13), 0, dp(13));
             open.setOnClickListener(v -> openContactsPage());
             ctBox.addView(open, new LinearLayout.LayoutParams(
@@ -18619,7 +19187,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     /** 名字编码：自动 / 手选 GB / 手选 UTF-8。手选只影响这一轮读写，存在本地。 */
     void pickNameKind() {
-        new AlertDialog.Builder(this)
+        themed()
                 .setTitle("名字按哪种编码读写")
                 .setMessage("按这一家的仓库定，整台电台统一一种（信道、联系人、接收组、区域、DTMF 一样）：\n"
                         + "· OpenDMR：名字 16 字节 GB2312\n"
@@ -18719,7 +19287,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             shown++;
         }
         sb.append("\n改法：在对应的列表里点那一行改名字，缩到装得下再写。");
-        new AlertDialog.Builder(this)
+        themed()
                 .setTitle("名字太长 · " + bad.size() + " 条")
                 .setMessage(sb.toString())
                 .setPositiveButton("知道了", null)
@@ -18780,7 +19348,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         if (rlList != null) for (Cps.RxList l : rlList) if (l.recode) { addrs.add(l.addr); raws.add(l.raw); names.add(l.name); }
         if (dtList != null) for (Cps.Dtmf d : dtList) if (d.recode) { addrs.add(d.addr); raws.add(d.raw); names.add(d.name); }
         if (addrs.isEmpty()) { say("码表里的名字编码都对，没有要改的。"); return; }
-        new AlertDialog.Builder(this)
+        themed()
                 .setTitle("把 " + addrs.size() + " 条名字改成 " + Text.nameKindText() + "？")
                 .setMessage("电台屏幕上这些名字现在是乱码（两种编码对不上）。\n"
                         + "这次统一按 " + Text.nameKindText() + " 重写这 " + addrs.size() + " 条。\n"
@@ -19637,7 +20205,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         b.setTextSize(11);
         b.setGravity(Gravity.CENTER);
         b.setTextColor(Theme.acc());
-        b.setBackground(round(Theme.inner(), 6));
+        b.setBackground(cap(Theme.inner()));
         final int[] at = new int[]{row0};
         final int[] moved = new int[]{0};
         final Runnable[] tick = new Runnable[1];
@@ -20349,8 +20917,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         LinearLayout shell = new LinearLayout(this);
         shell.setOrientation(LinearLayout.VERTICAL);
         TextView delRow = text("删除这条（第 " + c.number + " 条）", Theme.red(), 13);
-        delRow.setGravity(Gravity.END);
-        delRow.setPadding(dp(6), dp(4), dp(6), dp(10));
+        delRow.setGravity(Gravity.CENTER);
+        delRow.setBackground(cap(C_RED_BG));
+        delRow.setPadding(dp(12), dp(8), dp(12), dp(8));
         delRow.setOnClickListener(v -> {
             AlertDialog cur = dlgRef[0];
             if (cur != null) cur.dismiss();
@@ -20791,7 +21360,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         satInRadioBox.setPadding(dp(10), 0, dp(10), dp(6));
         cA.addView(satInRadioBox);
         satAllPage = false;            // 一级页一屏到底：只列 3 颗，多的走「看全部」
-        rowSatInRadio = addRow(cA, "重读电台", satInRadio.isEmpty() ? "只读 · 读完自动勾上" : "已读 " + satInRadio.size() + " 颗",
+        rowSatInRadio = addRowP(cA, "重读电台", satInRadio.isEmpty() ? "只读 · 读完自动勾上" : "已读 " + satInRadio.size() + " 颗",
                 () -> satSyncInRadio(true));
         body.addView(cA);
         // 2.23.31：上一轮已经读过电台（缓存里有 6 颗）时，进这一页不会再有异步回填，
@@ -20808,26 +21377,26 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         // 上限那句挪到能滚的「勾选清单」二级页顶部（satAlmanac 里读 satCapNote()）
         LinearLayout cB = listCardT("星历与工具", null);
         // 2.34.4：不新增行 —— 左点＝照当前来源拉一次，右边「换源」＝换来源（见 satSrcPick）
-        rowSatFetch = addRowPick(cB, "在线拉取星历", satFetchValueText(), "换源",
+        rowSatFetch = addRowPickP(cB, "在线拉取星历", satFetchValueText(), "换源",
                 () -> satFetchTle(), () -> satSrcPick());
         satFetchVal = (TextView) ((LinearLayout) rowSatFetch.getChildAt(0)).getChildAt(1);
         TextView satSrcPill = (TextView) rowSatFetch.getChildAt(1);
         satSrcPill.setTextColor(Theme.acc());
-        satSrcPill.setBackground(round(Theme.rowOn(), 12));
+        satSrcPill.setBackground(cap(Theme.rowOn()));
         satSrcPill.setPadding(dp(12), dp(4), dp(12), dp(4));
-        rowSatAlm = addRow(cB, "勾选清单", satEntryTextValue(), () -> satAlmanac());
+        rowSatAlm = addRowP(cB, "勾选清单", satEntryTextValue(), () -> satAlmanac());
         final int satUnk = satInRadioUnknown().size();
         if (can && satUnk > 0) {
-            addRow(cB, "给这 " + satUnk + " 颗补星历", "按 NORAD 号查 CelesTrak", () -> satFetchUnknown());
+            addRowP(cB, "给这 " + satUnk + " 颗补星历", "按 NORAD 号查 CelesTrak", () -> satFetchUnknown());
         }
-        addRow(cB, "从 .tle 文件写入", "逐颗问频率", () -> {
+        addRowP(cB, "从 .tle 文件写入", "逐颗问频率", () -> {
             Intent i = new Intent(Intent.ACTION_GET_CONTENT);
             i.setType("*/*");
             startActivityForResult(Intent.createChooser(i, "选 TLE 文件"), 1002);
         });
         // 只读的协议探测、固件自带表恢复：并进卡二，不再单开一张卡占高度
-        addRow(cB, "查固件卫星协议", "只读", () -> satProbeProtocol());
-        if (fk == 2) addRow(cB, "恢复固件自带的卫星表", null, () -> satResetWavex());
+        addRowP(cB, "查固件卫星协议", "只读", () -> satProbeProtocol());
+        if (fk == 2) addRowP(cB, "恢复固件自带的卫星表", null, () -> satResetWavex());
         body.addView(cB);
 
         // 上限细字改成卡二说明（capLine），这里只留一个不上屏的 TextView 承接异步补读
@@ -20887,7 +21456,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setPadding(dp(6), dp(8), dp(6), dp(8));
-                row.setBackground(round(picked ? Theme.rowOn() : Theme.inner(), 10));
+                row.setBackground(cap(picked ? Theme.rowOn() : Theme.inner()));
                 LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 rlp.topMargin = dp(4);
@@ -20958,7 +21527,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     pick.setTextSize(12);
                     pick.setGravity(Gravity.CENTER);
                     pick.setTextColor(Theme.acc());
-                    pick.setBackground(round(Theme.rowOn(), 9));
+                    pick.setBackground(cap(Theme.rowOn()));
                     pick.setPadding(dp(10), dp(4), dp(10), dp(4));
                     pick.setOnClickListener(v -> satPickFor(rowIdx));
                     LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
@@ -20992,7 +21561,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(6), dp(8), dp(6), dp(8));
-            row.setBackground(round(picked ? Theme.rowOn() : Theme.inner(), 10));
+            row.setBackground(cap(picked ? Theme.rowOn() : Theme.inner()));
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rlp.topMargin = dp(4);
@@ -21163,7 +21732,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rlp.topMargin = dp(2);
             row.setLayoutParams(rlp);
-            row.setBackground(round(Theme.inner(), 8));
+            row.setBackground(cap(Theme.inner()));
             row.setOnClickListener(v -> satEditRow(idx));      // 2.28.0：点一行就进去改这一颗
 
             LinearLayout col = new LinearLayout(this);
@@ -21215,7 +21784,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 mlp.topMargin = dp(2);
                 rowM.setLayoutParams(mlp);
-                rowM.setBackground(round(Theme.inner(), 8));
+                rowM.setBackground(cap(Theme.inner()));
                 rowM.addView(text("看全部 " + satInRadio.size() + " 颗", Theme.acc(), 13),
                         new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 rowM.addView(text("\u203A", Theme.sub3(), 15));
@@ -21582,7 +22151,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         unlockScroll();                 // 一级页是锁死的，这一层要能滚
         updateHead(tab);
         TextView back = text("\u2039 卫星 · 回上一层", Theme.acc(), 14);
-        back.setPadding(dp(6), dp(2), 0, dp(8));
+        back.setGravity(Gravity.CENTER);
+        back.setBackground(cap(Theme.rowOn()));
+        back.setPadding(dp(12), dp(6), dp(12), dp(6));
         back.setOnClickListener(v -> showTab(3));
         body.addView(back);
 
@@ -21765,7 +22336,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 "AMSAT nasabare",
                 "自定义网址…",
                 "只用导入的 .tle"};
-        new AlertDialog.Builder(this)
+        themed()
                 .setTitle("星历从哪儿取")
                 .setSingleChoiceItems(names, satSrcKind(), (d, which) -> {
                     d.dismiss();
@@ -21788,7 +22359,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         in.setText(satSrcUrl());
         in.setHint("https://…/amateur.txt");
         box.addView(in);
-        AlertDialog dlg = new AlertDialog.Builder(this)
+        AlertDialog dlg = themed()
                 .setTitle("自定义星历网址")
                 .setView(box)
                 .setPositiveButton("用这个", null)
@@ -21856,7 +22427,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         unlockScroll();                 // 一级页是锁死的，这一层要能滚
         updateHead(tab);                // 页头跟着改成「‹ 卫星」
         TextView back = text("\u2039 卫星 · 回上一层", Theme.acc(), 14);
-        back.setPadding(dp(6), dp(2), 0, dp(8));
+        back.setGravity(Gravity.CENTER);
+        back.setBackground(cap(Theme.rowOn()));
+        back.setPadding(dp(12), dp(6), dp(12), dp(6));
         back.setOnClickListener(v -> showTab(tab == 3 ? 3 : 2));
         body.addView(back);
 
@@ -21877,12 +22450,12 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         satQ.setOrientation(LinearLayout.HORIZONTAL);
         TextView satQ1 = text("恢复示例 3 颗", Theme.acc(), 13);
         satQ1.setGravity(Gravity.CENTER);
-        satQ1.setBackground(round(Theme.rowOn(), 12));
+        satQ1.setBackground(cap(Theme.rowOn()));
         satQ1.setPadding(0, dp(9), 0, dp(9));
         satQ1.setOnClickListener(v -> satSamplePick());
         TextView satQ2 = text("全不选", Theme.sub2(), 13);
         satQ2.setGravity(Gravity.CENTER);
-        satQ2.setBackground(round(Theme.zebra(), 12));
+        satQ2.setBackground(cap(Theme.zebra()));
         satQ2.setPadding(0, dp(9), 0, dp(9));
         satQ2.setOnClickListener(v -> satClearPick());
         LinearLayout.LayoutParams qlp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -21951,7 +22524,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         unlockScroll();
         updateHead(tab);
         TextView back = text("\u2039 勾选清单 · 回上一层", Theme.acc(), 14);
-        back.setPadding(dp(6), dp(2), 0, dp(8));
+        back.setGravity(Gravity.CENTER);
+        back.setBackground(cap(Theme.rowOn()));
+        back.setPadding(dp(12), dp(6), dp(12), dp(6));
         back.setOnClickListener(v -> { satPickPage = false; satAlmanac(); });
         body.addView(back);
 
@@ -21973,7 +22548,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
         TextView clear = text(satManual.containsKey(idx) ? "取消指定（回到「分不清」）" : "先不指定，回上一层", C_RED, 14);
         clear.setGravity(Gravity.CENTER);
-        clear.setPadding(dp(10), dp(16), dp(10), dp(16));
+        clear.setBackground(cap(C_RED_BG));
+        clear.setPadding(dp(14), dp(12), dp(14), dp(12));
         clear.setOnClickListener(v -> {
             satManual.remove(idx);
             satResolveRows();
@@ -22006,7 +22582,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(10), dp(10), dp(10), dp(10));
-            row.setBackground(round(sel ? Theme.rowOn() : Theme.inner(), 10));
+            row.setBackground(cap(sel ? Theme.rowOn() : Theme.inner()));
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rlp.topMargin = dp(5);
@@ -22065,7 +22641,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rlp.topMargin = dp(2);
             row.setLayoutParams(rlp);
-            row.setBackground(round(picked ? Theme.rowOn() : 0x00000000, 8));
+            row.setBackground(cap(picked ? Theme.rowOn() : 0x00000000));
 
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
@@ -22898,7 +23474,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
         TextView close = text("关掉", Theme.sub(), 16);
         close.setGravity(Gravity.CENTER);
-        close.setPadding(0, dp(14), 0, dp(4));
+        close.setBackground(cap(Theme.inner()));
+        close.setPadding(0, dp(12), 0, dp(12));
         close.setOnClickListener(v -> {
             if (dh[0] != null) dh[0].dismiss();
         });
@@ -22999,7 +23576,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
         TextView close = text("关掉", Theme.sub(), 16);
         close.setGravity(Gravity.CENTER);
-        close.setPadding(0, dp(12), 0, dp(2));
+        close.setBackground(cap(Theme.inner()));
+        close.setPadding(0, dp(12), 0, dp(12));
         close.setOnClickListener(v -> {
             if (dh[0] != null) dh[0].dismiss();
         });
