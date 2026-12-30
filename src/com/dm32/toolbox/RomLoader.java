@@ -204,9 +204,12 @@ public final class RomLoader {
             return;
         }
         if (cb.cancelled()) throw new FlashError("已停止等待");
+        // 2.34.7（E4）：按键口径统一。实测这台 0.13.3-zh 按住 PTT+SK1 开机是能进 boot ROM 的，
+        // 以前这里写「别按 PTT/SK1」，跟说明卡上那句自相矛盾，把人也带偏了。
         throw new FlashError("等了 " + seconds + " 秒，boot ROM 没打招呼。顺序：电台关到底 → 点「开始」让 App 先听 → "
-                + "只按电源键开机（别按 PTT / SK1：那两个键进的是厂商更新模式，那条路不打招呼）。"
-                + "\n\n要是反复开机都没回，多半是这根线赶不上 boot ROM 那几十毫秒——换 FTDI / CP210x 的线最稳。");
+                + "开机先试只按电源键；一轮没接上就关掉重来，这次按住 PTT+SK1 开机（绿灯亮、屏幕黑着就松手）。"
+                + "\n\n要是一直没回，先看线上的字节数：一直是 0 才可能是线赶不上 boot ROM 那几十毫秒"
+                + "（换 FTDI / CP210x 的线最稳）；有字节但不成帧，多半是拿错了端口或线接触不良。");
     }
 
     /** 把 stub 按 256 字节一块装进 SRAM，然后从 load 地址启动，等它回 "C7STUB"。 */
@@ -425,7 +428,13 @@ public final class RomLoader {
         byte[] out = new byte[len];
         int done = 0;
         while (done < len) {
-            int count = Math.min(8, (len - done) / SECTOR);
+            // 2.34.7（E2）：读包自适应。以前首包就 8 扇区（32 KB 负载），电台若刚被 stub 点开 SPI 通路、
+            // 还没准备好，第一包就把它顶复位了。现在首包只要 1 扇区，通了再涨到 4、8。
+            int count;
+            if (done == 0) count = 1;
+            else if (done < 16 * SECTOR) count = 4;
+            else count = 8;
+            count = Math.min(count, (len - done) / SECTOR);
             int addr = start + done;
             byte[] p = new byte[12];
             putBe32(p, 0, base);
@@ -739,9 +748,22 @@ public final class RomLoader {
                 return new int[]{status, len};
             }
             if (needMore) { rxFill(50); continue; }
-            if (System.currentTimeMillis() > end) throw new FlashError("没等到干净的回帧");
+            if (System.currentTimeMillis() > end) {
+                // 2.34.7（E3）：一帧都没等到、而且收到的全是一片 0x00 —— 这不是"线慢"，
+                // 是电台在这条命令之后复位了（线路被拉低，stub 掉电重来）。单独报出来，好让上层自动再听一轮。
+                if (zeroFlood(b)) throw new FlashError("电台复位了（读命令之后线上只剩 0x00，" + b.length + " 字节）");
+                throw new FlashError("没等到干净的回帧");
+            }
             rxFill(50);
         }
+    }
+
+    /** 缓冲里有没有成片的 0x00（复位时串口收到的就是这种）。 */
+    private boolean zeroFlood(byte[] b) {
+        if (b == null || b.length < 32) return false;
+        int z = 0;
+        for (byte x : b) if (x == 0) z++;
+        return z >= b.length - 2;    // 允许混进一两个杂字节
     }
 
     private byte[] readBody(int len) throws FlashError {

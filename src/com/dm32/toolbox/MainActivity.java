@@ -139,7 +139,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     String radioDetail;
     int cpsChunk = 0;        // CPS 单条能读多长（试出来的）
     int cpsChipKb = 0;       // 区 9 报的芯片容量
-    boolean area5No = false; // 这台固件不接「读 MCU 程序区」
+    boolean area5No = false; // 这台固件不接「读 MCU 程序区」（只由固件语义性拒绝置位，且跟着固件身份走）
+    String area5Fw = "";     // 置位时那版固件的身份（换族/换版本就作废，重新判一次）
     int cpBaseOff = Integer.MIN_VALUE;      // 码表在区 1 里的基址（老构建 0、新构建 0x700000），探出来就记住
     String fwNow;         // 从电台上读到的「现在装的是什么」（型号+版本），首页直接显示
     TextView fwNowView;   // 首页那句「现在装的：…」，读的时候先当进度提示用
@@ -230,7 +231,12 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         bkCpAt = getSharedPreferences("dm32", MODE_PRIVATE).getLong("bkCpAt", 0);
         flashNoRead = getSharedPreferences("dm32", MODE_PRIVATE).getBoolean("flashNoRead", false);
         area5No = getSharedPreferences("dm32", MODE_PRIVATE).getBoolean("area5No", false);
+        area5Fw = getSharedPreferences("dm32", MODE_PRIVATE).getString("area5Fw", "");
         cpsWinBytes = getSharedPreferences("dm32", MODE_PRIVATE).getInt("cpsWin", 0);
+        cpsWinChipKb = getSharedPreferences("dm32", MODE_PRIVATE).getInt("cpsWinChipKb", 0);
+        cpsWinFw = getSharedPreferences("dm32", MODE_PRIVATE).getString("cpsWinFw", "");
+        bkProgFw = getSharedPreferences("dm32", MODE_PRIVATE).getString("bkProgFw", "");
+        bkProgSrc = getSharedPreferences("dm32", MODE_PRIVATE).getString("bkProgSrc", "");
         android.content.SharedPreferences sp0 = getSharedPreferences("dm32", MODE_PRIVATE);
         bkProgName = sp0.getString("bkProgName", "");
         bkFlashName = sp0.getString("bkFlashName", "");
@@ -394,6 +400,14 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     /** 这台的底稿存到过什么（0 = 还没存）：程序区 1 MB / 整片 / 码表。刷前那道闸门按它说话，重开 App 也还在。 */
     long bkProgAt, bkFlashAt, bkCpAt;
+    /** 2.34.7（P0④）：程序区底稿是哪版固件读的（"型号+版本"）；空 = 不知道（老版本记的 / 从磁盘认回来的）。 */
+    String bkProgFw = "";
+    /**
+     * 2.34.7：程序区底稿从哪来的 —— "rom" = 从机器读的整 1 MB（引导 + 本体，能写回）；
+     * "pkg" = 取自固件包的程序镜像（只有本体、缺 0x0–0xC000 引导段，能刷机但不能写回）。
+     * 两者不是「同一块内容」，回滚能力差一层，页面上必须分开说。
+     */
+    String bkProgSrc = "";
     /** 备份页里的「写回码表」子页：true 时 tabBackup() 直接画写回页。 */
     boolean bkRestorePage;
     /** 写回页选中的那份备份 + 勾的块（顺序：信道 / 设置与其余 / 整块码表）。 */
@@ -630,10 +644,22 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         cpsChunk2 = 0;
         cpArea = 0;
         cpBaseOff = Integer.MIN_VALUE;
-        area5No = false;
+        // 2.34.7（P0②）：area5No 不清。它是「这版固件不接读区 5」的固件事实，跟线、跟本次试读无关；
+        // 在这里清掉，等于每次拔线都回到「必须先存 1 MB」——而这台固件恰恰只能进更新模式才读得出来。
+        // 换族/换版本时由 recheckArea5ForFw() 按固件身份单独作废，不再由「关线」顺手清。
         markedScanned = false;
         markedLocal = null;
         dbgOk = false;
+    }
+
+    /** 换了一版固件：上一版「不接区 5」的结论不再可信，作废重判一次。 */
+    void recheckArea5ForFw() {
+        if (!area5No || fwNow == null || area5Fw.isEmpty() || area5Fw.equals(fwNow)) return;
+        say("固件换了（" + area5Fw + " → " + fwNow + "）：上一版「不接读程序区」的结论作废，重新试一次");
+        area5No = false;
+        area5Fw = "";
+        getSharedPreferences("dm32", MODE_PRIVATE).edit()
+                .putBoolean("area5No", false).putString("area5Fw", "").apply();
     }
 
     void closePort() {
@@ -4054,6 +4080,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     /** 认完/读完以后，把「现在装的：…」写回首页那一行（首页开着才看得到）。 */
     void showFwNow() {
         final String f = nowFwText();
+        recheckArea5ForFw();     // 每次认到固件身份都校一次「不接区 5」的旧结论，换了固件就地作废
         runOnUiThread(() -> {
             if (fwNowView != null) fwNowView.setText(fwMain());
             if (fwNowSubView != null) fwNowSubView.setText(fwSubText());
@@ -4245,10 +4272,16 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         // 底稿状态：没存的两项标红，点一下就进备份页（不用自己去找）
         adoptBkFromDisk();
         boolean bp = progOk(), bf = flashOk();
-        String progTxt = bp ? hhmm(bkProgAt) + " ✓"
-                : bkProgAt > 0 ? "文件不在了"
-                : area5No ? "这台不给读"
+        // 2.34.7：程序区那半只有「现在这版固件」的才算 ✓。老账 / 旧固件读的那份要写明白，
+        // 不然底稿行挂着 ✓，实际刷的时候用的是固件包重取的那份，人看不出区别。
+        String progTxt;
+        if (!bp) progTxt = bkProgAt > 0 ? "文件不在了"
+                : area5No ? "这版不给读 · 刷时用固件包"
                 : flashNoRead ? "还没存（走慢通道）" : "还没存";
+        else if (progFwState() == 0) progTxt = "pkg".equals(bkProgSrc)
+                ? "固件包镜像 " + Firmware.pretty((int) bkProgSize) + " ✓" : hhmm(bkProgAt) + " ✓";
+        else if (progFwState() == 1) progTxt = "旧固件 " + hhmm(bkProgAt) + " · 刷时取包";
+        else progTxt = hhmm(bkProgAt) + " · 老账";
         String flashTxt = bf ? hhmm(bkFlashAt) + " ✓"
                 : bkFlashAt > 0 ? "文件不在了"
                 : flashNoRead ? "还没存（走慢通道）" : "还没存";
@@ -4604,7 +4637,13 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     /** 存过一份底稿就记一笔（写在 SharedPreferences 里，App 重启、手机重启都还在）。 */
     void markBackup(String what, String name, long size) {
         long now = System.currentTimeMillis();
-        if ("prog".equals(what)) { bkProgAt = now; bkProgName = name; bkProgSize = size; }
+        if ("prog".equals(what)) {
+            bkProgAt = now; bkProgName = name; bkProgSize = size;
+            // 2.34.7（P0④）：程序区底稿必须记下「读的是哪版固件的程序区」。
+            // 以前只有时间戳，12-20 给老固件读的那份会被当成现在这台 0.13.3-zh 的底稿拿去回写。
+            bkProgFw = fwNow == null ? "" : fwNow;
+            bkProgSrc = "rom";
+        }
         else if ("flash".equals(what)) { bkFlashAt = now; bkFlashName = name; bkFlashSize = size; }
         else if ("cp".equals(what)) { bkCpAt = now; }
         else if ("whole".equals(what)) {
@@ -4615,7 +4654,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         getSharedPreferences("dm32", MODE_PRIVATE).edit()
                 .putLong("bkProgAt", bkProgAt).putLong("bkFlashAt", bkFlashAt).putLong("bkCpAt", bkCpAt)
                 .putString("bkProgName", bkProgName).putString("bkFlashName", bkFlashName)
-                .putLong("bkProgSize", bkProgSize).putLong("bkFlashSize", bkFlashSize).apply();
+                .putLong("bkProgSize", bkProgSize).putLong("bkFlashSize", bkFlashSize)
+                .putString("bkProgFw", bkProgFw == null ? "" : bkProgFw)
+                .putString("bkProgSrc", bkProgSrc == null ? "" : bkProgSrc).apply();
     }
 
     /** 底稿还算不算数：时间戳有、文件也真的在手机里、大小对得上。删了文件就自动作废。 */
@@ -5065,6 +5106,14 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     /** 同上的重载：actText 自己定按钮文字（失败卡上「再试一次」「改存信道」不一样）。 */
     void lockEnd(String tag, String title, String body, boolean ok, String actText, Runnable after) {
+        lockEnd(tag, title, body, ok, actText, null, after);
+    }
+
+    /**
+     * 同上，再加一个自己定「大字」的版本（2.34.7）：红卡默认写「✕ 没读成」，
+     * 可「这份不能拿来写回」并不是读失败，写成「没读成」会让人以为机器/线出了问题。
+     */
+    void lockEnd(String tag, String title, String body, boolean ok, String actText, String bigText, Runnable after) {
         // 刷写失败也走这里收尾：得把锁屏还原成「能退出去」的样子，
         // 不然 lockAct 还是 flashLockOn 里 GONE 的状态，人就卡在只有说明、没有按钮的锁屏上了。
         final boolean wasFlash = lockFlash;
@@ -5079,7 +5128,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             lockTag.setBackground(oval2(ok ? Theme.ok() : Theme.red(), 20));
             lockTag.setTextColor(0xFFFFFFFF);
             lockTitle.setText(title);
-            lockBig.setText(ok ? "✓ 完成" : (wasFlash ? "✕ 没刷成" : "✕ 没读成"));
+            lockBig.setText(ok ? "✓ 完成" : (bigText != null ? "✕ " + bigText : (wasFlash ? "✕ 没刷成" : "✕ 没读成")));
             lockBig.setTextColor(ok ? Theme.ok() : C_RED);
             lockBar.setProgress(ok ? 1000 : 0);
             lockPct.setText("");
@@ -5435,6 +5484,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 bkProgAt = f.lastModified();
                 bkProgName = f.getName();
                 bkProgSize = f.length();
+                bkProgFw = "";      // 从磁盘认回来的：不知道是哪版固件读的，按「未知」处理（不当过期，也不冒充新鲜）
+                bkProgSrc = "";     // 也不知道是机器读的还是固件包来的
                 dirty = true;
                 say("备份目录里还留着程序区备份 " + f.getName() + "（" + Firmware.pretty((int) f.length())
                         + "），认回成程序区底稿");
@@ -5444,18 +5495,94 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         getSharedPreferences("dm32", MODE_PRIVATE).edit()
                 .putLong("bkProgAt", bkProgAt).putLong("bkFlashAt", bkFlashAt)
                 .putString("bkProgName", bkProgName).putString("bkFlashName", bkFlashName)
-                .putLong("bkProgSize", bkProgSize).putLong("bkFlashSize", bkFlashSize).apply();
+                .putLong("bkProgSize", bkProgSize).putLong("bkFlashSize", bkFlashSize)
+                .putString("bkProgFw", bkProgFw == null ? "" : bkProgFw)
+                .putString("bkProgSrc", bkProgSrc == null ? "" : bkProgSrc).apply();
         if (flashOk()) clearFlashNoRead();              // 整片认回来了：别再拿「底稿存不了」拦人
         bkGoneAdopted = true;
     }
     /** 走的是「从磁盘认回来」这条路时，闸门不要弹「文件已经不在手机里了」。 */
     boolean bkGoneAdopted;
 
-    /** 这台的两份底稿是不是都在手机里（文件删了就不算）。 */
+    /** 程序区底稿能不能当「现在这版固件」的底稿用：只有明确是别的固件时期读的（state 1）才不算。 */
+    boolean progFresh() {
+        // 2.34.7：只有「现在这版固件」的程序区底稿才算新鲜（state 0）。
+        // 老账（bkProgFw 空、不知道哪版读的）以前被当成新鲜，结果「从固件包取一份」根本没落文件、
+        // 刷机前也不再补 —— 页面上显示 ✓ 其实是 12-20 老固件那份。现在老账一律不新鲜。
+        return progOk() && progFwState() == 0;
+    }
+
+    /** 这台的两份底稿是不是都在手机里（文件删了不算；程序区还得是现在这版固件的）。 */
     boolean hasBase() {
         adoptBkFromDisk();
-        boolean needProg = !area5No;
-        return flashOk() && (progOk() || !needProg);
+        // 2.34.7：闸门只看数据区 9 MB。程序区 1 MB 不再当硬条件 —— 固件包里的程序镜像够刷机用，
+        // 机器读不出来时拿它登记就行，不能因为这个把「能刷」变成「永远不能刷」。
+        // （注意：包内镜像不含 0x0–0xC000 引导段，只能刷机、不能写回，所以它只当「可刷」的通行证。）
+        return flashOk();
+    }
+
+    /** 程序区底稿从哪来的：从机器读的 / 取自固件包（空 = 老账，不知道）。 */
+    String progSrcText() {
+        return "pkg".equals(bkProgSrc) ? "取自固件包" : "rom".equals(bkProgSrc) ? "从机器读的" : "";
+    }
+
+    /** 当前选定的那份固件包里的程序镜像。没选固件、或这份取不出来就 null。 */
+    byte[] pkgProgMirror() {
+        try {
+            Firmware.Entry en = picked != null ? null : Firmware.byId(selFw);
+            byte[] data = picked != null ? picked : (en == null ? null : Firmware.loadAsset(this, en));
+            if (data == null || data.length == 0) return null;
+            Object[] u = Firmware.unwrap(data, Loader.DM32);
+            byte[] raw = (byte[]) u[0];
+            if (raw == null || raw.length < 65536) return null;
+            return raw;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 选定固件包的显示名（从手机挑的用文件名，清单里的用条目名）：写进底稿来源，方便回头核对。 */
+    String pkgNameNow() {
+        if (picked != null)
+            return pickedName == null || pickedName.isEmpty() ? "本机固件包" : pickedName;
+        Firmware.Entry e = Firmware.byId(selFw);
+        return e == null ? "选定固件包" : e.name;
+    }
+
+    /**
+     * 2.34.7：程序区底稿缺了、或者是别的固件时期读的，就从选定的固件包里取那份程序镜像，
+     * 在手机里落成一份底稿（只写文件，不碰电台）。返回 true = 现在有一份能用的了。
+     */
+    boolean ensureProgFromPkg(String why) {
+        if (progFresh()) return true;
+        byte[] raw = pkgProgMirror();
+        if (raw == null) {
+            say(why + "：现在没选固件包，程序区底稿先空着（不影响刷机，只是这一块没得写回）");
+            return false;
+        }
+        try {
+            String name = bkFileName("程序区备份_取自固件包", "bin");
+            String where = save(name, raw);
+            markBackup("prog", name, raw.length);
+            bkProgSrc = "pkg";
+            getSharedPreferences("dm32", MODE_PRIVATE).edit().putString("bkProgSrc", "pkg").apply();
+            say(why + "：拿「" + pkgNameNow() + "」里的程序镜像存了一份（" + Firmware.pretty(raw.length)
+                    + "，刷机够用、不能当程序区写回）→ " + where);
+            return true;
+        } catch (Throwable t) {
+            say(why + "：固件包镜像存不下来（" + (t.getMessage() == null ? t.toString() : t.getMessage()) + "）");
+            return false;
+        }
+    }
+
+    /** 程序区底稿过期时的说法（两个身份都写在里面，别让人猜是哪份旧）。 */
+    String progStaleWhy() {
+        boolean nowKnown = fwNow != null && !fwNow.isEmpty();
+        if (!nowKnown)   // 2.34.7：这时候压根没连上电台，说「现在装的是未知」会让人以为电台坏了
+            return "程序区 1 MB 是「" + (bkProgFw == null || bkProgFw.isEmpty() ? "未知固件" : bkProgFw)
+                    + "」时期读的，还没连上台、认不出现装的是哪版";
+        return "程序区 1 MB 存的还是「" + (bkProgFw == null || bkProgFw.isEmpty() ? "未知固件" : bkProgFw)
+                + "」时期的，现在装的是「" + fwNow + "」";
     }
 
     /**
@@ -5464,6 +5591,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
      * 文件被删了（bkGone）会重新要求存。
      */
     void askBackupThen(Runnable next) {
+        // 2.34.7：程序区那份不再是拦路的条件。数据区在、程序区缺（或是旧固件时期的），
+        // 就当场从选定的固件包里补一份，补不上也照刷 —— 只是这一块没得写回。
+        if (flashOk() && !progFresh()) ensureProgFromPkg("刷前补程序区底稿");
         if (hasBase()) {
             say("底稿在手机里（程序区 " + hhmm(bkProgAt) + "　数据区 " + hhmm(bkFlashAt)
                     + "），不再询问，直接写");
@@ -5499,17 +5629,30 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
      * 硬拦着就等于这台机器永远刷不了。所以给一条明说的路，但把代价写在脸上。
      */
     void askFlashNoBase() {
+        // 2.34.7：这条路不再只留给「停在更新模式」的电台 —— 普通开机没底稿同样走到这儿，
+        // 但必须点两下、把代价写在脸上，别让小白一路确定过去。
         themed()
                 .setTitle("没底稿 · 直接刷？")
-                .setMessage("电台现在停在更新模式。这个状态下 1 MB 程序区和 9 MB 数据区都读不出来，"
-                        + "想要底稿只能先退出更新模式、正常开机再存一次。\n\n"
+                .setMessage("数据区 9 MB 还没存进手机，里面是信道、设置、校准、序列号。\n\n"
                         + "直接刷会发生什么：\n"
                         + "· 程序区 1 MB 整块换成新固件 —— 这个还能刷回来\n"
                         + "· 数据区（信道、校准、序列号）跟着换成镜像里的 —— 这台原来那份就没了，官方不按序列号补\n\n"
-                        + "真刷坏了只能用「救急通道」配别的固件救回来。想清楚再点。")
-                .setNegativeButton("算了，先退出更新模式", null)
-                .setPositiveButton("我知道，刷", (d, w) -> {
-                    say("用户确认：没底稿，按更新模式直接刷");
+                        + "想稳就先存一份（约 " + wholeMin(9 * 1024 * 1024) + " 分钟，只读不写）再来。真刷坏了只能走「救急通道」。")
+                .setNegativeButton("算了，先存一份", null)
+                .setPositiveButton("还是直接刷", (d, w) -> askFlashNoBaseSure())
+                .create()
+                .show();
+    }
+
+    /** 第二道：真的要空着手刷？ */
+    void askFlashNoBaseSure() {
+        themed()
+                .setTitle("再确认一次")
+                .setMessage("刷完这台的信道、校准、序列号就换成新固件里那份了，找不回来。\n\n"
+                        + "确定现在就刷？")
+                .setNegativeButton("不刷了", null)
+                .setPositiveButton("确定，刷", (d, w) -> {
+                    say("用户确认：没底稿，直接刷");
                     Runnable n = gateNext;
                     gateNext = null;
                     if (n != null) n.run();
@@ -5520,24 +5663,25 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     /** 第一次存底稿的确认框。fromGate=true 是刷机闸门弹的，取消就是「这次不刷」。 */
     void firstBaseAsk(final boolean fromGate) {
+        // 2.34.7：只要求数据区 9 MB。程序区那 1 MB 跟固件包里的程序镜像一模一样，
+        // 机器读不出来（0.13.3-zh 普通开机拒读区 5）时不必卡在这儿，刷的时候直接用包里的那份。
         StringBuilder miss = new StringBuilder();
-        if (!area5No && !progOk()) miss.append("程序区 1 MB：还没存\n");
-        if (!flashOk()) miss.append("数据区 9 MB：还没存\n");
+        if (!flashOk()) miss.append("数据区 9 MB：还没存（信道、设置、校准、序列号全在这一块）\n");
+        miss.append("程序区 1 MB：不用从机器读 —— 就是固件包里的程序镜像，刷的时候直接用\n");
         AlertDialog d = themed()
-                .setTitle(fromGate ? "第一次刷这台 · 先存底稿" : "第一次刷机 · 存底稿")
-                .setMessage("这台还没存过底稿，" + (fromGate ? "现在不能刷。" : "先存一份再刷更稳。") + "\n\n"
+                .setTitle(fromGate ? "第一次刷这台 · 先存数据区" : "第一次刷机 · 存数据区")
+                .setMessage("这台还没存过数据区底稿，" + (fromGate ? "现在不能刷。" : "先存一份再刷更稳。") + "\n\n"
                         + miss
-                        + "\n一次存两份，只读不写，约 13 分钟：\n"
-                        + "① 程序区 1 MB —— 固件本体（真刷坏了能写回去）\n"
-                        + "② 数据区 9 MB —— 信道、设置、校准、序列号（这台独一份，丢了官方不补）\n\n"
+                        + "\n只读不写，约 " + wholeMin(9 * 1024 * 1024) + " 分钟（9 MB 实测约 25 分钟）：\n"
+                        + "· 数据区 9 MB —— 信道、设置、校准、序列号（这台独一份，丢了官方不补）\n\n"
                         + "存好以后 App 会记住这台已经存过，以后点「一键刷入」直接写，不再问备份。"
                         + (bkGone() ? "\n\n（上次存的那份文件已经不在手机里了，那份不算数。）" : ""))
                 .setNegativeButton("取消", null)
-                .setPositiveButton("现在存 · 约 13 分钟", (dd, w) -> {
+                .setPositiveButton("现在存 · 约 " + wholeMin(9 * 1024 * 1024) + " 分钟", (dd, w) -> {
                     showTab(4);
                     firstBase();
                 })
-                .setNeutralButton(fromGate ? "在更新模式 · 直接刷" : "电台在更新模式 · 直接刷",
+                .setNeutralButton("我知道代价 · 直接刷",
                         (dd, w) -> askFlashNoBase())
                 .create();
         d.setOnShowListener(x -> {
@@ -5551,8 +5695,15 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     /** 已经存过：只报一句状态，不再重复读。 */
     void firstBaseInfo() {
-        lockEnd("底稿已经存好", "这台的两份底稿都在手机里",
-                "· 程序区 1 MB：" + hhmm(bkProgAt) + (bkProgName.isEmpty() ? "" : "（" + bkProgName + "）") + "\n"
+        String src = progSrcText();
+        int st = progFwState();
+        boolean pkg = "pkg".equals(bkProgSrc);
+        lockEnd("底稿已经存好", pkg ? "底稿在这台手机里（程序区那份来自固件包）" : "这台的两份底稿都在手机里",
+                "· 程序区 " + Firmware.pretty((int) bkProgSize) + "：" + hhmm(bkProgAt) + (bkProgName.isEmpty() ? "" : "（" + bkProgName + "）")
+                        + (src.isEmpty() ? "" : " · " + src)
+                        + (pkg ? "\n  这份是包里的固件本体，不含 0x0–0xC000 引导段：刷机够用，不能当程序区写回；"
+                        + "回滚靠整机包里的 flash.bin。" : "")
+                        + (st == 1 || st == 2 ? "\n  这只是从前那份固件读的，和现在这版不是同一份；刷的时候会自动用固件包重取" : "") + "\n"
                         + "· 数据区 9 MB：" + hhmm(bkFlashAt) + (bkFlashName.isEmpty() ? "" : "（" + bkFlashName + "）") + "\n\n"
                         + "刷机时不会再问备份。文件要是删了，这里会自动变回「还没存」，那时候点一下重新存。",
                 true, null);
@@ -5562,11 +5713,13 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     volatile Runnable afterBaseProg;
 
     /** 一键存两份：先 1 MB 程序区，读完自动接 9 MB 数据区。都不问文件名，用默认的。 */
+    /** 一键存底稿（2.34.7）：程序区那份直接取选定的固件包镜像，只从机器读数据区 9 MB。 */
     void firstBase() {
         if (lockBusy) { say("还有活儿在跑，等它完再点"); return; }
-        afterBaseProg = this::backupWhole;
-        say("先读程序区 1 MB，读完自动接着读数据区 9 MB");
-        bg(() -> doBackupProgram(1024));
+        ensureProgFromPkg("存底稿");
+        afterBaseProg = null;
+        say("接着读数据区 9 MB（只读不写，约 " + wholeMin(9 * 1024 * 1024) + " 分钟）");
+        bg(this::backupWhole);
     }
 
     /** 2.25.0：用户刚回答过「这台能不能正常开机」。开不了机的一律按更新模式刷，不再试在线升级。 */
@@ -10760,20 +10913,27 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         for (File f : whs) whBytes += f.length();
         final java.util.List<File> snaps = autoSnaps();
         final long snapBytes = totalBytes(snaps);
-        final java.util.List<File> progs = myProgBackups();
+        final java.util.List<File> progs = myProgBackupsAll();
+        // 2.34.7：右边那个「N 份」只能数「能当程序区写回」的（真 1 MB / 整片），
+        // 「取自固件包」的包内镜像不算 —— 它是刷机用的，不能拿来写回，数进去会让人白点一趟。
+        final int progsW = countWritableProg(progs);
         final long progBytes = totalBytes(progs);
-        final int wholeKb = cpsWinBytes > 0 ? cpsWinBytes : 9 * 1024 * 1024;
+        // 2.34.7（P1⑤）：缓存窗口只在「同一颗芯片 + 同一版固件」时采信，否则按 9 MB 估。
+        final int wholeKb = (cpsWinBytes > 0
+                && (fwNow == null || fwNow.isEmpty() || cpsWinFw == null || cpsWinFw.isEmpty() || cpsWinFw.equals(fwNow)))
+                ? cpsWinBytes : 9 * 1024 * 1024;
 
-        // 第一次刷机：一个蓝色按钮把两份底稿一次存完
+        // 第一次刷机：一个蓝色按钮把底稿存下来（2.34.7：程序区不再从机器读，只读数据区那 9 MB）
         if (!hasBase()) {
-            Button first = bigButton("第一次刷机 · 存底稿（1 MB + 9 MB · 约 13 分钟）", C_BLUE,
-                    v -> firstBaseAsk(false));
+            String firstTip = "第一次刷机 · 存底稿（数据区 9 MB · 约 " + wholeMin(wholeKb) + " 分钟）";
+            Button first = bigButton(firstTip, C_BLUE, v -> firstBaseAsk(false));
             body.addView(first);
         } else {
             // 2.20.92：这是「状态」不是动作。原来画成一整颗大灰按钮占掉最显眼的位置，点了只弹一段说明，
             // 现在收成一行小字。
-            TextView done = text(area5No ? "底稿已存好（整片 16 MB）" : "底稿已存好（1 MB + 9 MB）",
-                    Theme.sub2(), 13);
+            // 2.34.7（P0④）：这句必须照实说。以前 area5No 时写「整片 16 MB」，可这台芯片 16 MB 里
+            // CPS 只开放 9 MB，程序区那 1 MB 压根没读出来；也不能拿 12-20 老固件那份当现在的底稿。
+            TextView done = text(baseDoneText(), Theme.sub2(), 13);
             done.setPadding(dp(6), dp(0), dp(6), dp(10));
             body.addView(done);
         }
@@ -10785,13 +10945,21 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         addBkRow(one, "整机备份 · 数据区", "9 MB · 约 " + wholeMin(wholeKb) + " 分钟 · 点这一行备份",
                 whs.isEmpty() ? "还没有" : whs.size() + " 份",
                 () -> preBackup("整机", this::backupWhole), this::pickWholeBackups);
+        // 2.34.7：程序区这份 ≠ 必须从机器读。取自固件包时把来源写出来；
+        // 没存的也不再催「进更新模式读」，只说明刷机时会自动用固件包里的镜像。
+        String progSub = progOk() && "pkg".equals(bkProgSrc)
+                ? "包内镜像 " + Firmware.pretty((int) bkProgSize) + " · 只能刷机；回滚靠整机包的 flash.bin"
+                : progOk() && progFwState() == 1 ? "存的是旧固件的 · 点这一行重读 · 1 MB"
+                : progOk() && progFwState() == 2 ? "1 MB（这份是哪版固件读的老账，建议重读）"
+                : area5No ? "这版固件不给读 · 刷时用固件包的程序镜像 · 点这一行重试"
+                : "1 MB · 约 " + wholeMin(1048576) + " 分钟 · 点这一行备份";
         if (area5No) {
-            addBkRow(one, "程序区 · 固件本体", "更新模式读 · 1 MB · 点这一行备份",
-                    progs.isEmpty() ? "还没有" : progs.size() + " 份",
+            addBkRow(one, "程序区 · 固件本体", progSub,
+                    progsW == 0 ? "还没有" : progsW + " 份",
                     this::askBackupProgramRom, this::pickProgBackups);
         } else {
-            addBkRow(one, "程序区 · 固件本体", "1 MB · 约 1 分钟 · 点这一行备份",
-                    progs.isEmpty() ? "还没有" : progs.size() + " 份",
+            addBkRow(one, "程序区 · 固件本体", progSub,
+                    progsW == 0 ? "还没有" : progsW + " 份",
                     () -> preBackup("程序区", () -> doBackupProgram(1024)), this::pickProgBackups);
         }
         addBkRow(one, "信道 · 码表", (famKind() == 2 ? "WaveX 48 扇区 · 10 秒" : "32 KB · 10 秒") + " · 点这一行备份",
@@ -10816,6 +10984,47 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             pageScroll.lock = true;
             pageScroll.setVerticalScrollBarEnabled(false);
         }
+    }
+
+    /**
+     * 备份页顶部那句状态（2.34.7 P0④）：照实说「存了哪几样、哪一样还缺、哪一样是旧固件的」。
+     * 以前这里写死两句，area5No 时还写着「整片 16 MB」，跟真存下来的东西对不上。
+     * 2.34.7 补：数据区写「内含多少」而不是 zip 压出来多少（9 MB 压成 6.1 MB 会让人以为只存了 6 MB）；
+     * 程序区底稿要是老账（不知道哪版固件读的），也得说出来，不能一句「已存好」糊过去。
+     */
+    String baseDoneText() {
+        boolean pOk = progOk(), fOk = flashOk();
+        StringBuilder s = new StringBuilder("底稿已存好（");
+        if (fOk) s.append("数据区 ").append(Firmware.pretty(wholeBytesNow()));
+        else s.append("数据区还没有");
+        // 2.34.7：程序区那份要是取自固件包，明写出来，别让人以为是从机器里读的。
+        // 而且包内镜像不是整 1 MB（缺引导段、不能写回），尺寸和限制都得照实说。
+        if (pOk && progFresh()) s.append(" + 程序区 ").append(Firmware.pretty((int) bkProgSize))
+                .append("pkg".equals(bkProgSrc) ? "（取自固件包 · 只能刷机）" : "");
+        s.append("）");
+        if (!pOk) s.append("；程序区不用从机器读 —— 刷的时候直接用固件包里的程序镜像");
+        else if (progFwState() == 1) s.append("；").append(progStaleWhy()).append("（刷的时候用固件包重取一份）");
+        else if (progFwState() == 2) s.append("；程序区那份是哪版固件读的老账，刷的时候用固件包重取一份");
+        return s.toString();
+    }
+
+    /** 这篇固件区 1 能给到的字节数（缓存只在同片同固件时采信）。 */
+    int wholeBytesNow() {
+        boolean trust = cpsWinBytes > 0
+                && (fwNow == null || fwNow.isEmpty() || cpsWinFw == null || cpsWinFw.isEmpty() || cpsWinFw.equals(fwNow));
+        return trust ? cpsWinBytes : 9 * 1024 * 1024;
+    }
+
+    /** 程序区底稿的固件身份：0 = 就是现在这版；1 = 别的固件时期读的；2 = 不知道（老账 / 从磁盘认回来的）。 */
+    int progFwState() {
+        if (!progOk()) return 2;
+        boolean nowKnown = fwNow != null && !fwNow.isEmpty();
+        if (bkProgFw == null || bkProgFw.isEmpty()) {
+            // 记不清这份是哪版读的（老账）：连当前固件都没认出来时别硬判它过期，认出来了才算老账
+            return nowKnown ? 2 : 0;
+        }
+        if (!nowKnown) return 1;
+        return bkProgFw.equals(fwNow) ? 0 : 1;
     }
 
     // ---------------------------------------------------------------- 二级菜单（统一 UI 规则）
@@ -11535,6 +11744,22 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         return len == 1024L * 1024 || len == 4096L * 1024;
     }
 
+    /**
+     * 2.34.7：「取自固件包」那份程序镜像是包里的固件本体（OpenDMR 这版 793 KB），
+     * 从 0xC000 起算、不含 0x0–0xC000 那 48 KB 引导段 —— 只能拿去刷机，不能当 1 MB 程序区写回。
+     * 名字由 ensureProgFromPkg 固定写死，用它认，别看大小（793 KB 既不是 1 MB 也不是 4 MB）。
+     */
+    static boolean isPkgProgName(String n) {
+        return n != null && n.startsWith("DM32程序区备份_取自固件包");
+    }
+
+    /** 能当程序区写回的份数：真 1 MB 整片，且不是包内镜像。 */
+    static int countWritableProg(java.util.List<File> fs) {
+        int c = 0;
+        for (File f : fs) if (f != null && isProgSize(f.length()) && !isPkgProgName(f.getName())) c++;
+        return c;
+    }
+
     /** 这份 .bin 是程序区镜像（不是 32 KB 码表、也不是自动快照）。 */
     boolean isProgBackup(File f) {
         return f != null && isProgSize(f.length()) && !isSnapName(f.getName().toLowerCase());
@@ -11546,13 +11771,26 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 && !isSnapName(n) && isProgSize(new File(dir, n).length()));
     }
 
+    /**
+     * 2.34.7：程序区那两个列表要看全集 —— 真 1 MB / 4 MB 的，加上「取自固件包」那份包内镜像。
+     * 包内镜像只给看、给解释，不给写回；写回路径仍然只认 myProgBackups()。
+     */
+    java.util.List<File> myProgBackupsAll() {
+        return scanBkDirs((dir, n) -> {
+            if (!n.toLowerCase().endsWith(".bin") || isSnapName(n)) return false;
+            return isProgSize(new File(dir, n).length()) || isPkgProgName(n);
+        });
+    }
+
     /** 「程序区 · 固件本体」那一行：列出来、点开看信息、长按删。 */
     void pickProgBackups() {
-        final java.util.List<File> all = myProgBackups();
+        // 2.34.7：「取自固件包」那份也列出来 —— 不列的话页头写着「程序区（取自固件包）」，
+        // 点进来却只有 12-20 老账那一份，人会以为新存的丢了。
+        final java.util.List<File> all = myProgBackupsAll();
         if (all.isEmpty()) {
             lockEnd("还没有程序区备份", "一份都没有",
-                    "回上一页点「程序区 · 固件本体」存一份（1 MB，约 1 分钟）。\n\n"
-                            + "这台固件如果不给读 MCU 程序区，那一行会改成走更新模式读。", false, null);
+                    "回上一页点「程序区 · 固件本体」：能从固件包里取一份（1 秒），也能走更新模式从机器读。\n\n"
+                            + "刷机本身不要求它有 —— 程序区那份刷的时候会自动用固件包里的镜像。", false, null);
             return;
         }
         java.util.List<MenuItem> items = new java.util.ArrayList<>();
@@ -11560,13 +11798,17 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             String base = f.getName().replaceAll("(?i)\\.bin$", "");
             String when = new SimpleDateFormat("MM-dd HH:mm", Locale.US).format(new Date(f.lastModified()));
             String label = base.startsWith("DM32程序区备份") ? when : base;
-            items.add(new MenuItem(label + " · " + Firmware.pretty((int) f.length())
-                    + (f.length() == 1024L * 1024 ? " · 1 MB" : " · 整片"),
-                    "点开看这份程序区是哪台、什么时候存的。\n长按这一条：删除。\n"
-                            + "要用它把固件写回电台，走「从备份写回码表」那一页。",
-                    C_GREY,
-                    () -> showProgCard(f),
-                    () -> delProg(f)));
+            boolean oneMb = f.length() == 1024L * 1024;
+            boolean pkg = isPkgProgName(f.getName());
+            String tail = oneMb ? " · 1 MB" : pkg ? " · 包内镜像 · 不可写回" : " · 整片";
+            String desc = oneMb
+                    ? "点开看这份程序区是哪台、什么时候存的。\n长按这一条：删除。\n"
+                    + "要用它把固件写回电台，走「从备份写回」那一页。"
+                    : pkg
+                    ? "这是「取自固件包」的那份：包里导出的固件本体，不含引导段，只能拿去刷机。\n长按这一条：删除。"
+                    : "点开看这份整片备份是哪台、什么时候存的。\n长按这一条：删除。";
+            items.add(new MenuItem(label + " · " + Firmware.pretty((int) f.length()) + tail,
+                    desc, C_GREY, () -> showProgCard(f), () -> delProg(f)));
         }
         menuSheet("程序区 · 固件本体（" + all.size() + " 份）",
                 "就是「备份电台 → 程序区 · 固件本体」存下来的那份 .bin；一台一份，通常只有几份。"
@@ -11576,18 +11818,31 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     /** 一份程序区备份的信息卡：只看不动。 */
     void showProgCard(File f) {
         String when = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date(f.lastModified()));
+        boolean oneMb = f.length() == 1024L * 1024;
+        boolean whole4 = f.length() == 4096L * 1024;
+        boolean pkg = isPkgProgName(f.getName());
         StringBuilder sb = new StringBuilder();
         sb.append("文件：").append(f.getName()).append("\n");
         sb.append("大小：").append(Firmware.pretty((int) f.length())).append("（")
                 .append(f.length()).append(" 字节）\n");
         sb.append("存的时间：").append(when).append("\n");
-        sb.append("这份存的是：flash 0 起的整块程序区，其中 0x0–0xC000 是引导，0xC000–0x100000 是固件本体。\n");
-        if (f.length() == 1024L * 1024) {
-            sb.append("能不能写回：能。写回时只写 0xC000 往后那 976 KB（等于刷一次同族固件）。\n");
+        // 2.34.7：三种东西长得像但完全不是一回事，别都用一句「整块程序区」糊过去。
+        if (pkg) {
+            sb.append("这份存的是：固件包里那份固件本体（从 0xC000 起算），不是从机器里读的整块程序区。\n");
+            sb.append("能不能写回：不能。它不含 0x0–0xC000 那 48 KB 引导段，只够拿去刷机。\n");
+            sb.append("要回滚程序区：用整机备份（.zip）里那份 flash.bin，或者手边一份真 1 MB 的程序区备份。\n");
         } else {
-            sb.append("能不能写回：这一份是整片（4 MB），不当 1 MB 程序区写；要写回请用 1 MB 那份。\n");
+            sb.append("这份存的是：flash 0 起的整块程序区，其中 0x0–0xC000 是引导，0xC000–0x100000 是固件本体。\n");
+            if (oneMb) {
+                sb.append("能不能写回：能。写回时只写 0xC000 往后那 976 KB（等于刷一次同族固件）。\n");
+            } else if (whole4) {
+                sb.append("能不能写回：这一份是整片（4 MB），不当 1 MB 程序区写；要写回请用 1 MB 那份。\n");
+            } else {
+                sb.append("能不能写回：不能，这份不是 1 MB 程序区（").append(Firmware.pretty((int) f.length()))
+                        .append("）。\n");
+            }
         }
-        sb.append("\n写回入口：备份页最下面「从备份写回码表」→ 选「程序区 · 固件本体」。");
+        if (oneMb) sb.append("\n写回入口：备份页最下面「从备份写回」→ 选「程序区 · 固件本体」。");
         textSheet("程序区 · 固件本体", sb.toString());
     }
 
@@ -12154,7 +12409,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     void pickRestoreBackup() {
         final int nc = myBackupFiles().size();
-        final int np = myProgBackups().size();
+        final int np = countWritableProg(myProgBackupsAll());
         final int nw = myWholeBackups().size();
         java.util.List<MenuItem> items = new java.util.ArrayList<>();
         // 2.20.82：三类和「备份电台」那三行一一对上，顺序也一样：整机 → 程序区 → 码表
@@ -12164,8 +12419,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                         + "和 codeplug.bin（码表 32 KB）。这里取包里那份码表写回，等于写一次信道与设置。",
                 C_GREY, this::pickWholeRestore, null));
         items.add(new MenuItem("程序区 · 固件本体（1 MB）",
-                (np == 0 ? "现在一份都没有。" : "共 " + np + " 份。")
+                (np == 0 ? "现在一份都没有（能写回的）。" : "共 " + np + " 份。")
                         + "这是固件本体，不是信道码表：写下去等于刷一次同一族固件。"
+                        + "\n只能选整 1 MB 那份；「取自固件包」的包内镜像列在列表里但写不回。"
                         + "\n电台要进更新模式（关到底、按住 PTT+SK1 开机），写的时候别拔线。",
                 C_GREY, this::pickProgRestore, null));
         items.add(new MenuItem("信道 · 码表（32 KB）",
@@ -12249,9 +12505,10 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     /** 从程序区备份里挑一份当固件写回。 */
     void pickProgRestore() {
-        final java.util.List<File> all = myProgBackups();
+        // 2.34.7：包内镜像也列出来，但要标清楚「不可写回」，别让人点了才发现。
+        final java.util.List<File> all = myProgBackupsAll();
         if (all.isEmpty()) {
-            lockEnd("没有程序区备份", "一份都没有",
+            lockEnd("没有能写回的程序区备份", "一份都没有",
                     "先在「备份与还原 → 程序区 · 固件本体」存一份 1 MB，回来这里就能选它写回。\n\n电台一点都没动。",
                     false, null);
             return;
@@ -12261,16 +12518,34 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             String base = f.getName().replaceAll("(?i)\\.bin$", "");
             String when = new SimpleDateFormat("MM-dd HH:mm", Locale.US).format(new Date(f.lastModified()));
             String label = base.startsWith("DM32程序区备份") ? when : base;
-            boolean ok = f.length() == 1024L * 1024;
-            items.add(new MenuItem(label + " · " + Firmware.pretty((int) f.length())
-                    + (ok ? "" : " · 整片，不能当程序区写"),
-                    ok ? "1 MB 的那份：写回时只取 0xC000 往后那 976 KB，等于刷一次同族固件。"
-                            : "这是整片 4 MB 的备份，不是 1 MB 程序区。写回请选 1 MB 那份；这一份只能留着看。",
-                    ok ? C_GREY : Theme.sub2(),
-                    ok ? () -> selectRestore(f)
-                            : () -> lockEnd("这份不能写回", "它是整片 4 MB，不是 1 MB 程序区",
-                            "整片备份是另一码事：写回它得整片擦写，现在没做这条路。\n\n"
-                                    + "要写固件本体就选 1 MB 那份；没有的话回备份页存一份。电台一点都没动。", false, null),
+            boolean one = f.length() == 1024L * 1024;
+            boolean whole4 = f.length() == 4096L * 1024;
+            boolean pkg = isPkgProgName(f.getName());
+            String tail = one ? "" : pkg ? " · 包内镜像，不能写回" : whole4 ? " · 整片，不能当程序区写" : " · 不是程序区";
+            String desc = one
+                    ? "1 MB 的那份：写回时只取 0xC000 往后那 976 KB，等于刷一次同族固件。"
+                    : pkg
+                    ? "这是固件包里那份固件本体（" + (int) f.length() + " 字节），不含 0x0–0xC000 引导段：只能拿去刷机，不能写回程序区。"
+                    : whole4
+                    ? "这是整片 4 MB 的备份，不是 1 MB 程序区。写回请选 1 MB 那份；这一份只能留着看。"
+                    : "这份不是 1 MB 程序区（" + Firmware.pretty((int) f.length()) + "），不能当程序区写回。";
+            items.add(new MenuItem(label + " · " + Firmware.pretty((int) f.length()) + tail,
+                    desc, one ? C_GREY : Theme.sub2(),
+                    one ? () -> selectRestore(f)
+                            : () -> lockEnd("这份不能写回",
+                            pkg ? "它是包里的固件本体，不是整块程序区"
+                                    : whole4 ? "它是整片 4 MB，不是 1 MB 程序区"
+                                    : "它不是 1 MB 程序区",
+                            pkg ? "固件包里的镜像是从 0xC000 起算的固件本体，不含 0x0–0xC000 的引导段，"
+                                    + "写回程序区必须是整 1 MB（引导 + 本体）。\n\n"
+                                    + "要回滚程序区：用整机备份（.zip）里的 flash.bin，或者手边一份真 1 MB 程序区备份。\n"
+                                    + "要刷这版固件：回刷写页选它那份包刷机。电台一点都没动。"
+                                    : whole4
+                                    ? "整片备份是另一码事：写回它得整片擦写，现在没做这条路。\n\n"
+                                    + "要写固件本体就选 1 MB 那份；没有的话回备份页存一份。电台一点都没动。"
+                                    : "程序区写回只认整 1 MB 的那份（引导 48 KB + 本体 976 KB）。\n\n"
+                                    + "回备份页看看有没有 1 MB 的；没有就存一份。电台一点都没动。",
+                            false, "知道了", "不能写回", null),
                     null));
         }
         menuSheet("程序区 · 固件本体（" + all.size() + " 份）",
@@ -13182,21 +13457,33 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             say("这版固件区 1 只开放 0x0–0x" + Integer.toHexString(win) + "（" + Firmware.pretty(win)
                     + "），再往上回 '-'；下面 " + Firmware.pretty(chipBytes - win) + " 是原厂数据区，固件不给读");
         }
-        if (win != cpsWinBytes) {
+        // 2.34.7：缓存必须带芯片容量和固件身份——不然换一台机器/换一族固件，会把上次探到的窗口当成这次的。
+        int chipKbNow = chipBytes / 1024;
+        String fwNowId = fwNow == null ? "" : fwNow;
+        if (win != cpsWinBytes || chipKbNow != cpsWinChipKb || !fwNowId.equals(cpsWinFw)) {
             cpsWinBytes = win;
-            getSharedPreferences("dm32", MODE_PRIVATE).edit().putInt("cpsWin", win).apply();
+            cpsWinChipKb = chipKbNow;
+            cpsWinFw = fwNowId;
+            getSharedPreferences("dm32", MODE_PRIVATE).edit()
+                    .putInt("cpsWin", win).putInt("cpsWinChipKb", chipKbNow).putString("cpsWinFw", fwNowId).apply();
         }
         return win;
     }
 
     /** 区 1 窗口（0 = 还没探过）。整片相关的文案按它说话，别写死 16 MB。 */
     int cpsWinBytes;
+    /** 2.34.7：窗口缓存要带「哪颗芯片 + 哪版固件」，换族/换片就不采信（上次读到 9 MB 不许套到别的机器上）。 */
+    int cpsWinChipKb;
+    String cpsWinFw = "";
 
-    /** 按实测 7.8 KB/s 估整片要读多久（分钟）。 */
+    /** 按实测速度估整片要读多久（分钟）。CPS 慢通道实测约 6.3 KB/s，A5 调试通道约 8 KB/s。 */
     int wholeMin(int bytes) {
         if (bytes <= 0) return 1;
-        return (int) Math.max(1, (bytes / 8000L + 59) / 60);
+        long kbs = useCps() ? 6300L : 8000L;
+        return (int) Math.max(1, (bytes / kbs + 59) / 60);
     }
+    /** 旧名留着：有些文案按「一屏 9 MB 要多久」用固定值，别让它们各自算。 */
+    int wholeMin9() { return wholeMin(9 * 1024 * 1024); }
 
     /** 芯片容量：先按当前通道问；问不到再用 CPS 问一次（没认电台时 A5 问不出来，CPS 往往能）。 */
     int chipKb(Port p, DebugLink dl) {
@@ -13213,8 +13500,16 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         return kb;
     }
 
-    /** 备份整片：先问芯片多大，再按实际大小读（这台机器可能是 8 MB）。 */
+    /**
+     * 备份整片：先问芯片多大，再按实际大小读（这台机器可能是 8 MB）。
+     * 2.34.7（P0①）：这个方法以前整段同步跑，被当「再试一次 / 改读整片」的 after 在 UI 线程调，
+     * 一点就 ANR（栈顶 usb_bulk_msg）。现在它只是入口，真活全扔后台。
+     */
     void doBackupWholeFlash() {
+        bg(this::doBackupWholeFlashNow);
+    }
+
+    void doBackupWholeFlashNow() {
         if (lockBusy) { say("还有一份备份在跑，等它完再点"); return; }
         Port p = cable();
         if (p == null) { say("线没通，插好再来"); lockNoRadio("整片备份", this::doBackupWholeFlash); return; }
@@ -13231,17 +13526,35 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     ? readFlashCps(p, 1, 0, total, this::lockAt)
                     : readWithProgress(dl, 0x03000000, total, this::lockAt);
             clearFlashNoRead();                 // 读下来了就说明它不成立，顺手把这个旧标记清掉
-            String name = bkFileName("整片备份", "bin");
+            // 2.34.7（P1⑥）：只读到一半就存成「部分」，不进底稿账本。
+            // 以前只要不抛异常就记账，半截整片被当成合格底稿，以后刷机闸门直接放行。
+            boolean full = mem.length >= total;
+            String name = bkFileName(full ? "整片备份" : "部分整片", "bin");
             String where = save(name, mem);
             String sha = Firmware.sha256(mem);
             say("存到：" + where);
             say("sha256 " + sha);
-            markBackup("flash", name, mem.length);
+            if (full) {
+                markBackup("flash", name, mem.length);
+            } else {
+                say("只拿到 " + Firmware.pretty(mem.length) + "（要 " + Firmware.pretty(total) + "），这份不算底稿");
+            }
             releaseRadio();
-            lockEnd("备份完成", "整片已经存到手机",
-                    "文件：" + name + "\n大小：" + Firmware.pretty(mem.length)
-                            + "\nSHA-256：" + sha.substring(0, 16) + "…\n存到：" + where
-                            + radioIdleTip(), true, () -> showTab(1));
+            if (full) {
+                lockEnd("备份完成", "整片已经存到手机",
+                        "文件：" + name + "\n大小：" + Firmware.pretty(mem.length)
+                                + "\nSHA-256：" + sha.substring(0, 16) + "…\n存到：" + where
+                                + radioIdleTip(), true, () -> showTab(1));
+            } else {
+                lockEnd("备份不全", "只读到 " + Firmware.pretty(mem.length) + " / " + Firmware.pretty(total),
+                        "文件：" + name + "\n大小：" + Firmware.pretty(mem.length)
+                                + "\n存到：" + where
+                                + "\n\n这次没读满：差 " + Firmware.pretty(total - mem.length)
+                                + "。差的那段多半是固件窗口尽头以外（固件不给读），也可能是线中途断了。\n\n"
+                                + "这份不算底稿，刷机闸门不会拿它放行；要完整底稿就换「整机备份」那条，"
+                                + "它会连码表一起打包，已经读到的部分一次存好。",
+                        false, "改存整机备份", this::backupWhole);
+            }
         } catch (FlashError e) {
             afterBaseProg = null;      // 1 MB 没成：两份流程到此为止，回备份页重按一次
             say("读失败：" + e.getMessage());
@@ -13459,10 +13772,12 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         info.append("radio-info.bin / security-registers.bin 是这台机器独一份的凭据，官方网页工具也一并收。\n");
         info.append("要还原：码表用「备份」页的「从备份写回码表」（可以只勾信道）；整片只能刷回同一族的固件。\n");
 
+        // 2.34.7（P1⑥）：整片读满才算「整机备份」，只读到窗口一半的只能叫「部分备份」，也不进底稿账本。
+        final boolean flashFull = flash != null && total > 0 && flash.length >= total;
         try {
             // 直接流式写进私有目录的 .part：整机包里有 16 MB 整片，先在内存里拼
             // ByteArrayOutputStream 会再翻一倍（低端机直接 OOM），而且中途被杀还会留半截。
-            String zn = bkFileName(flash != null ? "整机备份" : "部分备份", "zip");
+            String zn = bkFileName(flashFull ? "整机备份" : "部分备份", "zip");
             File tmp = new File(privDir(), zn + ".part");
             long size;
             java.util.zip.ZipOutputStream zo = new java.util.zip.ZipOutputStream(
@@ -13472,7 +13787,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 if (cp != null) putZip(zo, "codeplug.bin", cp);
                 if (radioInfo != null) putZip(zo, "radio-info.bin", radioInfo);
                 if (security != null) putZip(zo, "security-registers.bin", security);
-                putZip(zo, "backup.json", manifestJson(flash, cp, radioInfo, security, kb, secGot).getBytes("UTF-8"));
+                putZip(zo, "backup.json", manifestJson(flash, cp, radioInfo, security, kb, secGot, flashFull).getBytes("UTF-8"));
                 putZip(zo, "info.txt", info.toString().getBytes("UTF-8"));
                 putZip(zo, "README.txt", readmeTxt().getBytes("UTF-8"));
             } finally {
@@ -13487,9 +13802,11 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             say("包里：" + (flash != null ? "整片 + " : "") + (cp != null ? "码表 + " : "")
                     + (radioInfo != null ? "radio-info + " : "") + (security != null ? "安全寄存器 + " : "")
                     + "backup.json + info.txt + README.txt");
-            if (flash != null) markBackup("whole", zn, size);
+            if (flashFull) markBackup("whole", zn, size);
+            else if (flash != null) say("包含 " + Firmware.pretty(flash.length) + " 整片，没读满，这份不进底稿账本");
             if (cp != null && !cpShort) markBackup("cp", zn, size);
-            lockEnd(cpShort ? "备份不全" : "备份完成", cpShort ? "码表只读到一半" : "整机已经打包存好",
+            lockEnd(cpShort || !flashFull ? "备份不全" : "备份完成",
+                    cpShort ? "码表只读到一半" : (flashFull ? "整机已经打包存好" : "只存到能读的那一段"),
                     "文件：" + zn + "\n大小：" + Firmware.pretty((int) size)
                             + "\n包里：" + (flash != null ? "整片 + " : "") + (cp != null ? "码表 + " : "")
                             + (radioInfo != null ? "radio-info + " : "") + (security != null ? "安全寄存器 + " : "")
@@ -13497,9 +13814,12 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                             + "\n存到：" + zw
                             + (cpShort ? "\n\n⚠ 码表只读到 " + cp.length + " 字节（正常 32768）：串口这次掉了包。"
                             + "这份存着看可以，别拿它写回电台。拔插一次线再备份一遍。"
+                            : !flashFull ? "\n\n⚠ 整片只读到 " + (flash == null ? 0 : flash.length)
+                            + " 字节（这版固件给的窗口是 " + total + "）：这份不进底稿账本，"
+                            + "刷机闸门不会拿它放行；要完整底稿就再存一遍（它自带断点，会接着读）。"
                             : "\n\n以后要写回：备份页「从备份写回码表」里勾要写的那几块。")
                             + radioIdleTip(),
-                    !cpShort, cpShort ? (Runnable) null : () -> showTab(1));
+                    !cpShort && flashFull, (cpShort || !flashFull) ? (Runnable) null : () -> showTab(1));
         } catch (Exception e) {
             say("打包失败：" + e.getMessage());
         }
@@ -13516,21 +13836,22 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     }
 
     /** 备份包里的 machine-readable 清单（对应官方的 backup.json）。 */
-    String manifestJson(byte[] flash, byte[] cp, byte[] radioInfo, byte[] security, int kb, int secGot) {
+    String manifestJson(byte[] flash, byte[] cp, byte[] radioInfo, byte[] security, int kb, int secGot, boolean flashFull) {
         StringBuilder sb = new StringBuilder();
         sb.append("{\n");
         sb.append("  \"format\": \"dm32-toolbox-backup/1\",\n");
         sb.append("  \"when\": \"").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append("\",\n");
         sb.append("  \"radio\": \"").append(jsonEsc(friendlyRadio())).append("\",\n");
+        sb.append("  \"complete\": ").append(flash != null && flashFull).append(",\n");
         sb.append("  \"chip_kb\": ").append(kb).append(",\n");
         sb.append("  \"chip_uid\": \"").append(chipUid == null ? "" : jsonEsc(chipUid)).append("\",\n");
         sb.append("  \"codeplug_base\": ").append(cpBaseOff == Integer.MIN_VALUE ? 0 : cpBaseOff).append(",\n");
         sb.append("  \"parts\": [\n");
         java.util.ArrayList<String> ps = new java.util.ArrayList<>();
-        if (flash != null) ps.add(part("spi-flash", "flash.bin", 0, flash));
-        if (cp != null) ps.add(part("codeplug", "codeplug.bin", 0, cp));
-        if (radioInfo != null) ps.add(part("radio-info", "radio-info.bin", 0, radioInfo));
-        if (security != null) ps.add(part("security-registers", "security-registers.bin", 0x1000, security));
+        if (flash != null) ps.add(part("spi-flash", "flash.bin", 0, flash, flash.length > 0 && flashFull));
+        if (cp != null) ps.add(part("codeplug", "codeplug.bin", 0, cp, true));
+        if (radioInfo != null) ps.add(part("radio-info", "radio-info.bin", 0, radioInfo, true));
+        if (security != null) ps.add(part("security-registers", "security-registers.bin", 0x1000, security, true));
         for (int i = 0; i < ps.size(); i++) sb.append("    ").append(ps.get(i)).append(i + 1 < ps.size() ? ",\n" : "\n");
         sb.append("  ],\n");
         sb.append("  \"security_blocks\": ").append(secGot).append("\n");
@@ -13538,9 +13859,10 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         return sb.toString();
     }
 
-    String part(String what, String file, int addr, byte[] data) {
+    String part(String what, String file, int addr, byte[] data, boolean complete) {
         return "{\"what\": \"" + what + "\", \"file\": \"" + file + "\", \"addr\": " + addr
-                + ", \"size\": " + data.length + ", \"sha256\": \"" + Firmware.sha256(data) + "\", \"complete\": true}";
+                + ", \"size\": " + data.length + ", \"sha256\": \"" + Firmware.sha256(data)
+                + "\", \"complete\": " + complete + "}";
     }
 
     String jsonEsc(String s) {
@@ -13664,8 +13986,45 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         return true;
     }
 
-    /** 固件关着「读 MCU 程序区」（CPS 区 5）时的另一条路：让电台进 boot ROM，用 stub 直读程序 flash。 */
+    /**
+     * 2.34.7：程序区这 1 MB 从哪拿 —— 先让人选。
+     * 固件包里的程序镜像 1 秒可取，但只有本体（缺 0x0–0xC000 引导段），能刷机、不能写回；
+     * 从机器读要进芯片 boot ROM，读出来是整 1 MB，能写回。两样的能力不一样，别混着说。
+     */
     void askBackupProgramRom() {
+        if (lockBusy) { say("还有一份备份在跑，等它完再点"); return; }
+        // 只有「就是现在这版固件、从机器读的那份」才不必再问；老账（不知道哪版）也让人换一份新的
+        if (progFwState() == 0) { firstBaseInfo(); return; }
+        if (pkgProgMirror() == null) { askBackupProgramRomRom(); return; }
+        themed().setTitle("程序区这 1 MB 从哪拿？")
+                .setMessage("① 从固件包取：用你在刷写页选中的那份固件里的程序镜像，1 秒就好。\n"
+                        + "   但它只有包里的固件本体（不含 0x0–0xC000 引导段）：刷机够用，当程序区写回不行。\n\n"
+                        + "② 从机器读：要断电、按住 PTT+SK1 进芯片 boot ROM 才读得到，接不接得上得看运气。\n"
+                        + "   读出来是整 1 MB，能写回。")
+                .setNeutralButton("算了", null)
+                .setNegativeButton("从机器读", (d, w) -> askBackupProgramRomRom())
+                .setPositiveButton("从固件包取 · 1 秒", (d, w) -> {
+                    final boolean ok = ensureProgFromPkg("程序区底稿");
+                    if (ok) {
+                        // 2.34.7：关闭卡片后重画备份页，否则页头和程序区行还停在「老账」，
+                        // 明明刚存好却写着建议重读。
+                        lockEnd("程序区备份", "已经从固件包里取了一份",
+                                "来源：选定固件包「" + pkgNameNow() + "」里的程序镜像\n文件：" + bkProgName
+                                        + "\n大小：" + Firmware.pretty((int) bkProgSize)
+                                        + "\n\n这份就是刷机用的那份固件本体（不含 0x0–0xC000 引导段）："
+                                        + "刷机够用，写回程序区不行。\n"
+                                        + "要能写回的那份整 1 MB：在这个对话框里选「从机器读」（进更新模式 / boot ROM）。\n"
+                                        + "整机回滚另有兜底：整机备份 .zip 里的 flash.bin。", true,
+                                () -> showTab(4));
+                    } else {
+                        say("这次没取成：先在刷写页「① 固件选择」里选一份 .bin，再回来点这里");
+                    }
+                })
+                .create().show();
+    }
+
+    /** 固件关着「读 MCU 程序区」（CPS 区 5）时的另一条路：让电台进 boot ROM，用 stub 直读程序 flash。 */
+    void askBackupProgramRomRom() {
         if (lockBusy) { say("还有一份备份在跑，等它完再点"); return; }
         themed().setTitle("用更新模式读程序区？")
                 .setMessage("固件不给 CPS 读区 5，所以走芯片自带的那条（读的是芯片里的 boot ROM，跟你装的固件无关）：\n\n"
@@ -13675,8 +14034,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                         + "点「开始」以后 App 一直听着，最多听 3 分钟。开机那一瞬间 boot ROM 只打招呼几十毫秒，"
                         + "没赶上它自己会接着听下一轮，你不用重新点，只要反复关机再开。\n\n"
                         + "接上就读 1 MB 程序区，读完自动复位电台，回普通开机。只读不写，电台里的东西一个字节都不动。\n\n"
-                        + "提醒：程序区不用非从机器里读——你下载的固件 bin（-dual.zip 里的程序镜像）就是程序区本体，"
-                        + "跟这里读出来的是同一块内容。真正只存在于机器里的是数据区（码表 / 设置 / 卫星），"
+                        + "提醒：程序区不必非从机器里读 —— 固件包里那份程序镜像能拿去刷机。"
+                        + "但它不含 0x0–0xC000 那 48 KB 引导段：刷机够用，「写回程序区」就得是这里读出来的整 1 MB。"
+                        + "真正只存在于机器里的是数据区（码表 / 设置 / 卫星），"
                         + "那块走「整片备份 · 数据区」，稳得多。")
                 .setNegativeButton("先不读", null)
                 .setPositiveButton("开始", (d, w) -> doBackupProgramRom())
@@ -13707,6 +14067,10 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         };
         if (lock != null) lock.postDelayed(tick[0], 300);
         bgLine("更新模式读程序区", () -> {
+            // 2.34.7（E1–E4）：这次失败卡在「报 0x09 之后只回来一片 0x00」。
+            // 改成：读前先认 flash ID（把程序 flash 的 SPI 通路口点开）→ 首包只要 1 扇区 → 通了再涨；
+            // 中途要是电台复位了，自动再听一轮（提示人再关一次电），不用重新点。
+            final String[] stageBox = { "等 boot ROM" };   // 失败文案按阶段说话，得能在 lambda 里改
             try {
                 byte[] stub = assetFile("c7000-stub.bin");
                 Port p = cable();
@@ -13717,27 +14081,49 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     public boolean cancelled() { return lockCancel; }
                     public void rx(int bytes) { rxSum[0] += bytes; }
                 };
-                RomLoader rl = new RomLoader(p, cb);
-                say("按这个顺序：① 电台关掉　② 线插到底　③ 按住 PTT+SK1 开机（绿灯亮就松手；"
-                        + "FTDI / CP210x 这类快线直接按电源键也抢得到那几十毫秒）");
-                rl.enter(stub, 180);
-                lockSyncHold = null;
-                rl.configure();
-                say("ROM 已接管，开始读程序 flash 0 起的 1 MB");
-                byte[] mem;
-                try {
-                    mem = rl.readProgram(0, 1024 * 1024);
-                } catch (FlashError re) {
-                    String m = re.getMessage() == null ? "" : re.getMessage();
-                    if (m.contains("状态 11")) {
-                        say("这版 stub 不认 0x09 这条读命令，先把它的命令表摸一遍……");
-                        String table = rl.probeOps();
-                        throw new FlashError("stub 不认 0x09（读）。它认的操作码：" + table
-                                + "\n完整结果在上面日志里。\n\n（这不影响电台，电台一点没动。"
-                                + "把这段日志发我，我按它真正的读命令改。）");
+                byte[] mem = null;
+                RomLoader rl = null;
+                for (int round = 1; round <= 2; round++) {
+                    stageBox[0] = "等 boot ROM";
+                    rl = new RomLoader(p, cb);
+                    say("第 " + round + " 轮：" + (round == 1
+                            ? "① 电台关掉　② 线插到底　③ 按住 PTT+SK1 开机（绿灯亮就松手）"
+                            : "电台自己复位了。请再关一次电（旋钮拧到关），再按住 PTT+SK1 开机 —— App 还在听，不用重新点"));
+                    if (round > 1) {
+                        rxSum[0] = 0;
+                        lockStepText("等着再开机 · 按住 PTT+SK1（绿灯亮就松手）");
                     }
-                    throw re;
+                    rl.enter(stub, 180);
+                    lockSyncHold = null;
+                    stageBox[0] = "stub 接管";
+                    rl.configure();
+                    // E1：stub 刚起来那会儿，程序 flash 的 SPI 通路口不一定已经点开。
+                    // 先读 ID（0x9F）：读得到说明通路是通的，再发 0x09；读不到就直接报清楚，别发读命令把电台顶复位。
+                    stageBox[0] = "认程序 flash";
+                    String id = rl.checkId();
+                    say("程序 flash ID " + id + " —— 通路通了，开始读程序 flash 0 起的 1 MB");
+                    stageBox[0] = "读程序区";
+                    try {
+                        mem = rl.readProgram(0, 1024 * 1024);
+                    } catch (FlashError re) {
+                        String m = re.getMessage() == null ? "" : re.getMessage();
+                        if (m.contains("状态 11")) {
+                            say("这版 stub 不认 0x09 这条读命令，先把它的命令表摸一遍……");
+                            String table = rl.probeOps();
+                            throw new FlashError("stub 不认 0x09（读）。它认的操作码：" + table
+                                    + "\n完整结果在上面日志里。\n\n（这不影响电台，电台一点没动。"
+                                    + "把这段日志发我，我按它真正的读命令改。）");
+                        }
+                        if (m.contains("电台复位") && round == 1) {
+                            say("读的过程中电台复位了（线上变 0x00）：再听一轮，请再关一次电、按住 PTT+SK1 开机");
+                            stageBox[0] = "电台复位 · 等第二轮";
+                            continue;       // E3：自动再来一轮，人只要再开一次机
+                        }
+                        throw re;
+                    }
+                    break;
                 }
+                if (mem == null) throw new FlashError("两轮都没把 1 MB 读出来（电台每次都在读命令之后复位）");
                 int nz = 0;
                 for (byte b : mem) if ((b & 0xFF) != 0xFF) nz++;
                 if (nz < 4096) throw new FlashError("读回来几乎是空的（非 FF 只有 " + nz + " 字节），地址对不上，不当底稿");
@@ -13746,9 +14132,11 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 String sha = Firmware.sha256(mem);
                 say("存到：" + where);
                 say("sha256 " + sha);
-                markBackup("prog", name, mem.length);
+                markBackup("prog", name, mem.length);   // 这一份连带把「哪版固件的程序区」一起记下（见 markBackup）
                 area5No = false;
-                getSharedPreferences("dm32", MODE_PRIVATE).edit().putBoolean("area5No", false).apply();
+                area5Fw = "";
+                getSharedPreferences("dm32", MODE_PRIVATE).edit()
+                        .putBoolean("area5No", false).putString("area5Fw", "").apply();
                 try { rl.resetChip(); } catch (Throwable ignored) { }
                 releaseRadio();
                 lockEnd("程序区备份", "1 MB 已经存到手机",
@@ -13759,19 +14147,47 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                                 + "\n\n电台已复位，回普通开机。", true, null);
             } catch (FlashError e) {
                 final String m = e.getMessage() == null ? "" : e.getMessage();
-                say("读失败：" + m);
+                say("读失败（卡在「" + stageBox[0] + "」）：" + m);
                 lockSyncHold = null;
                 // 这条路失败时电台多半还关着或刚开机：别再按 CPS 那套去发重启命令，
                 // 每一步都要等 1.5 秒超时，白白多卡七八秒。直接放开串口就行，电台本来一个字节都没被写。
                 try { closePort(); } catch (Throwable ignored) { }
-                String why = m + "\n\n● 这版固件没有重启命令 · 串口已放开\n"
+                // 2.34.7（E4）：文案按真实阶段分支。上次 ROM 明明答应了、stub 也起来了，
+                // 卡片却写「两三分钟都听不到招呼，多半线太慢」，完全对不上现场。
+                String st = stageBox[0];
+                String what;
+                String hint;
+                if (m.contains("没打招呼") || st.contains("等 boot ROM")) {
+                    what = "boot ROM 一声没吭";
+                    hint = "① 电台关到底（旋钮拧到关），别停在待机\n"
+                            + "② 先点「开始」让 App 听着，再开机\n"
+                            + "③ 只按电源键试一轮；没接上就关掉重来，按住 PTT+SK1 开机（绿灯亮、屏幕黑着就松手）\n"
+                            + "线上一直是 0 字节才是线赶不上那几十毫秒（FTDI / CP210x 最稳）；有字节不成帧多半是端口拿错。";
+                } else if (st.contains("stub 接管")) {
+                    what = "stub 没接管";
+                    hint = "boot ROM 打招呼了，但 stub 没起来。多半是这一轮开机键按得太早/太晚，或者电台在这一步自己断了电。"
+                            + "\n关掉电台，重按一次「再试一次」，这次开机别松手太晚。";
+                } else if (st.contains("认程序 flash")) {
+                    what = "程序 flash 不答话（SPI 通路没点开）";
+                    hint = "stub 在跑，但读程序 flash 的 ID 读不到：要么片选不对，要么这一版 stub 不支持这颗片子。\n"
+                            + "这台电台没被写过一个字节。把上面的日志发我，我按实际回帧改片选。";
+                } else if (m.contains("电台复位")) {
+                    what = "电台在读命令之后复位了";
+                    hint = "两轮都在 0x09 之后掉电重来：这一版 stub 读程序 flash 的通路有问题，不是线和开机手法的事。\n"
+                            + "本轮先把已读到的部分保住，程序区那 1 MB 建议直接用你下载固件包里的程序镜像"
+                            + "（-dual.zip 里的程序区本体）：刷机够用，但它缺 0x0–0xC000 引导段，不能当程序区写回。";
+                } else {
+                    what = "这次没读成";
+                    hint = "把上面的日志发我，我按实际回帧定位。";
+                }
+                String why = "● 卡在「" + st + "」：" + what + "\n" + m
+                        + "\n\n● 这版固件没有重启命令 · 串口已放开\n"
                         + "电台没被改动，自己按电源键开机就能回普通开机。\n\n"
+                        + "怎么办：\n" + hint + "\n\n"
                         + "两条替代，拿到的东西一样：\n"
                         + "① 程序区：你下载的固件 bin（-dual.zip 里的程序镜像）就是程序区本体，不用从机器里读\n"
-                        + "② 数据区（码表 / 设置 / 卫星）：走「整片备份 · 数据区」，那条稳\n\n"
-                        + "要是两三分钟都听不到 boot ROM 的招呼（线上一直 0 字节），多半是这根线太慢——"
-                        + "boot ROM 只打招呼几十毫秒，FTDI / CP210x 的线最稳。";
-                lockEnd("程序区备份", "这次没读成", why, false, "再试一次", this::doBackupProgramRom);
+                        + "② 数据区（码表 / 设置 / 卫星）：走「整片备份 · 数据区」，那条稳";
+                lockEnd("程序区备份", "这次没读成 · " + what, why, false, "再试一次", this::doBackupProgramRom);
             } catch (Throwable t) {
                 say("出错：" + t);
                 lockSyncHold = null;
@@ -13781,13 +14197,19 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         });
     }
 
+    /** 2.34.7（P0①）：同上，入口只负责扔后台；下面才是真活。 */
     void doBackupProgram(int kb) {
+        final int kk = kb;
+        bg(() -> doBackupProgramNow(kk));
+    }
+
+    void doBackupProgramNow(int kb) {
         if (lockBusy) { afterBaseProg = null; say("还有一份备份在跑，等它完再点"); return; }
         Port p = cable();
         if (p == null) { say("线没通，插好再来"); final int kk = kb; lockNoRadio("程序区备份", () -> doBackupProgram(kk)); return; }
         lockOpen("正在备份 · 别动线", "正在读程序区 " + (kb / 1024) + " MB",
                 "读完之前别拔线、别切 App、别人为关机。这一步只读，不改电台。");
-        say("开始读 " + kb + " KB，约 " + Math.max(1, kb / 1024) + " 分钟……");
+        say("开始读 " + kb + " KB，约 " + wholeMin(kb * 1024) + " 分钟……");
         try {
             DebugLink dl = new DebugLink(p, 1500);
             byte[] mem;
@@ -13803,7 +14225,23 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             String sha = Firmware.sha256(mem);
             say("存到：" + where);
             say("sha256 " + sha);
-            if (kb >= 1024) markBackup("prog", name, mem.length);
+            if (kb >= 1024) {
+                // 2.34.7（P1⑥）：读满才记账；只读一半的不能当底稿，否则闸门拿着半截就放行刷机。
+                if (mem.length >= kb * 1024) {
+                    markBackup("prog", name, mem.length);
+                } else {
+                    say("程序区只拿到 " + Firmware.pretty(mem.length) + "（要 " + Firmware.pretty(kb * 1024) + "），这份不算底稿");
+                    releaseRadio();
+                    afterBaseProg = null;
+                    lockEnd("备份不全", "程序区只读到 " + Firmware.pretty(mem.length),
+                            "文件：" + name + "\n存到：" + where + "\n\n没读满：差 "
+                                    + Firmware.pretty(kb * 1024 - mem.length) + "。这份不算底稿。\n\n"
+                                    + "这台固件普通开机只肯给到窗口尽头，剩下的要进「更新模式」（按住 PTT+SK1 开机）"
+                                    + "用 boot ROM 直读 1 MB。",
+                            false, "更新模式读 1 MB", this::askBackupProgramRom);
+                    return;
+                }
+            }
             releaseRadio();
             final Runnable nx = afterBaseProg;
             afterBaseProg = null;
@@ -13826,13 +14264,18 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 lockEnd("已停止", "这次没存", "点「停止」时还没读完，为了不留半截文件，这次什么都没写。想存就再来一次。",
                         false, () -> doBackupProgram(kb));
             } else if (why.contains("区 5") || why.contains("就不给了")) {
+                // 2.34.7（P0④）：只把「这台固件」记成不接区 5，且带上固件身份；换固件后自动作废重判。
                 area5No = true;
-                getSharedPreferences("dm32", MODE_PRIVATE).edit().putBoolean("area5No", true).apply();
+                area5Fw = fwNow == null ? "" : fwNow;
+                getSharedPreferences("dm32", MODE_PRIVATE).edit()
+                        .putBoolean("area5No", true).putString("area5Fw", area5Fw).apply();
                 say("这台固件不接「读 MCU 程序区」（CPS 区 5）——不是线的问题，是固件没开这条。");
                 lockEnd("这台不给读程序区", "固件没开「读 MCU 程序区」这条",
-                        why + "\n\n换一条路：外挂 flash 的整片（区 1）它给读，就用那条备份整片。\n"
-                                + "整片里含着码表、设置和全部数据，刷坏救砖也够用；只有 MCU 自己的程序区读不出来。",
-                        false, "改读整片", this::doBackupWholeFlash);
+                        why + "\n\n这台的程序区只能进「更新模式」（按住 PTT+SK1 开机）用 boot ROM 直读 1 MB；"
+                                + "普通开机下固件自己就把区 5 拒了，换线也没用。\n\n"
+                                + "底稿现在靠数据区整片（9 MB）撑着，程序区那 1 MB 可以先不存：\n"
+                                + "整片里含着码表、设置和全部数据，刷坏救砖够用；要 1 MB 程序区就点下面进更新模式读。",
+                        false, "更新模式读 1 MB", this::askBackupProgramRom);
             } else if (dbgClosed(e)) {
                 say("这台固件的 A5 5A 调试通道没开（回 2D 拒绝）。OpenDMR 有些构建是关着的，RadioFoundry 全量版一般能读；关着的时候只有码表（32 KB）读得出来。");
                 flashNoRead = true;
