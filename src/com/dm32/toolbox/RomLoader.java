@@ -893,11 +893,7 @@ public final class RomLoader {
         return (b[o] & 0xFF) | ((b[o + 1] & 0xFF) << 8) | ((b[o + 2] & 0xFF) << 16) | ((b[o + 3] & 0xFF) << 24);
     }
 
-    static int crc32(byte[] b) {
-        CRC32 c = new CRC32();
-        c.update(b, 0, b.length);
-        return (int) c.getValue();
-    }
+    static int crc32(byte[] b) { return Bytes.crc32(b); }
 
     static String hexHead(byte[] b, int n) {
         StringBuilder sb = new StringBuilder();
@@ -908,10 +904,5 @@ public final class RomLoader {
         return sb.toString();
     }
 
-    static String hex(byte[] b) {
-        if (b == null || b.length == 0) return "（空）";
-        StringBuilder s = new StringBuilder();
-        for (int i = 0; i < b.length && i < 20; i++) s.append(String.format("%02X ", b[i] & 0xFF));
-        return s.toString().trim();
-    }
+    static String hex(byte[] b) { return Bytes.hexShort(b, 20); }
 }

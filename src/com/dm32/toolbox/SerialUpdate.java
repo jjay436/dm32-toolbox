@@ -533,9 +533,7 @@ public final class SerialUpdate {
         return -1;
     }
 
-    static int u32(byte[] b, int o) {
-        return ((b[o] & 0xFF) << 24) | ((b[o + 1] & 0xFF) << 16) | ((b[o + 2] & 0xFF) << 8) | (b[o + 3] & 0xFF);
-    }
+    static int u32(byte[] b, int o) { return Bytes.u32be(b, o); }
 
     static void putU32(ByteArrayOutputStream o, int v) {
         o.write((v >>> 24) & 0xFF);
@@ -544,15 +542,7 @@ public final class SerialUpdate {
         o.write(v & 0xFF);
     }
 
-    static int crc32(byte[] b) {
-        CRC32 c = new CRC32();
-        c.update(b, 0, b.length);
-        return (int) c.getValue();
-    }
+    static int crc32(byte[] b) { return Bytes.crc32(b); }
 
-    static String hex(byte[] b) {
-        StringBuilder sb = new StringBuilder();
-        for (byte x : b) sb.append(String.format("%02X ", x & 0xFF));
-        return sb.toString().trim();
-    }
+    static String hex(byte[] b) { return Bytes.hexFull(b); }
 }

@@ -21,6 +21,8 @@ public final class Satellite {
     public static final class Record {
         public int catalogId;
         public String name, line1, line2;
+        // 2.34.11：用途 / 轨道分类缓存（-1 = 还没算）。筛 1.6 万条时只比 int，不再每条重算名字。
+        public int uc = -1, oc = -1;
     }
 
     public static final class Profile {
@@ -30,20 +32,16 @@ public final class Satellite {
     public interface Log { void line(String s); }
 
     // ---- CRC32（zlib 那种，和站点 satelliteCrc32 一致） --------------------------------
-    public static int crc32(byte[] b) {
-        int crc = 0xFFFFFFFF;
-        for (byte x : b) {
-            crc ^= (x & 0xFF);
-            for (int i = 0; i < 8; i++) crc = (crc >>> 1) ^ (0xEDB88320 & -(crc & 1));
-        }
-        return ~crc;
-    }
+    public static int crc32(byte[] b) { return Bytes.crc32(b); }
 
     // ---- TLE 解析：三行一组（名称 / 1 行 / 2 行）---------------------------------------
-    public static List<Record> parseTle(String text) {
+    public static List<Record> parseTle(String text) { return parseTle(text, 200); }
+
+    /** 2.34.8：全量星历要 1.6 万颗，上限得能放开。 */
+    public static List<Record> parseTle(String text, int cap) {
         List<Record> out = new ArrayList<>();
         String[] lines = text.split("\\r?\\n");
-        for (int i = 0; i + 2 < lines.length && out.size() < 200; ) {
+        for (int i = 0; i + 2 < lines.length && out.size() < cap; ) {
             String a = lines[i].trim(), b = lines[i + 1].trim(), c = lines[i + 2].trim();
             if (!b.startsWith("1 ") || !c.startsWith("2 ")) { i++; continue; }
             Record r = new Record();
@@ -259,6 +257,102 @@ public final class Satellite {
                 try { dl.request(CMD, cat(new byte[]{OP_ABORT}, u16(tx))); } catch (FlashError ignored) { }
             }
             throw e;
+        }
+    }
+
+    // ---------------- 2.34.8：名字匹配 / 别名 / TLE 年龄（从 MainActivity 搬过来，纯字符串逻辑） ----------------
+
+    /**
+     * 名字对得上才算。要同时照顾三种写法：
+     * CelesTrak "OSCAR 7 (AO-7)" / "ISS (ZARYA)"、AMSAT "AO-07"、站点里直接写 "AO-7"。
+     * 判定的是「独立的一个 token」：AO-7 不能吃掉 AO-73 的星历。
+     */
+    public static boolean nameHit(String name, String key) {
+        if (name == null || key == null || key.isEmpty()) return false;
+        String nm = name.toUpperCase().trim();
+        String k = key.toUpperCase();
+        if (tokenHit(nm, k)) return true;
+        // AO-7 也认 AO-07 这种写法
+        // 2.34.11：原来用 matches / replaceAll，每调一次就编一次正则；1.6 万条扫下来就是秒级。
+        // AO-7 也认 AO-07 这种写法，这里改成直接拼字符串。
+        int L = k.length();
+        if (L >= 2 && k.charAt(L - 2) == '-' && Character.isDigit(k.charAt(L - 1))) {
+            String alt = k.substring(0, L - 1) + "0" + k.charAt(L - 1);
+            if (tokenHit(nm, alt)) return true;
+        }
+        return false;
+    }
+
+    static boolean tokenHit(String nm, String k) {
+        int idx = 0;
+        while ((idx = nm.indexOf(k, idx)) >= 0) {
+            boolean leftOk = idx == 0 || !Character.isLetterOrDigit(nm.charAt(idx - 1));
+            int end = idx + k.length();
+            boolean rightOk = end >= nm.length() || !Character.isLetterOrDigit(nm.charAt(end));
+            if (leftOk && rightOk) return true;
+            idx = end;
+        }
+        return false;
+    }
+
+    /**
+     * 同一颗星改过名 / 换过编号（AO-91 现在叫 RADFXSAT（FOX-1B），PO-101 现在叫 DIWATA-2），
+     * 只按名字死对会对不上，这里给一层别名，能认回来的就认回来。
+     */
+    static final String[][] ALIAS = {
+            {"AO-91", "FOX-1B"}, {"AO-91", "RADFXSAT"},
+            {"AO-92", "FOX-1D"},
+            {"PO-101", "DIWATA-2"},
+            {"AO-85", "FOX-1A"},
+            {"AO-95", "FOX-1CLIFF"},
+            {"ISS", "ZARYA"},
+            {"SO-50", "SAUDISAT 1C"},
+            {"FO-29", "JAS-2"},
+            {"RS-44", "RADIOSCAF-B"},
+    };
+
+    public static boolean aliasHit(String name, String key) {
+        if (nameHit(name, key)) return true;
+        if (name == null || key == null) return false;
+        String nm = name.toUpperCase().trim();
+        String k = key.toUpperCase().trim();
+        // OpenDMR 的名字字段只有 8 个字节，长名会被截断（FOX-1CLIFF → FOX-1CLI、
+        // GREENCUBE → GREENCUB）：键够长、又是名字开头，就认。
+        if (k.length() >= 6 && nm.startsWith(k)) return true;
+        for (String[] a : ALIAS) {
+            if (nameHit(key, a[0]) && nameHit(name, a[1])) return true;
+            if (nameHit(name, a[0]) && nameHit(key, a[1])) return true;
+        }
+        return false;
+    }
+
+    static final java.util.HashMap<String, String> AGE = new java.util.HashMap<>();
+
+    /** TLE 的历元到今天是几天：line1 第 19–20 位是年份、21–32 位是当年第几天。结果按 line1 缓存。 */
+    public static String age(String line1) {
+        String k = line1 == null ? "" : line1;
+        String v = AGE.get(k);
+        if (v != null) return v;
+        v = ageCalc(line1);
+        if (AGE.size() > 8192) AGE.clear();
+        AGE.put(k, v);
+        return v;
+    }
+
+    static String ageCalc(String line1) {
+        try {
+            if (line1 == null || line1.length() < 32) return "刚拉到";
+            int yy = Integer.parseInt(line1.substring(18, 20).trim());
+            double doy = Double.parseDouble(line1.substring(20, 32).trim());
+            int year = yy < 57 ? 2000 + yy : 1900 + yy;
+            java.util.Calendar c = java.util.Calendar.getInstance();
+            c.clear();
+            c.set(year, java.util.Calendar.JANUARY, 1, 0, 0, 0);
+            long t = c.getTimeInMillis() + (long) ((doy - 1) * 86400000L);
+            long days = Math.max(0, (System.currentTimeMillis() - t) / 86400000L);
+            return days <= 1 ? "1 天内" : days + " 天前";
+        } catch (Throwable e) {
+            return "刚拉到";
         }
     }
 }

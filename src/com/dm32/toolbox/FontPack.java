@@ -372,12 +372,5 @@ public final class FontPack {
 
     static String hex(int v) { return String.format(java.util.Locale.US, "%08x", v); }
 
-    public static int crc32(byte[] b, int off, int len) {
-        int c = 0xFFFFFFFF;
-        for (int i = off; i < off + len && i < b.length; i++) {
-            c ^= (b[i] & 0xFF);
-            for (int k = 0; k < 8; k++) c = (c >>> 1) ^ ((c & 1) != 0 ? 0xEDB88320 : 0);
-        }
-        return ~c;
-    }
+    public static int crc32(byte[] b, int off, int len) { return Bytes.crc32(b, off, len); }
 }

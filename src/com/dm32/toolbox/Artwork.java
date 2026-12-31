@@ -42,9 +42,7 @@ public final class Artwork {
         }
     }
 
-    private static int u32(byte[] b, int o) {
-        return (b[o] & 0xFF) | ((b[o + 1] & 0xFF) << 8) | ((b[o + 2] & 0xFF) << 16) | ((b[o + 3] & 0xFF) << 24);
-    }
+    private static int u32(byte[] b, int o) { return Bytes.u32(b, o); }
 
     /** 问槽位里现在是什么：9 字节 {format, 句柄 u32, crc u32}。 */
     public static Info info(DebugLink dl, int slot) throws FlashError {
@@ -321,12 +319,5 @@ public final class Artwork {
         return best;
     }
 
-    public static int crc32(byte[] b) {
-        int c = 0xFFFFFFFF;
-        for (byte x : b) {
-            c ^= (x & 0xFF);
-            for (int k = 0; k < 8; k++) c = (c >>> 1) ^ ((c & 1) != 0 ? 0xEDB88320 : 0);
-        }
-        return ~c;
-    }
+    public static int crc32(byte[] b) { return Bytes.crc32(b); }
 }
