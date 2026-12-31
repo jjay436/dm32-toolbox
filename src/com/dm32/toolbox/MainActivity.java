@@ -1459,14 +1459,14 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             if (ex > 0) l += "（清单 " + pk + " + 全量另勾 " + ex + "）";
         }
         if (!satInRadio.isEmpty()) l += " · 电台里 " + satInRadio.size() + " 颗";
-        return l + "\n拉星历 · 看这颗在不在天上";
+        return l + " · 拉星历看这颗在不在天上";
     }
 
     /** 卫星上限那句话（卡二原来挂在这里，现在只给二级页用）。 */
     String satCapNote() {
         int fk = famKind();
         if (satCap > 0) return "上限 " + satCap + " 颗 · 卫星协议 v" + satVer;
-        if (fk == 1 || fk == 3) return "这块能放 25 颗（卫星块 2520 字节 · 一条 100 字节）";
+        if (fk == 1 || fk == 3) return "容量还没读到 · OpenDMR 系读一次电台就按实读的块长算（2520 字节 = 25 颗）";
         return "上限还没读 · 先按 10 颗算";
     }
 
@@ -6480,12 +6480,14 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             body.addView(sv, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(200)));
+            pageMidSv = sv;                    // 2.34.23：列表重画时按这个位置滚回去
             fitMid(sv, head, bottom);
         }
         if (bottom != null) body.addView(bottom);
         body.setTag("3seg");
     }
 
+    ScrollView pageMidSv;             // 2.34.23：三段式中间那个滚动区（重画列表时用来保位）
     PageScroll pageScroll;            // 正文那层，个别页要锁死不滚
     int subHome = 5;                  // 现在停在高级页点进来的二级小页上（返回键先回高级页）
     boolean zhBusy, zhFetched;
@@ -16039,8 +16041,10 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 if (sel.length > 6 && sel[6]) {
                     try {
                         busyStep("正在读卫星 + APRS……");
-                        satBox[0] = OpenDmr.satelliteList(p, OpenDmr.customBase(ofBase), (d, mx) ->
-                                busyProg("卫星 + APRS  " + d + " / " + mx + " 颗", d, mx));
+                        satBox[0] = OpenDmr.satelliteList(p, OpenDmr.customBase(ofBase), (d, mx) -> {
+                            satCap = mx;             // 2.34.23：容量 = 固件这块实际放得下几颗
+                            busyProg("卫星 + APRS  " + d + " / " + mx + " 颗", d, mx);
+                        });
                         int withAprs = 0;
                         for (Satellite.InRadio r : satBox[0]) if (r.aprsRxHz > 0) withAprs++;
                         ok.add("卫星 " + satBox[0].size() + " 颗"
@@ -16592,7 +16596,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         final boolean talk = satAside == ASIDE_TALK;
         try {
             java.util.List<Satellite.InRadio> list = OpenDmr.satelliteList(p, OpenDmr.customBase(ofBase),
-                    (d, mx) -> busyProg("顺带读卫星 + APRS  " + d + " / " + mx + " 颗", d, mx));
+                    (d, mx) -> { satCap = mx; busyProg("顺带读卫星 + APRS  " + d + " / " + mx + " 颗", d, mx); });
             if (list == null) return;
             int withAprs = 0;
             for (Satellite.InRadio r : list) if (r.aprsRxHz > 0 || r.aprsTxHz > 0) withAprs++;
@@ -22001,27 +22005,26 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     /** 一次能勾几颗：问到固件上限就用它，没问到时按 10 颗保守算。 */
     int satMax() {
-        // OpenDMR 系（含 RadioFoundry / 中文优化版 / Mayhem）的卫星表在块链里：一条 100 字节、
-        // 整块 2520 字节 = 最多 25 颗。它们没有 0x26 那条「报上限」的命令，别按 10 颗算。
-        if (famKind() == 1 || famKind() == 3) return 25;
-        return satCap > 0 ? satCap : 10;
+        // 2.34.23：先信读到的容量 —— OpenDMR 系读卫星块时按块长算（2520 字节 ÷ 100 = 25，块更大就更多），
+        // 其他族走 0x26 探到多少算多少。都没读到才按族给个保守值。
+        if (satCap > 0) return satCap;
+        if (famKind() == 2) return 10;        // WaveX：WXTL 一条 176 字节，固定 10
+        return 25;                            // OpenDMR 系 / 还没认出来：先按最普遍的 25 放开，别在没连线时就卡人
     }
 
     LinearLayout satListBox;
     // ---------------- 2.34.8：勾选就地切换 ----------------
     /** 一行勾选的全部把手：点一下只改这几个属性，不再整表 removeAllViews 重画。 */
     static final class SatTick {
-        LinearLayout row; TextView nm; TextView tick;
+        LinearLayout row; LinearLayout line; TextView nm; TextView tick; TextView detail; TextView arrow;
         String key; boolean on; int idx; boolean radio;
         int nmColor; int offBg;
     }
     final java.util.ArrayList<SatTick> satTickRows = new java.util.ArrayList<>();
-    final java.util.ArrayList<SatTick> satTickExtra = new java.util.ArrayList<>();
     final java.util.HashMap<String, Integer> satHitsCache = new java.util.HashMap<>();   // 一次重画内复用
     java.util.HashMap<String, Integer> satIdxNameCnt = new java.util.HashMap<>();        // 2.34.11：名字→库里有几条
     final java.util.HashMap<String, String> satTblKey = new java.util.HashMap<>();        // 常用表里叫什么（缓存）
     Runnable satSaveR;                                   // 勾选落盘的防抖把手
-    ScrollView satExtraScroll;                           // 本次星历：卡内限高滚动
     TextView satListHead;          // 2.23.32：换一颗的抬头（电台几颗 / 能写几颗）
     // 2.23.35：电台里名字对不上的那几条，允许手动指定是哪一颗（第 i 条 → NORAD 号）
     final java.util.HashMap<Integer, Integer> satManual = new java.util.HashMap<>();
@@ -22029,21 +22032,17 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     int satPickTemp = 0;           // 挑星页里暂选的那颗
     LinearLayout satPickBox;
     boolean satPickPage;
-    LinearLayout satExtraBox;      // 二级：本次拉到的全部卫星（默认收起）
-    TextView satExtraHead;
-    boolean satFoldOpen;           // 二级列表展开没
     // ---- 2.34.8：全量星历（国内镜像，1.6 万颗）与搜索 ----
-    TextView satFindEntry;                                 // 换一颗卡里那行「搜索卫星」
-    LinearLayout satFindBox, satFindUseRow, satFindOrbRow;
-    TextView satFindHead;
+    LinearLayout satFindUseRow, satFindOrbRow;             // 2.34.23：两排分类 chip 的容器
     String satFindQ = "";
     int satFindUse = 1, satFindOrb = 0;                    // 0=全部；用途默认「业余」
     int satCatN;                                            // 全量库颗数（本机缓存那份）
     long satCatAt;                                          // 那份的时间（秒）
     boolean satCatBusy;
-    Runnable satFindTask;
+    Runnable satRefillTask;                                // 2.34.23：搜索框去抖重画
+    int satShown = 60;                                     // 2.34.23：全量库那段一次铺多少行
+    int satLastHit, satLastAll;                            // 2.34.23：抬头用的命中数 / 全量库条数
     final java.util.List<Satellite.Record> satAll = new java.util.ArrayList<>();
-    final java.util.LinkedHashSet<String> satPick2 = new java.util.LinkedHashSet<>();  // 二级里勾的
     LinearLayout logToolRow;       // 日志那排工具按钮（收起时一起藏）
     TextView satWriteBtn;
     TextView satPickBtn;           // 2.34.12：一级页「换一颗 ›」胶囊（原「勾选清单」，提到主按钮下面一排）
@@ -22079,9 +22078,10 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         // 2.34.12：写入独占整行当唯一主按钮；下面一排「读取电台」+「换一颗」。
         // 「换一颗」（原「勾选清单」）是换卫星的核心入口，以前埋在卡二第 2 行，现在提到主按钮正下方。
         satWriteBtn = bigButton(satPairWriteLabel(),
-                can ? C_BLUE : C_GREY,
+                (can || fk <= 0) ? C_BLUE : C_GREY,
                 v -> {
                     if (!can) {
+                        if (famKind() <= 0) { advSub(5, "识别与排查", this::tabIdentify); return; }
                         say("这一族（" + famOf() + "）没有卫星通道：写了发不出去，只能刷自带星历的镜像。");
                         toastLong("这一族没有卫星通道");
                         return;
@@ -22115,23 +22115,23 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         // 2.34.12：原来这里还挂一行「重读电台」，跟上面的「读取电台」是同一件事，删掉省一屏高度。
         LinearLayout cA = listCardT("电台里这几颗", can
                 ? (satInRadio.isEmpty() ? "还没读 · 点上面「读取电台」" : "已读 " + satInRadio.size() + " 颗 · 点一行换这一颗")
-                : "这一族（" + famOf() + "）没有卫星通道：写了发不出去，只能刷自带星历的镜像。");
+                : (fk <= 0 ? null : "这一族（" + famOf() + "）没有卫星通道：写了发不出去，只能刷自带星历的镜像。"));
         satInRadioBox = new LinearLayout(this);
         satInRadioBox.setOrientation(LinearLayout.VERTICAL);
         satInRadioBox.setPadding(dp(10), 0, dp(10), dp(6));
         cA.addView(satInRadioBox);
-        satAllPage = false;            // 一级页一屏到底：只列 3 颗，多的走「看全部」
+        satAllPage = false;            // 一级页一屏到底
         rowSatInRadio = null;
         body.addView(cA);
-        // 2.23.31：上一轮已经读过电台（缓存里有 6 颗）时，进这一页不会再有异步回填，
-        // 只靠 satApplyInRadio 触发 refill 的话这张卡就是空的（「已读 6 颗」却一行没有）。
-        refillSatInRadio();
+        // 2.34.23：明细已经并进「换一颗」那张总表的第一段，这里只留一行概览 ——
+        // 不然同一批卫星在两页各列一遍，看着就是重复。
+        satInRadioSummary();
 
         // 卡二：星历与工具（拉一次 / 导入 .tle / 查协议 / 恢复自带表）
         String capLine = satCap > 0
                 ? "上限 " + satCap + " 颗 · 卫星协议 v" + satVer
                 : (fk == 1 || fk == 3
-                    ? "这块能放 25 颗（卫星块 2520 字节 · 一条 100 字节）"
+                    ? "容量还没读到 · 读一次电台就按实读的块长算"
                     : "上限还没读 · 先按 10 颗算");
         // 2.23.30：这一页锁死不滚，说明行会挤掉最后一行，所以卡头不再挂说明，
         // 上限那句挪到能滚的「换一颗」二级页顶部（satAlmanac 里读 satCapNote()）
@@ -22146,18 +22146,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         satSrcPill.setPadding(dp(12), dp(4), dp(12), dp(4));
         // 2.34.12：「勾选清单」改名「换一颗」并提到主按钮下面一排，这里不再重复一行
         rowSatAlm = null;
-        final int satUnk = satInRadioUnknown().size();
-        if (can && satUnk > 0) {
-            addRowP(cB, "给这 " + satUnk + " 颗补星历", "按 NORAD 号查 CelesTrak", () -> satFetchUnknown());
-        }
-        addRowP(cB, "从 .tle 文件写入", "逐颗问频率", () -> {
-            Intent i = new Intent(Intent.ACTION_GET_CONTENT);
-            i.setType("*/*");
-            startActivityForResult(Intent.createChooser(i, "选 TLE 文件"), 1002);
-        });
-        // 只读的协议探测、固件自带表恢复：并进卡二，不再单开一张卡占高度
-        addRowP(cB, "查固件卫星协议", "只读", () -> satProbeProtocol());
-        if (fk == 2) addRowP(cB, "恢复固件自带的卫星表", null, () -> satResetWavex());
+        // 2.34.24：导入 TLE / 查协议 / 恢复自带表 这些低频动作收进「更多」，卡里只留一行动线
+        addRowP(cB, "更多 · 补星历 / 导 TLE / 查协议", null, () -> satToolSheet(can, fk));
         body.addView(cB);
 
         // 上限细字改成卡二说明（capLine），这里只留一个不上屏的 TextView 承接异步补读
@@ -22170,17 +22160,6 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             satSyncInRadio(false);
         }
 
-        if (fk == 0 || fk < 0) {
-            LinearLayout w = cardH(fk < 0 ? "卫星写入 · 先识别" : "卫星写入 · 这一族没有通道",
-                    fk < 0 ? "还没认出固件族，不知道卫星块在哪，所以不写。\n"
-                            + "上面「当前固件」认出以后，这一页会自己换成对应那一族的样子。"
-                            : "这一族（" + famOf() + "）没有 A5 5A 调试链路 / 0x26 卫星命令，"
-                            + "在线写卫星发不出去。\n"
-                            + "要卫星就刷一份自带卫星库的镜像（OpenDMR 的镜像里就带），刷完回这一页还能改频率重写。", true);
-            body.addView(w);
-        }
-        // 2.23.27：按开发规则，一级页禁止上下滑动。方案 A 已把写入按钮提到第一屏，
-        // 锁滚不会再出现「按钮被顶出屏幕」那类事；明细只列 3 颗，多的进二级页看。
         lockPage();
     }
 
@@ -22203,15 +22182,17 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     void refillSatList() {
         if (satListBox == null || satListBox.getParent() == null) return;   // 卡已经不在屏上就别建
+        int keepY = pageMidSv == null ? 0 : pageMidSv.getScrollY();         // 2.34.23：勾完重画不跳回顶部
         satListBox.removeAllViews();
         satTickRows.clear();
         satHitsCache.clear();                 // 名字→命中数只在一次重画内有效
-        // 2.34.13：这张表是「候选池」不是「已勾清单」——电台里那几颗只是其中被勾上的，
-        // 下面永远接着列可以勾的常用颗，再加上从搜索里勾来、两边都不在的那几颗。
         java.util.Set<String> shown = new java.util.HashSet<>();
+
+        // ── 第一段：电台里原来那几颗（原位保留，名字对不上的还能点「指」认一颗）
         int radioN = satInRadio.size();
-        if (!satInRadio.isEmpty()) {
+        if (radioN > 0) {
             satResolveRows();
+            satListBox.addView(satSegHead("电台里 " + radioN + " 颗"));
             for (int i = 0; i < satInRadio.size(); i++) {
                 final Satellite.InRadio r = satInRadio.get(i);
                 final String key = satKeyOf(r);
@@ -22220,9 +22201,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 boolean picked = !key.isEmpty() && satPick.contains(key);
                 int hits = tle == null ? satTleHits(key) : 0;
 
-                String nmTxt = (i + 1) + "　" + (key.isEmpty() ? "未命名" : key)
-                        + (tle == null ? "" : "　NORAD " + tle.catalogId);
+                String nmTxt = (i + 1) + "\u3000" + (key.isEmpty() ? "未命名" : key);
                 StringBuilder sub = new StringBuilder();
+                if (tle != null) sub.append("NORAD ").append(tle.catalogId).append("\u3000· ");
                 if (r.rxHz > 0 || r.txHz > 0) {
                     sub.append(String.format(java.util.Locale.US, "收 %.5f / 发 %.5f",
                             r.rxHz / 1e6, r.txHz / 1e6));
@@ -22273,146 +22254,180 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                     plp.rightMargin = dp(4);
-                    t.row.addView(pick, plp);
+                    t.line.addView(pick, plp);
                 }
 
                 t.row.setOnClickListener(v -> {
                     if (t.key.isEmpty()) return;
                     if (!satPick.remove(t.key)) satPick.add(t.key);
-                    t.on = satPick.contains(t.key);   // 2.34.8 修：以前只改了集合没回写 t.on，行上的 ✓ 不变
+                    t.on = satPick.contains(t.key);   // 勾了要立刻看见，不能只改集合
                     satTickPaint(t);
                     satPickSaveSoon();
                     satCountsRefreshLight();
+                    satHeadText();
                 });
                 satListBox.addView(t.row);
                 satTickRows.add(t);
                 shown.add(key);
             }
-            // 2.34.13：不再 return —— 电台里这几颗只是候选池的头一段，后面继续列可以勾的常用颗
         }
-        int commonAdded = 0;
-        for (final String[] f : SAT_FREQ) {
-            if (shown.contains(f[0]) || satInRadioOf(f) != null) continue;   // 电台里已经列过的别再列一遍
-            commonAdded++;
-            boolean picked = satPick.contains(f[0]);
-            Satellite.Record r = satTle.get(f[0]);
-            final Satellite.InRadio inr = satInRadioOf(f);
-            String nmTxt = f[0] + (r == null ? "" : "　NORAD " + r.catalogId)
-                    + (inr == null ? "" : "　· 电台里");
-            String fr = "收 " + f[1] + " / 发 " + f[2] + (f[3].isEmpty() ? "" : " · 亚音 " + f[3]);
-            final SatTick t = satTickRow(nmTxt,
-                    fr + (r == null ? "　· 无星历" : "　· 星历 " + tleAge(r.line1)),
-                    r == null ? Theme.sub3() : Theme.sub2(),
-                    null, 0, 0, Theme.inner(), picked, f[0], -1, false);
-            t.nm.setTextColor(inr != null ? Theme.ok() : Theme.txt());
-            t.row.setOnClickListener(v -> {
-                if (!satPick.remove(t.key)) satPick.add(t.key);
-                t.on = satPick.contains(t.key);       // 2.34.8 修：同上，勾了要立刻看见
-                satTickPaint(t);
-                satPickSaveSoon();
-                satCountsRefreshLight();
-            });
-            satListBox.addView(t.row);
-            satTickRows.add(t);
-        }
-        // 2.34.13：从「搜索卫星」勾来、又不在常用表里也不在电台里的那几颗 —— 以前这里根本不列，
-        // 结果勾了 31 颗，这张表只看得到十七八颗，剩下的像丢了。
-        java.util.List<String> offTable = new java.util.ArrayList<>();
-        java.util.Set<String> seenOff = new java.util.HashSet<>();
+
+        // ── 第二段：勾了、但电台里没有的（以前散在搜索页里，主表看不到，数也对不上）
+        java.util.List<String> pickedOut = new java.util.ArrayList<>();
+        java.util.Set<String> seenPick = new java.util.HashSet<>();
         for (String nm : satPick) {
-            if (nm == null || nm.isEmpty() || seenOff.contains(nm)) continue;
-            seenOff.add(nm);
-            if (shown.contains(nm)) continue;
-            boolean inCommon = false;
-            for (String[] f : SAT_FREQ) if (satNameHit(nm, f[0])) { inCommon = true; break; }
-            if (inCommon) continue;
-            offTable.add(nm);
+            if (nm == null || nm.isEmpty() || !seenPick.add(nm)) continue;
+            if (satKeyInRadio(nm)) continue;
+            pickedOut.add(nm);
         }
-        for (String nm : satPick2) {
-            if (nm == null || nm.isEmpty() || seenOff.contains(nm)) continue;
-            seenOff.add(nm);
-            if (shown.contains(nm)) continue;
-            boolean inCommon = false;
-            for (String[] f : SAT_FREQ) if (satNameHit(nm, f[0])) { inCommon = true; break; }
-            if (inCommon) continue;
-            offTable.add(nm);
-        }
-        for (final String nm : offTable) {
-            Satellite.Record r = satTle.get(nm);
-            boolean inPick2 = satPick2.contains(nm);
-            String sub = inPick2 ? "全量库里勾的" : "搜索里勾的";
-            sub += (r == null ? " · 无星历" : " · 星历 " + tleAge(r.line1) + "　NORAD " + r.catalogId);
-            final SatTick t = satTickRow(nm, sub, r == null ? Theme.sub3() : Theme.sub2(),
-                    null, 0, 0, Theme.inner(), true, nm, -1, false);
-            t.row.setOnClickListener(v -> {
-                if (!satPick2.remove(nm)) satPick.remove(nm);
-                // 两边都取消，这一行就没意义了：重画整表
-                satPickSaveSoon();
-                satCountsRefreshLight();
-                refillSatList();
-            });
-            satListBox.addView(t.row);
-            satTickRows.add(t);
-        }
-        if (satListHead != null) {
-            if (radioN > 0) {
-                int ready = satTleReady();
-                satListHead.setText("电台里 " + radioN + " 颗 · 能写 " + ready + " 颗"
-                        + " · 下面还能勾 " + (commonAdded + offTable.size()) + " 颗"
-                        + (ready < radioN ? "　点「指」认一颗" : ""));
-                satListHead.setTextColor(ready < radioN ? Theme.sub2() : Theme.ok());
-            } else {
-                satListHead.setText("还没读电台 · 可勾 " + commonAdded + " 颗常用"
-                        + (offTable.isEmpty() ? "" : " + 清单里 " + offTable.size() + " 颗")
-                        + " · 想勾别的点上面「搜索卫星」");
-                satListHead.setTextColor(Theme.sub3());
+        if (!pickedOut.isEmpty()) {
+            satListBox.addView(satSegHead("已勾 " + pickedOut.size() + " 颗 · 写下去新加"));
+            for (final String nm : pickedOut) {
+                Satellite.Record r = satTle.get(nm);
+                String[] f = satCommonOf(nm);
+                String[] df = f != null ? new String[]{f[1], f[2], f[3]} : satDefault(nm);
+                String fr = "收 " + df[0] + " / 发 " + df[1]
+                        + (df[2] == null || df[2].isEmpty() ? "" : " · 亚音 " + df[2]);
+                String sub = fr + (r == null ? "\u3000· 无星历"
+                        : "\u3000· 星历 " + tleAge(r.line1) + "\u3000NORAD " + r.catalogId)
+                        + (f != null ? "\u3000· 常用表" : "\u3000· 全量库");
+                final SatTick t = satTickRow(nm, sub, r == null ? Theme.sub3() : Theme.sub2(),
+                        r == null ? "无星历" : "已勾",
+                        r == null ? Theme.sub2() : Theme.ok(),
+                        r == null ? Theme.grey() : Theme.okBg(),
+                        Theme.inner(), true, nm, -1, false);
+                t.row.setOnClickListener(v -> {
+                    satPick.remove(nm);
+                    satPickSaveSoon();
+                    satCountsRefreshLight();
+                    refillSatList();          // 取消掉就从这一段挪回全量库
+                });
+                satListBox.addView(t.row);
+                satTickRows.add(t);
+                shown.add(nm);
             }
+        }
+
+        // ── 第三段：全量库，按搜索词 + 两排 chip 过滤，一次铺 60 行，滑不到底就点「再看 60 颗」
+        java.util.List<Satellite.Record> all = satAllSnap();
+        satLastAll = all.size();
+        String q = SatCat.up(satFindQ);
+        java.util.List<Satellite.Record> hit = new java.util.ArrayList<>();
+        for (int i = 0; i < all.size(); i++) {
+            Satellite.Record r = all.get(i);
+            if (satFindUse > 0 && SatCat.useCode(r) != satFindUse) continue;
+            if (satFindOrb > 0 && SatCat.orbCode(r) != satFindOrb) continue;
+            if (!SatCat.hit(r.name, r.catalogId, q)) continue;
+            hit.add(r);
+        }
+        satLastHit = hit.size();
+        if (all.isEmpty()) {
+            satListBox.addView(satSegHead("手上还没有星历 · 点上面「拉全量库」，或回上一层点「在线拉取星历」"));
+        } else if (hit.isEmpty()) {
+            satListBox.addView(satSegHead("没找到 · 换个词，或把两排分类点回「全部」"));
+        } else {
+            satListBox.addView(satSegHead("全量库 · 命中 " + hit.size() + " 颗"));
+            int built = 0;
+            for (int i = 0; i < hit.size() && built < satShown; i++) {
+                final Satellite.Record r = hit.get(i);
+                String nm = r.name == null ? "?" : r.name;
+                if (shown.contains(nm)) continue;          // 上面两段列过的别再列一遍
+                final String key = nm;
+                final SatTick t = satTickRow(nm,
+                        "NORAD " + r.catalogId + " · " + SatCat.tagOf(r) + " · 星历 " + tleAge(r.line1),
+                        Theme.sub2(), null, 0, 0, Theme.inner(),
+                        satPick.contains(key), key, -1, false);
+                t.row.setOnClickListener(v -> {
+                    if (!satPick.remove(t.key)) {
+                        int cap2 = satMax();
+                        if (satCapKnown() && satCount() >= cap2) {
+                            toastLong("这台最多 " + cap2 + " 颗，先取消几颗");
+                            return;
+                        }
+                        satPick.add(t.key);
+                    }
+                    satPickSaveSoon();
+                    satCountsRefreshLight();
+                    refillSatList();      // 2.34.23：勾上就挪进「已勾」那段，不用自己去翻
+                });
+                satListBox.addView(t.row);
+                satTickRows.add(t);
+                built++;
+                shown.add(nm);
+            }
+        }
+        satHeadText();
+        if (keepY > 0 && pageMidSv != null) {
+            final int y = keepY;
+            pageMidSv.post(() -> pageMidSv.scrollTo(0, y));
         }
     }
 
-    /** 勾选行骨架（两个分支共用）：左两行字 + 可选行尾胶囊 + ✓。 */
+
+
+    /** 勾选行骨架（2.34.24：单行 + 点「∨」看详情）：名字一行，频率 / 星历 / NORAD 收进展开区。 */
     SatTick satTickRow(String nmTxt, String subTxt, int subColor,
                        String pillTxt, int pillFg, int pillBg, int offBg,
                        boolean picked, String key, int idx, boolean radio) {
         SatTick t = new SatTick();
         t.key = key; t.on = picked; t.idx = idx; t.radio = radio; t.offBg = offBg;
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(44));                 // 2.34.8：触控下限
-        row.setPadding(dp(6), dp(8), dp(6), dp(8));
-        row.setBackground(cap(picked ? Theme.rowOn() : offBg));
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setBackground(cap(picked ? Theme.rowOn() : offBg));
+        outer.setPadding(dp(9), dp(1), dp(5), dp(1));
+        outer.setFocusable(false);                    // 2.34.23：点行只勾选，不能因为它把列表滚走
+        outer.setFocusableInTouchMode(false);
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlp.topMargin = dp(4);
-        row.setLayoutParams(rlp);
+        rlp.topMargin = dp(2);
+        outer.setLayoutParams(rlp);
 
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        TextView nm = text(nmTxt, Theme.txt(), 14);
+        LinearLayout line = new LinearLayout(this);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setMinimumHeight(dp(42));
+        outer.addView(line, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView nm = text(nmTxt, Theme.txt(), 15);
         nm.setTypeface(picked ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-        col.addView(nm);
-        TextView sub = text(subTxt, subColor, 11);
-        sub.setSingleLine(true);                       // 2.34.11：一行到底，超了省略，别把行高撑歪
-        sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        col.addView(sub);
-        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        nm.setSingleLine(true);
+        nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        line.addView(nm, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         if (pillTxt != null) {
             TextView pill = pillTag(pillTxt, pillFg, pillBg);
             LinearLayout.LayoutParams pllp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            pllp.rightMargin = dp(4);
-            row.addView(pill, pllp);
+            pllp.rightMargin = dp(2);
+            line.addView(pill, pllp);
         }
 
         TextView tick = new TextView(this);
-        tick.setTextSize(17);
+        tick.setTextSize(16);
         tick.setGravity(Gravity.CENTER);
-        tick.setPadding(dp(10), 0, dp(4), 0);
-        row.addView(tick, new LinearLayout.LayoutParams(dp(40), ViewGroup.LayoutParams.WRAP_CONTENT));
+        line.addView(tick, new LinearLayout.LayoutParams(dp(32),
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        t.row = row; t.nm = nm; t.tick = tick; t.nmColor = Theme.txt();
+        TextView detail = text(subTxt == null ? "" : subTxt, Theme.sub(), 12);   // 2.34.24：展开时能看清
+        detail.setPadding(dp(2), 0, dp(2), dp(6));
+        detail.setVisibility(View.GONE);              // 2.34.24：默认不占地方，点开才看
+        outer.addView(detail, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView arrow = text("\u2228", Theme.sub2(), 15);   // 2.34.24：箭头别太淡
+        arrow.setGravity(Gravity.CENTER);
+        line.addView(arrow, new LinearLayout.LayoutParams(dp(22),
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        arrow.setOnClickListener(v -> {
+            boolean open = detail.getVisibility() != View.VISIBLE;
+            detail.setVisibility(open ? View.VISIBLE : View.GONE);
+            arrow.setText(open ? "\u2227" : "\u2228");
+        });
+
+        t.row = outer; t.line = line; t.nm = nm; t.tick = tick;
+        t.detail = detail; t.arrow = arrow;
+        t.nmColor = Theme.txt();
         satTickPaint(t);
         return t;
     }
@@ -22437,7 +22452,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     /** 并排按钮上只放「动作」，不放前置条件：条件已经写在页面那行灰字里，长句会把半宽按钮撑成两行。 */
     String satPairWriteLabel() {
         int fk = famKind();
-        if (!(fk == 1 || fk == 2 || fk == 3)) return "这一族不能写";
+        if (!(fk == 1 || fk == 2 || fk == 3)) return fk <= 0 ? "先识别当前固件 \u203A" : "这一族不能写";
         int n = satWillWrite();                 // 已经按固件上限截过，手上有星历的才算
         if (n > 0) return "写入 " + n + " 颗到电台";
         int ck = satCount();
@@ -22453,17 +22468,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     }
 
     int satCount() {
-        // 2.23.32：读了电台就按电台那几条数（重名 / 重复的条目各算一条），
-        // 不然 21 条会显示成 16 条，跟下面的清单对不上。
-        if (!satInRadio.isEmpty()) {
-            int n = satPick2.size();
-            for (Satellite.InRadio r : satInRadio) {
-                String k = satKeyOf(r);
-                if (!k.isEmpty() && satPick.contains(k)) n++;
-            }
-            return n;
-        }
-        return satPick.size() + satPick2.size();
+        // 2.34.23：勾选只有一份名单（satPick）——主表、搜索、全量库勾的都是它，
+        // 所以这里数出来的数就是列表上打勾的条数，不会再「勾了却看不到」。
+        return satPick.size();
     }
 
     /**
@@ -22491,12 +22498,16 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 n++;
             }
         }
-        // 2.34.11：以前这里把 1.6 万条整库扫一遍，每画一次界面就扫一次；改成查名字计数表
-        for (String nm : satPick2) {
+        // 2.34.23：全量库里勾的那些（既不在电台、也不在常用表）——名单只有一份，从 satPick 里挑
+        for (String nm : satPick) {
+            if (satKeyInRadio(nm)) continue;
+            boolean inCommon = false;
+            for (String[] f : SAT_FREQ) if (satNameHit(nm, f[0])) { inCommon = true; break; }
+            if (inCommon) continue;
             Integer c = satIdxNameCnt.get(SatCat.up(nm));
-            int k = c == null ? 0 : c;
-            for (int j = 0; j < k && n < cap; j++) n++;
+            if (c == null || c == 0) continue;
             if (n >= cap) break;
+            n++;
         }
         return n;
     }
@@ -22543,6 +22554,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
     void refillSatInRadio() {
         if (satInRadioBox == null) return;
+        if (!satAllPage) { satInRadioSummary(); return; }   // 2.34.23：一级页只画一行概览
         // 2.34.12：原来这里 `if (subBack) return;`，二级页标志一旦没复位，整张「电台里这几颗」就只剩标题、
         // 一行都没有（用户就是看到「看不见」）。这卡最多 3 行、建行成本已经很低，二级页也照建。
         satInRadioBox.removeAllViews();
@@ -22644,12 +22656,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         if (satEntry != null) satEntry.setText(satEntryText());
         if (segNote != null && radioSeg == 1) segNote.setText(satelliteLine());
         setRowValue(rowSatAlm, satEntryTextValue());
-        int n = satCount();
-        if (satListHead != null && !satInRadio.isEmpty()) {
-            int ready = satTleReady();
-            satListHead.setText("电台里 " + satInRadio.size() + " 颗 · 能写 " + ready + " 颗"
-                    + (ready < satInRadio.size() ? "　其余点右边那个「指」认一颗" : ""));
-        }
+        satHeadText();          // 2.34.23：抬头统一成「勾了 K / cap 颗 · 全量库 N · 命中 M」
     }
 
     void satCountsRefresh() {
@@ -22876,7 +22883,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                         String nm = rec.name == null ? "" : rec.name;
                         if (!nm.isEmpty() && !dup) {
                             int already = satCount();
-                            if (already < satMax()) satPick2.add(nm);
+                            if (already < satMax()) satPick.add(nm);
                         }
                         got++;
                         okOne = true;
@@ -22892,7 +22899,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             say(n == 0 ? "这几颗按 NORAD 号也没查到星历：换网再试，或拿到 .tle 用「从 .tle 文件写入」"
                     : "补到 " + n + " 颗的星历，已经替你勾上，写入时会一起留住");
             ui(() -> {
-                refillSatExtra();
+                refillSatList();
                 satCountsRefresh();
                 if (n == 0) toastLong("没查到，看日志");
                 else toastLong("补到 " + n + " 颗星历");
@@ -22926,8 +22933,10 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                                 p.resetInput();
                             }
                             if (OpenDmr.probe(p) != null) {
-                                got = OpenDmr.satelliteList(p, OpenDmr.customBase(ofBase), (done, max) ->
-                                        runOnUiThread(() -> satNote("正在读电台里的卫星… 第 " + done + " / " + max + " 颗")));
+                                got = OpenDmr.satelliteList(p, OpenDmr.customBase(ofBase), (done, max) -> {
+                                    satCap = max;    // 2.34.23：同上，按读到的容量限制能勾几颗
+                                    runOnUiThread(() -> satNote("正在读电台里的卫星… 第 " + done + " / " + max + " 颗"));
+                                });
                             } else if (attempt == 2) {
                                 blockWhy = "两次都没认出 OpenDMR 系（区域 9 没答上来）";
                             }
@@ -23302,102 +23311,227 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
 
     void satAlmanac() {
-        // 2.34.14：统一三段式 —— 头（返回 / 说明 / 三个入口）固定，中间只有卫星表能滑，「写入」钉底
-        // 2.23.25：这一屏是卫星页的二级页，登记成 subHome = 3，返回先回卫星页。
+        // 2.34.24：方案 A —— 一进来全部卫星都在这一页。
+        // 头只留「返回 / ⋯ / 计数一行 / 搜索框 / 一排 chips」，中间是唯一那张表，「写入」钉底。
         subBack = true;
         subHome = 3;
-        updateHead(tab);                // 页头跟着改成「‹ 卫星」
+        updateHead(tab);
+
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.VERTICAL);
-        TextView back = text("\u2039 卫星 · 回上一层", Theme.acc(), 14);
-        back.setGravity(Gravity.CENTER);
-        back.setBackground(cap(Theme.rowOn()));
-        back.setPadding(dp(12), dp(6), dp(12), dp(6));
-        back.setOnClickListener(v -> showTab(tab == 3 ? 3 : 2));
-        head.addView(back);
 
-        LinearLayout c1 = cardH("换一颗",
-                "点一行勾 / 取消：右边 ✓ 选中、○ 没选。勾过的会记住，关机也不丢。\n"
-                + "以电台为准：电台里有几颗就列几颗，名字和收发都用它自己那份；还没读电台才列常用 "
-                + SAT_FREQ.length + " 颗。标「无星历」的要先拉一次星历，" + satCapNote() + "。");
+
+        LinearLayout c1 = cardH("全部卫星",
+                "这张表就是全部：电台里原有的在最上面，勾了但电台里没有的排第二段，下面接着列全量库。"
+                + "点一行勾 / 取消，勾过的会记住；点行尾「\u2228」看这一颗的频率 / 星历 / NORAD。"
+                + "标「无星历」的要先拉一次星历，" + satCapNote() + "。");
         satListHead = new TextView(this);
-        satListHead.setTextSize(13);
+        satListHead.setTextSize(12);
         satListHead.setTextColor(Theme.sub2());
-        satListHead.setPadding(dp(6), dp(2), dp(6), dp(6));
+        satListHead.setPadding(dp(6), dp(0), dp(6), dp(6));
         c1.addView(satListHead);
-        // 2.34.4：一键回示例档 / 一键全不选 —— 勾在预置里滚错太多时不用一颗颗点回去
-        LinearLayout satQ = new LinearLayout(this);
-        satQ.setOrientation(LinearLayout.HORIZONTAL);
-        TextView satQ1 = text("恢复示例 3 颗", Theme.acc(), 13);
-        satQ1.setGravity(Gravity.CENTER);
-        satQ1.setBackground(cap(Theme.rowOn()));
-        satQ1.setPadding(0, dp(9), 0, dp(9));
-        satQ1.setOnClickListener(v -> satSamplePick());
-        TextView satQ2 = text("全不选", Theme.sub2(), 13);
-        satQ2.setGravity(Gravity.CENTER);
-        satQ2.setBackground(cap(Theme.zebra()));
-        satQ2.setPadding(0, dp(9), 0, dp(9));
-        satQ2.setOnClickListener(v -> satClearPick());
-        LinearLayout.LayoutParams qlp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        LinearLayout.LayoutParams qlp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        qlp2.leftMargin = dp(8);
-        satQ.addView(satQ1, qlp1);
-        satQ.addView(satQ2, qlp2);
-        satQ.setPadding(dp(6), 0, dp(6), dp(6));
-        c1.addView(satQ);
-        // 2.34.8：一万六千颗摆不进一页，给它一个搜索 + 分类的入口
-        TextView satFindRow = text(satFindEntryText(), Theme.acc(), 13);
-        satFindRow.setGravity(Gravity.CENTER);
-        satFindRow.setBackground(cap(Theme.rowOn()));
-        satFindRow.setPadding(dp(10), dp(9), dp(10), dp(9));
-        satFindRow.setOnClickListener(v -> satSearchPage());
-        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        flp.topMargin = dp(6);
-        satFindRow.setLayoutParams(flp);
-        c1.addView(satFindRow);
-        satFindEntry = satFindRow;
+
+        final android.widget.EditText in = new android.widget.EditText(this);
+        in.setSingleLine(true);
+        in.setHint("搜名字或 NORAD：iss / so-50 / 25544");
+        in.setTextColor(Theme.txt());
+        in.setHintTextColor(Theme.sub3());
+        in.setText(satFindQ == null ? "" : satFindQ);
+        in.setBackground(cap(Theme.inner()));
+        in.setPadding(dp(10), dp(7), dp(10), dp(7));
+        in.setTextSize(13);
+        in.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence a, int b, int c2, int d) { }
+            public void onTextChanged(CharSequence a, int b, int c2, int d) { }
+            public void afterTextChanged(android.text.Editable e) {
+                satFindQ = e == null ? "" : e.toString();
+                satRefillSoon();
+            }
+        });
+        c1.addView(in);
         head.addView(c1);
 
-        // 中间：唯一滚动区 = 卫星表（白卡）+ 全量段（并在末尾，不再另开小滚区）
+        // 保留方案二那套分类：用途 + 轨道并成一排横滑，省下一整行高度
+        head.addView(chipStripOne());
+
+        // 中间：唯一滚动区 = 这一张卫星表（白卡），三段都在里面，不再有第二个滚区
         LinearLayout mid = new LinearLayout(this);
         mid.setOrientation(LinearLayout.VERTICAL);
         LinearLayout lc = new LinearLayout(this);
         lc.setOrientation(LinearLayout.VERTICAL);
         lc.setBackground(round(Theme.card(), 16));
-        lc.setPadding(dp(10), dp(6), dp(10), dp(8));
+        lc.setPadding(dp(8), dp(6), dp(8), dp(6));
         satListBox = new LinearLayout(this);
         satListBox.setOrientation(LinearLayout.VERTICAL);
         lc.addView(satListBox);
-        mid.addView(lc, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        LinearLayout c2 = cardH("这次拉到的星历",
-                "拉回来多少颗就列多少，全是这一批的原始条目。上表里已有的会标「上表已列」，直接勾上表那行即可。");
-        satExtraHead = new TextView(this);
-        satExtraHead.setTextSize(13);
-        satExtraHead.setTextColor(Theme.sub2());
-        satExtraHead.setPadding(dp(6), dp(2), dp(6), dp(6));
-        c2.addView(satExtraHead);
-        satExtraBox = new LinearLayout(this);
-        satExtraBox.setOrientation(LinearLayout.VERTICAL);
-        // 2.34.14：全量段并进中间那个滚动区，卡内不再自己滚（两个滚区最难滑）
-        satExtraScroll = null;
-        c2.addView(satExtraBox);
-        mid.addView(c2);
+        LinearLayout.LayoutParams mlp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp2.topMargin = dp(8);
+        mid.addView(lc, mlp2);
 
         // 底部固定：勾完就在手边，不用等滚过一整张星历卡
         satWriteBtn = bigButton(satWriteLabel(), C_BLUE, v -> satWritePicked());
         pageThree(head, mid, satWriteBtn);
 
-        satFoldOpen = false;                // 2.34.8：默认收起（以前一进页面就建 248 行）
-        satExtraHead.setOnClickListener(v -> {
-            satFoldOpen = !satFoldOpen;
-            refillSatExtra();
-        });
+        satShown = 60;
         refillSatList();
-        refillSatExtra();
+        satHookupMore();
     }
+
+    /** 2.34.24：滑到快底部就自己续铺 60 颗（原来要专门点「再看 60 颗」那行）。 */
+    void satHookupMore() {
+        if (pageMidSv == null) return;
+        pageMidSv.getViewTreeObserver().addOnScrollChangedListener(() -> {
+            if (pageMidSv == null || satListBox == null) return;
+            if (satLastHit - satShown <= 0) return;
+            if (pageMidSv.getChildCount() == 0) return;
+            int inner = pageMidSv.getChildAt(0).getHeight();
+            if (inner <= 0) return;
+            if (pageMidSv.getScrollY() + pageMidSv.getHeight() >= inner - dp(280)) {
+                satShown += 60;
+                refillSatList();                 // 里面自己把滚动位置滚回去
+            }
+        });
+    }
+
+    /** 2.34.24：换一颗页右上「⋯」——恢复示例 / 全不选 / 重拉全量库，低频的事都收进这里。 */
+    void satBatchSheet() {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(16), dp(10), dp(16), dp(2));
+        body.addView(satActRow("恢复示例 3 颗", "勾选换回 ISS / SO-50 / AO-91", () -> satSamplePick()));
+        body.addView(satActRow("全不选", "这次勾的全清掉，电台里原有那几颗还在", () -> satClearPick()));
+        body.addView(satActRow(satCatN > 0 ? "重拉全量库" : "拉全量库",
+                satCatN > 0 ? "本机已存 " + satCatN + " 颗 · 从网上重取一份" : "从网上取一次全部 TLE",
+                () -> satFetchFull()));
+        showActSheet("批量与星历", body);
+    }
+
+    /** 2.34.24：一级页「星历与工具」里那些低频动作，收进这一张弹层。 */
+    void satToolSheet(boolean can, int fk) {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(16), dp(10), dp(16), dp(2));
+        final int unk = satInRadioUnknown().size();
+        if (can && unk > 0) {
+            body.addView(satActRow("给这 " + unk + " 颗补星历", "按 NORAD 号查 CelesTrak",
+                    () -> satFetchUnknown()));
+        }
+        body.addView(satActRow("从 .tle 文件写入", "逐颗问频率", () -> {
+            Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+            i.setType("*/*");
+            startActivityForResult(Intent.createChooser(i, "选 TLE 文件"), 1002);
+        }));
+        body.addView(satActRow("查固件卫星协议", "只读，不改电台", () -> satProbeProtocol()));
+        if (fk == 2) {
+            body.addView(satActRow("恢复固件自带的卫星表", "把电台那几颗换回出厂那份",
+                    () -> satResetWavex()));
+        }
+        showActSheet("星历与工具", body);
+    }
+
+    AlertDialog actSheetDlg;
+
+    /** 动作弹层的壳：标题钉头 / 动作在中间 / 关闭钉底（2.34.20 的三段式弹层）。 */
+    void showActSheet(String title, LinearLayout body) {
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.VERTICAL);
+        head.setPadding(dp(16), dp(12), dp(16), 0);
+        head.setBackground(round(Theme.bg(), 20));
+        stepHead(head, title, null);
+
+        TextView close = text("关闭", Theme.blue(), 16);
+        close.setGravity(Gravity.CENTER);
+        close.setBackground(cap(Theme.inner()));
+        close.setPadding(0, dp(13), 0, dp(13));
+        close.setOnClickListener(v -> { if (actSheetDlg != null) actSheetDlg.dismiss(); });
+        LinearLayout foot = new LinearLayout(this);
+        foot.setOrientation(LinearLayout.VERTICAL);
+        foot.setPadding(dp(16), dp(8), dp(16), dp(10));
+        foot.setBackground(round(Theme.bg(), 20));
+        foot.addView(close);
+
+        final int[] wh = new int[1];
+        final android.view.View content = sheet3(head, body, foot, wh);
+        actSheetDlg = themed().setView(content).create();
+        actSheetDlg.setOnShowListener(x -> {
+            if (actSheetDlg.getWindow() != null) {
+                actSheetDlg.getWindow().setBackgroundDrawable(round(Theme.bg(), 20));
+                actSheetDlg.getWindow().setLayout(
+                        (int) (getResources().getDisplayMetrics().widthPixels * 0.94f), wh[0]);
+            }
+        });
+        actSheetDlg.show();
+    }
+
+    LinearLayout satActRow(String title, String sub, final Runnable act) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(cap(Theme.inner()));
+        row.setPadding(dp(14), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(8);
+        row.setLayoutParams(lp);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(text(title, Theme.txt(), 14));
+        if (sub != null) col.addView(text(sub, Theme.sub2(), 11));
+        row.addView(col, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(text("\u203A", Theme.sub3(), 15));
+        row.setOnClickListener(v -> {
+            if (actSheetDlg != null) actSheetDlg.dismiss();
+            act.run();
+        });
+        return row;
+    }
+
+    // ---- 2.34.23：换一颗页自己用的小工具 ----
+
+    void satRefillSoon() {
+        if (satRefillTask != null) satSaveH.removeCallbacks(satRefillTask);
+        satRefillTask = this::refillSatList;
+        satSaveH.postDelayed(satRefillTask, 220);
+    }
+
+    TextView satSegHead(String t) {
+        TextView v = text(t, Theme.sub2(), 12);
+        v.setPadding(dp(8), dp(10), dp(8), dp(4));
+        return v;
+    }
+
+    /** 常用表里对应这一颗的那行（对上就按表里的频率写），没有就 null。 */
+    String[] satCommonOf(String nm) {
+        if (nm == null || nm.isEmpty()) return null;
+        for (String[] f : SAT_FREQ) if (satNameHit(nm, f[0])) return f;
+        return null;
+    }
+
+    /** 容量到底读到没有：没读到就别拿默认值吓人。 */
+    boolean satCapKnown() {
+        int fk = famKind();
+        return satCap > 0 || fk == 1 || fk == 2 || fk == 3;
+    }
+
+    /** 抬头那行计数：勾了几颗 / 最多几颗 + 能写几颗 + 全量库 + 命中数。 */
+    void satHeadText() {
+        if (satListHead == null) return;
+        int cnt = satCount(), cap = satMax();
+        boolean known = satCapKnown();
+        StringBuilder b = new StringBuilder();
+        b.append("勾 ").append(cnt).append(known ? "/" + cap : "").append(" 颗");
+        if (known && cnt > cap) b.append("（超 ").append(cnt - cap).append(" 颗，只写前 ").append(cap).append("）");
+        b.append(" · 能写 ").append(satWillWrite()).append(" 颗");
+        b.append(" · 库 ").append(satLastAll == 0 ? "还没拉" : "" + satLastAll);
+        b.append(" · 命中 ").append(satLastHit);
+        satListHead.setText(b.toString());
+        satListHead.setTextColor(known && cnt > cap ? Theme.warn()
+                : (satInRadio.isEmpty() ? Theme.sub2() : Theme.ok()));
+    }
+
+
 
     /**
      * 2.23.35：给电台里某一条挑一颗星。
@@ -23521,94 +23655,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         }
     }
 
-    /** 二级列表：本次拉到的每一颗都列出来，配得上的那几行标「已在上表」。 */
-
-    void refillSatExtra() {
-        if (satExtraBox == null || satExtraHead == null || satExtraBox.getParent() == null) {
-            return;
-        }
-        java.util.List<Satellite.Record> all = satAllSnap();
-        satTickExtra.clear();
-        satExtraBox.removeAllViews();
-        if (all.isEmpty()) {
-            satExtraHead.setText("拉到的卫星 · 还没有（先点上面那颗拉星历）");
-            satExtraHead.setTextColor(Theme.sub3());
-            return;
-        }
-        satExtraHead.setText("拉到的卫星 · " + all.size() + " 颗"
-                + (satPick2.isEmpty() ? "" : " · 另勾了 " + satPick2.size()) + "  " + (satFoldOpen ? "\u25BE" : "\u25B8"));
-        satExtraHead.setTextColor(Theme.sub2());
-        if (!satFoldOpen) {
-            if (satExtraScroll != null) satExtraScroll.setVisibility(View.GONE);
-            if (satExtraBox != null) satExtraBox.setVisibility(View.GONE);
-            return;
-        }
-        if (satExtraBox != null) satExtraBox.setVisibility(View.VISIBLE);
-        if (satExtraScroll != null) {
-            // 2.34.8：一次拉回来 9000+ 颗时不把整页撑爆，卡内自己滚
-            satExtraScroll.setVisibility(View.VISIBLE);
-            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) satExtraScroll.getLayoutParams();
-            lp.height = all.size() > 9 ? dp(340) : ViewGroup.LayoutParams.WRAP_CONTENT;
-            satExtraScroll.setLayoutParams(lp);
-        }
-        // 2.34.8：全量一份上万颗，别再整表建 View —— 只铺前 200 行，剩下的交给「搜索卫星」
-        int showN = Math.min(all.size(), 200);
-        for (int ai = 0; ai < showN; ai++) {
-            final Satellite.Record r = all.get(ai);
-            String nm = r.name == null ? "?" : r.name;
-            boolean inTable = false;
-            for (String[] f : SAT_FREQ) if (satNameHit(nm, f[0])) { inTable = true; break; }
-            final boolean inTbl = inTable;
-            boolean picked = satPick2.contains(nm);
-
-            SatTick t = new SatTick();
-            t.key = nm; t.on = picked; t.offBg = 0x00000000;
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setMinimumHeight(dp(44));
-            row.setPadding(dp(8), dp(6), dp(8), dp(6));
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rlp.topMargin = dp(2);
-            row.setLayoutParams(rlp);
-
-            LinearLayout col = new LinearLayout(this);
-            col.setOrientation(LinearLayout.VERTICAL);
-            TextView nmv = text(nm, Theme.txt(), 13);
-            col.addView(nmv);
-            col.addView(text("NORAD " + r.catalogId + "　· " + tleAge(r.line1)
-                    + (inTable ? "　· 上表已列" : ""), Theme.sub3(), 11));
-            row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            TextView tick = new TextView(this);
-            tick.setTextSize(15);
-            tick.setGravity(Gravity.CENTER);
-            row.addView(tick, new LinearLayout.LayoutParams(dp(32), ViewGroup.LayoutParams.WRAP_CONTENT));
-
-            t.row = row; t.nm = nmv; t.tick = tick; t.nmColor = Theme.txt();
-            satTickPaint(t);
-            row.setOnClickListener(v -> {
-                if (inTbl) { toastLong("这颗在上表里，直接勾上表那行就行"); return; }
-                if (!satPick2.remove(t.key)) {
-                    if (satCount() >= satMax()) { toastLong("这台最多 " + satMax() + " 颗，先取消几颗"); return; }
-                    satPick2.add(t.key);
-                }
-                t.on = satPick2.contains(t.key);
-                satTickPaint(t);
-                satCountsRefreshLight();
-            });
-            satExtraBox.addView(row);
-            satTickExtra.add(t);
-        }
-        if (all.size() > showN) {
-            TextView more = text("还有 " + (all.size() - showN) + " 颗没铺开 · 点上面「" + satFindEntryText()
-                    + "」按名字 / 用途找", Theme.sub3(), 12);
-            more.setPadding(dp(8), dp(8), dp(8), dp(8));
-            more.setOnClickListener(v -> satSearchPage());
-            satExtraBox.addView(more);
-        }
-    }
+    
 
     /** 星历全量快照：一次重画只拷一份，别再按行拷。 */
     java.util.List<Satellite.Record> satAllSnap() {
@@ -23711,22 +23758,14 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                     : "星历已更新 · 电台 " + ra + " 颗里能写 " + rd + " 颗";
             satResolveRows();
             refillSatList();
-            refillSatExtra();
             satCountsRefresh();
-            satFindLabelRefresh();
             toastLong((ra == 0 ? n : rd) == 0 ? "星历到手，但一颗都没配上" : "星历到手，能写 " + (ra == 0 ? n : rd) + " 颗");
         });
     }
 
-    String satFindEntryText() {
-        return satCatN > 0
-                ? "搜索卫星 · 全量 " + satCatN + " 颗（名字 / 用途 / 轨道）"
-                : "搜索卫星 · 先拉一份全量库（1.6 万颗）";
-    }
 
-    void satFindLabelRefresh() {
-        if (satFindEntry != null) satFindEntry.setText(satFindEntryText());
-    }
+
+
 
     java.io.File satCacheFile() { return new java.io.File(getFilesDir(), "sat-all.txt"); }
 
@@ -23781,9 +23820,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             ui(() -> {
                 satResolveRows();
                 refillSatList();
-                refillSatExtra();
                 satCountsRefreshLight();
-                satFindLabelRefresh();
                 say("全量星历读自本机：" + all.size() + " 颗（不用联网）");
             });
         });
@@ -23821,84 +23858,91 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         });
     }
 
-    /** 二级页：全量里按名字 / NORAD 搜，按用途和轨道筛，点行直接勾。 */
+    
 
-    void satSearchPage() {
-        // 2.34.14：统一三段式 —— 返回 / 说明 / 输入框 / 重拉 固定，中间只有「按用途·轨道 + 结果」能滑
-        subBack = true;
-        subHome = 3;
-        updateHead(tab);
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.VERTICAL);
-        TextView back = text("\u2039 换一颗 · 回上一层", Theme.acc(), 14);
-        back.setGravity(Gravity.CENTER);
-        back.setBackground(cap(Theme.rowOn()));
-        back.setPadding(dp(12), dp(6), dp(12), dp(6));
-        back.setOnClickListener(v -> satAlmanac());
-        head.addView(back);
-
-        LinearLayout c = cardH("搜索卫星",
-                "名字或 NORAD，空格分开＝几个条件同时满足（例：starlink 4 / noaa 20 / 25544）。"
-                + "先按用途或轨道缩小范围，再点行勾上；勾的和「写入选中的」是同一份名单。"
-                + "全量库 " + (satCatN > 0 ? satCatN + " 颗 · " + (satCatAt > 0 ? tleAgeAt(satCatAt) : "本机缓存") : "还没拉"));
-
-        android.widget.EditText in = new android.widget.EditText(this);
-        in.setSingleLine(true);
-        in.setHint("例：iss / so-50 / 25544 / noaa");
-        in.setTextColor(Theme.txt());
-        in.setHintTextColor(Theme.sub3());
-        in.setText(satFindQ);
-        in.setBackground(cap(Theme.inner()));
-        in.setPadding(dp(10), dp(8), dp(10), dp(8));
-        in.addTextChangedListener(new android.text.TextWatcher() {
-            public void beforeTextChanged(CharSequence a, int b, int c2, int d) { }
-            public void onTextChanged(CharSequence a, int b, int c2, int d) { }
-            public void afterTextChanged(android.text.Editable e) {
-                satFindQ = e == null ? "" : e.toString();
-                satFindDebounce();
-            }
-        });
-        c.addView(in);
-
-        head.addView(c);
-
-        // 2.34.20：按用途/轨道这两排 chip 和「重拉全量库」都是功能按钮，钉在头上不跟着滚
-        head.addView(chipStrip(SatCat.USE, true));
-        head.addView(chipStrip(SatCat.ORB, false));
-
-        TextView pull = text(satCatN > 0 ? "重拉全量库（1.6 万颗 · 6 小时一更）" : "拉全量库（1.6 万颗 · 约 900 KB）",
-                Theme.acc(), 12);
-        pull.setGravity(Gravity.CENTER);
-        pull.setBackground(cap(Theme.rowOn()));
-        pull.setPadding(dp(10), dp(8), dp(10), dp(8));
-        pull.setOnClickListener(v -> satFetchFull());
-        LinearLayout.LayoutParams plp2 = new LinearLayout.LayoutParams(
+    /** 2.34.24：用途 + 轨道并成一排横滑，行首常驻一颗「⋯ 批量」。 */
+    android.view.View chipStripOne() {
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.HORIZONTAL);
+        outer.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        plp2.topMargin = dp(6);
-        plp2.bottomMargin = dp(4);
-        pull.setLayoutParams(plp2);
-        head.addView(pull);
+        olp.topMargin = dp(6);
+        outer.setLayoutParams(olp);
+        outer.setPadding(dp(12), 0, 0, 0);
 
-        satFindHead = new TextView(this);
-        satFindHead.setTextSize(13);
-        satFindHead.setTextColor(Theme.sub2());
-        satFindHead.setPadding(dp(6), dp(8), dp(6), dp(4));
-        head.addView(satFindHead);
+        TextView batch = text("\u22EF\u3000批量", Theme.sub2(), 12);
+        batch.setGravity(Gravity.CENTER);
+        batch.setBackground(cap(Theme.inner()));
+        batch.setPadding(dp(11), dp(6), dp(11), dp(6));
+        batch.setOnClickListener(v -> satBatchSheet());
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.rightMargin = dp(6);
+        outer.addView(batch, blp);
 
-        LinearLayout mid = new LinearLayout(this);
-        mid.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout lc = new LinearLayout(this);
-        lc.setOrientation(LinearLayout.VERTICAL);
-        lc.setBackground(round(Theme.card(), 16));
-        lc.setPadding(dp(6), dp(4), dp(6), dp(6));
-        satFindBox = new LinearLayout(this);
-        satFindBox.setOrientation(LinearLayout.VERTICAL);
-        lc.addView(satFindBox);
-        mid.addView(lc, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.setClipToPadding(false);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, 0, dp(12), 0);
+        satFindUseRow = row;
+        satFindOrbRow = row;
+        hs.addView(row, new android.widget.HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        fillChipsOne(row);
+        outer.addView(hs, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return outer;
+    }
 
-        pageThree(head, mid, bigButton(satWriteLabel(), C_BLUE, v -> satWritePicked()));
-        satFillFind();
+    void fillChipsOne(final LinearLayout box) {
+        box.removeAllViews();
+        for (int i = 0; i < SatCat.USE.length; i++) {
+            final int idx = i;
+            String label = i == 0 ? SatCat.USE[0] + "用途" : SatCat.USE[i];
+            TextView chip = text(label, i == satFindUse ? Theme.acc() : Theme.sub2(), 12);
+            chip.setGravity(Gravity.CENTER);
+            chip.setBackground(cap(i == satFindUse ? Theme.rowOn() : Theme.inner()));
+            chip.setPadding(dp(11), dp(6), dp(11), dp(6));
+            if (i == satFindUse) chip.setTypeface(Typeface.DEFAULT_BOLD);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = dp(6);
+            chip.setOnClickListener(v -> {
+                if (satFindUse == idx) return;
+                satFindUse = idx;
+                fillChipsOne(box);
+                satShown = 60;
+                satRefillSoon();
+            });
+            box.addView(chip, lp);
+        }
+        TextView sep = text("|", Theme.sub3(), 12);
+        sep.setPadding(dp(2), 0, dp(8), 0);
+        box.addView(sep);
+        for (int i = 0; i < SatCat.ORB.length; i++) {
+            final int idx = i;
+            String label = i == 0 ? SatCat.ORB[0] + "轨道" : SatCat.ORB[i];
+            TextView chip = text(label, i == satFindOrb ? Theme.acc() : Theme.sub2(), 12);
+            chip.setGravity(Gravity.CENTER);
+            chip.setBackground(cap(i == satFindOrb ? Theme.rowOn() : Theme.inner()));
+            chip.setPadding(dp(11), dp(6), dp(11), dp(6));
+            if (i == satFindOrb) chip.setTypeface(Typeface.DEFAULT_BOLD);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = dp(6);
+            chip.setOnClickListener(v -> {
+                if (satFindOrb == idx) return;
+                satFindOrb = idx;
+                fillChipsOne(box);
+                satShown = 60;
+                satRefillSoon();
+            });
+            box.addView(chip, lp);
+        }
     }
 
     android.view.View chipStrip(String[] names, final boolean use) {
@@ -23942,17 +23986,14 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
                 if (use) { if (satFindUse == idx) return; satFindUse = idx; }
                 else { if (satFindOrb == idx) return; satFindOrb = idx; }
                 fillChips(box, names, use);
-                satFillFind();
+                satShown = 60;                 // 换了分类就从头铺
+                satRefillSoon();
             });
             line.addView(chip);
         }
     }
 
-    void satFindDebounce() {
-        if (satFindTask != null) satSaveH.removeCallbacks(satFindTask);
-        satFindTask = this::satFillFind;
-        satSaveH.postDelayed(satFindTask, 260);
-    }
+
 
     /** 常用表里这颗叫什么键（对上就按表里那行勾，免得同一颗写两遍）。 */
     String satTableKeyOf(String nm) {
@@ -23971,101 +24012,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     }
 
 
-    void satFillFind() {
-        if (satFindBox == null || satFindHead == null) return;
-        satFindBox.removeAllViews();
-        java.util.List<Satellite.Record> all = satAllSnap();
-        if (all.isEmpty()) {
-            satFindHead.setText("手上还没有星历 · 点上面那行「拉全量库」，或回上一层点「在线拉取星历」");
-            satFindHead.setTextColor(Theme.warn());
-            return;
-        }
-        String q = SatCat.up(satFindQ);
-        final int cap = 300, show = 60;
-        java.util.List<Satellite.Record> hit = new java.util.ArrayList<>();
-        for (int i = 0; i < all.size(); i++) {
-            Satellite.Record r = all.get(i);
-            if (satFindUse > 0 && SatCat.useCode(r) != satFindUse) continue;
-            if (satFindOrb > 0 && SatCat.orbCode(r) != satFindOrb) continue;
-            if (!SatCat.hit(r.name, r.catalogId, q)) continue;
-            hit.add(r);
-            if (hit.size() >= cap) break;
-        }
-        if (hit.isEmpty() && !q.isEmpty() && (satFindUse > 0 || satFindOrb > 0)) {
-            // 2.34.11：搜「ISS」默认落在「业余」里当然没有 —— 告诉他在全部里有几颗，点一下就换过去
-            int nAll = 0;
-            for (int i = 0; i < all.size(); i++) {
-                if (SatCat.hit(all.get(i).name, all.get(i).catalogId, q)) { nAll++; if (nAll >= cap) break; }
-            }
-            if (nAll > 0) {
-                satFindHead.setText("「" + SatCat.USE[Math.max(0, satFindUse)] + "」里没有 · 全部里有 " + nAll
-                        + " 颗 —— 点这里只看全部");
-                satFindHead.setTextColor(Theme.acc());
-                satFindHead.setClickable(true);
-                satFindHead.setOnClickListener(v -> {
-                    satFindUse = 0;
-                    satFindOrb = 0;
-                    if (satFindUseRow != null) fillChips(satFindUseRow, SatCat.USE, true);
-                    if (satFindOrbRow != null) fillChips(satFindOrbRow, SatCat.ORB, false);
-                    satFillFind();
-                });
-                return;
-            }
-        }
-        satFindHead.setClickable(false);
-        satFindHead.setOnClickListener(null);
-        satFindHead.setText(hit.isEmpty()
-                ? "没找到 · 换个词，或把上面两个分类点回「全部」"
-                : "命中 " + hit.size() + (hit.size() >= cap ? "+" : "") + " 颗 · 列前 " + Math.min(hit.size(), show)
-                    + (satPick2.isEmpty() ? "" : " · 另勾了 " + satPick2.size() + " 颗"));
-        satFindHead.setTextColor(hit.isEmpty() ? Theme.warn() : Theme.sub2());
-        for (int i = 0; i < Math.min(hit.size(), show); i++) {
-            final Satellite.Record r = hit.get(i);
-            String nm = r.name == null ? "?" : r.name;
-            final String tk = satTableKeyOf(nm);
-            final boolean inTbl = !tk.isEmpty();
-            final String key = inTbl ? tk : nm;
-            final SatTick t = satTickRow((i + 1) + "\u3000" + nm,
-                    "NORAD " + r.catalogId + " · " + SatCat.tagOf(r)
-                            + " · 星历 " + tleAge(r.line1),
-                    Theme.sub2(), inTbl ? "上表已列" : null,
-                    Theme.sub3(), Theme.grey(), Theme.inner(),
-                    inTbl ? satPick.contains(key) : satPick2.contains(key), key, -1, false);
-            t.row.setOnClickListener(v -> {
-                satFindToggle(t, key, inTbl);
-            });
-            satFindBox.addView(t.row);
-        }
-        if (hit.size() > show) {
-            TextView more = text("只列前 " + show + " 颗 · 再加个关键词（例：加上 " + (hit.get(0).name == null ? "NORAD" : "") + "）缩小范围",
-                    Theme.sub3(), 12);
-            more.setPadding(dp(8), dp(8), dp(8), dp(8));
-            satFindBox.addView(more);
-        }
-    }
 
-    void satFindToggle(SatTick t, String key, boolean inTbl) {
-        if (inTbl) {
-            if (!satPick.remove(key)) satPick.add(key);
-            t.on = satPick.contains(key);
-        } else {
-            if (!satPick2.remove(key)) {
-                if (satCount() >= satMax()) { toastLong("这台最多 " + satMax() + " 颗，先取消几颗"); return; }
-                satPick2.add(key);
-            }
-            t.on = satPick2.contains(key);
-        }
-        satTickPaint(t);
-        satPickSaveSoon();
-        satCountsRefreshLight();
-        if (satFindHead != null) {
-            String h = satFindHead.getText().toString();
-            int i = h.indexOf(" · 另勾了");
-            if (i > 0) h = h.substring(0, i);
-            if (!satPick2.isEmpty()) h += " · 另勾了 " + satPick2.size() + " 颗";
-            satFindHead.setText(h);
-        }
-    }
+
+
 
     void satWritePicked() {
         if (satWillWrite() == 0 && satCount() > 0) {   // 勾着但没星历：别弹「选中的还没星历」，直接去拉
@@ -24116,7 +24065,10 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         synchronized (satAll) {
             for (Satellite.Record r : satAll) {
                 String nm = r.name == null ? "" : r.name;
-                if (!satPick2.contains(nm)) continue;
+                if (!satPick.contains(nm)) continue;              // 2.34.23：勾选只剩一份名单
+                if (satKeyInRadio(nm)) continue;                  // 电台里原有的第 1 路已经写过
+                String tblKey = satTableKeyOf(nm);
+                if (!tblKey.isEmpty() && satPick.contains(tblKey)) continue;   // 常用表那路已经写过
                 if (recs.size() >= satMax()) { skip++; continue; }
                 if (!seen.add(r.catalogId)) continue;
                 Satellite.Profile p = new Satellite.Profile();
@@ -24234,6 +24186,26 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         satCountsRefresh();
     }
 
+    /** 2.34.23：卫星一级页那一行概览（明细在「换一颗」那张表里，这里不再重复列）。 */
+    void satInRadioSummary() {
+        if (satInRadioBox == null) return;
+        satInRadioBox.removeAllViews();
+        int n = satInRadio.size();
+        String t = n == 0
+                ? "还没读 · 点上面「读取电台」"
+                : "已读 " + n + " 颗 · 勾了 " + satCount() + " / " + satMax() + " 颗 · 点这里去挑 \u203A";
+        TextView row = text(t, n == 0 ? Theme.sub2() : Theme.acc(), 13);
+        row.setGravity(Gravity.CENTER);
+        row.setBackground(cap(Theme.rowOn()));
+        row.setPadding(dp(10), dp(9), dp(10), dp(9));
+        row.setOnClickListener(v -> satAlmanac());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(4);
+        lp.bottomMargin = dp(2);
+        satInRadioBox.addView(row, lp);
+    }
+
     void satProbeCap(final boolean loud) {
         if (satCapProbing) return;
         if (famKind() == 2) {                     // WaveX：WXTL 176 字节一条，固定 10
@@ -24241,10 +24213,11 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             satVer = 0;
             return;
         }
-        if (famKind() == 1 || famKind() == 3) {    // OpenDMR 系：没有 0x26，别去问，问了只会打「问不到」
-            satCap = 25;
+        if (famKind() == 1 || famKind() == 3) {    // OpenDMR 系：没有 0x26，容量等读卫星块时按块长算
+            if (satCap <= 0) satCap = 25;          // 2.34.23：读之前先按 25 顶着，读到实值就换掉
             satVer = 0;
-            runOnUiThread(() -> satCapNote("这块能放 25 颗（OpenDMR 卫星块 2520 字节 · 一条 100 字节）"));
+            final int capNow = satCap;
+            runOnUiThread(() -> satCapNote("这块能放 " + capNow + " 颗（按读到的卫星块长算 · 一条 100 字节）"));
             return;
         }
         satCapProbing = true;

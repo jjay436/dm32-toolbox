@@ -194,7 +194,9 @@ public final class OpenDmr {
             int type = le32(h, 0), len = le32(h, 4);
             if (len == 0 || type == -1 || len < 0 || len > 0x8000) break;
             if (type == CD_TYPE_SATELLITE && len >= SAT_RECORD) {
-                for (int at = 0; at + SAT_RECORD <= len && out.size() < 25; at += SAT_RECORD) {
+                // 2.34.23：容量按这块实际放得下几颗算（块长 ÷ 一条 100 字节），不再写死 25
+                final int cap = Math.max(1, Math.min(len / SAT_RECORD, 25));
+                for (int at = 0; at + SAT_RECORD <= len && out.size() < cap; at += SAT_RECORD) {
                     byte[] r = dl.cpsRead(1, cd + off + 8 + at, SAT_RECORD, 2);
                     if (r == null || r.length < SAT_RECORD) break;
                     if (r[0] == 0 || (r[0] & 0xFF) == 0xFF) break;
@@ -212,7 +214,7 @@ public final class OpenDmr {
                     in.aprsRxHz = le32(r, 60);
                     in.aprsTxHz = le32(r, 64);
                     out.add(in);
-                    if (cb != null) cb.at(out.size(), 25);
+                    if (cb != null) cb.at(out.size(), cap);
                 }
                 return out;
             }
