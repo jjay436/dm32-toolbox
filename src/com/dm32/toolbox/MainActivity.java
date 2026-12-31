@@ -819,24 +819,34 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     }
 
     /**
-     * 2.27.2：长文案弹窗。正文放进可滚动的 TextView，上限占屏高 62%——
-     * 屏小的机器（720p、带刘海、开大字号）也不会把后半段按键说明吃掉。
+     * 2.34.22：长文案弹窗 —— 标题和底部按钮固定，正文进唯一滚动区，上限 0.82 屏；
+     * 内容比上限矮就按内容收高。以前写死 62% 窗高：短文案一大片留白，长文案按钮贴着最后一屏。
      */
     AlertDialog showLong(String title, String body, String posLabel, Runnable onOk) {
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.VERTICAL);
+        TextView hd = text(title == null || title.isEmpty() ? "说明" : title, Theme.txt(), 18);
+        hd.setTypeface(Typeface.DEFAULT_BOLD);
+        hd.setPadding(dp(20), dp(16), dp(20), dp(2));
+        head.addView(hd);
         TextView tv = text(body, Theme.txt(), 14);
         tv.setLineSpacing(dp(3), 1.0f);
-        tv.setPadding(dp(20), dp(6), dp(20), dp(6));
-        ScrollView sv = new ScrollView(this);
-        sv.addView(tv);
-        AlertDialog.Builder b = themed().setTitle(title).setNegativeButton("取消", null);
-        b.setPositiveButton(posLabel == null ? "知道了" : posLabel, (d, w) -> {
-            if (onOk != null) onOk.run();
-        });
-        AlertDialog d = b.create();
-        d.setView(sv);
+        tv.setPadding(dp(20), dp(10), dp(20), dp(6));
+        final int[] wh = new int[1];
+        android.view.View content = sheet3(head, tv, null, wh);
+        AlertDialog d = themed()
+                .setView(content)
+                .setNegativeButton("取消", null)
+                .setPositiveButton(posLabel == null ? "知道了" : posLabel, (x, w) -> {
+                    if (onOk != null) onOk.run();
+                })
+                .create();
         d.show();
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        d.getWindow().setLayout((int) (dm.widthPixels * 0.92f), (int) (dm.heightPixels * 0.62f));
+        if (d.getWindow() != null) {
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            d.getWindow().setLayout((int) (dm.widthPixels * 0.92f),
+                    wh[0] > 0 ? wh[0] : ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
         return d;
     }
 
@@ -875,7 +885,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             box.addView(c);
             cs[i] = c;
         }
-        themed().setTitle(title).setView(box)
+        themed().setTitle(title).setView(scroll(box))
                 .setNegativeButton(neg, null)
                 .setPositiveButton(pos, (dd, w) -> {
                     boolean[] sel = new boolean[items.length];
@@ -975,7 +985,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         try {
             android.view.Window w = d.getWindow();
             if (w != null) {
-                w.setBackgroundDrawable(round(Theme.card(), 16));
+                w.setBackgroundDrawable(round(Theme.card(), 24));
                 w.getDecorView().post(fix);
                 w.getDecorView().postDelayed(fix, 120);
             }
@@ -1137,7 +1147,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         busyBar = new LinearLayout(this);
         busyBar.setOrientation(LinearLayout.HORIZONTAL);
         busyBar.setGravity(Gravity.CENTER_VERTICAL);
-        busyBar.setBackground(round(Theme.rowOn(), 11));
+        busyBar.setBackground(round(Theme.rowOn(), 10));
         busyBar.setPadding(dp(12), dp(6), dp(12), dp(6));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1197,6 +1207,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         logView.setTypeface(Typeface.MONOSPACE);
         logView.setPadding(dp(12), dp(6), dp(12), dp(6));
         logScroll = new ScrollView(this);
+        logScroll.setVerticalScrollBarEnabled(false);
         logScroll.setBackgroundColor(Theme.glass());
         logScroll.addView(logView);
 
@@ -1485,7 +1496,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         // 默认每页都能滚；要锁死的页自己在排完版之后置 lock
         if (pageScroll != null) {
             pageScroll.lock = false;
-            pageScroll.setVerticalScrollBarEnabled(true);
+            pageScroll.setVerticalScrollBarEnabled(false);
         }
         // 换页就把日志浮层收起来：切页以后人在看新页面，别让上面那层挡着
         if (logOverlay != null && logOverlay.getVisibility() == View.VISIBLE) {
@@ -1632,7 +1643,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         String pre = port != null ? "\u25CF 线通了" : (cableIn ? "\u25CB 线在·未连" : "\u25CB 线没插");
         status.setText(pre + " \u00B7 " + r);
         status.setTextColor(bad ? Theme.warn() : Theme.ok());
-        status.setBackground(round(bad ? Theme.warnBg() : Theme.okBg(), 11));
+        status.setBackground(round(bad ? Theme.warnBg() : Theme.okBg(), 10));
     }
 
     // 小工具
@@ -1714,7 +1725,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         b.setAllCaps(false);
         b.setTextSize(12.5f);
         b.setTextColor(Theme.acc());
-        b.setBackground(round(Theme.inner(), 99));
+        b.setBackground(cap(Theme.inner()));
         b.setMinHeight(dp(34));
         b.setMinimumHeight(dp(34));
         b.setMinWidth(0);
@@ -1923,7 +1934,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     LinearLayout listCard() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(round(Theme.card(), 12));
+        c.setBackground(round(Theme.card(), 16));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(land() ? 10 : 16);
@@ -2130,7 +2141,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     LinearLayout cardH(String title, String help, boolean danger) {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(round(Theme.card(), 12));
+        c.setBackground(round(Theme.card(), 20));
         boolean lnd = land();
         c.setPadding(dp(16), dp(12), dp(16), dp(14));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -3166,7 +3177,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         b.setGravity(Gravity.CENTER);
         final int a = Theme.acc();
         int tint = Color.argb(26, Color.red(a), Color.green(a), Color.blue(a));
-        b.setBackground(round(tint, 13));
+        b.setBackground(round(tint, 16));
         final int ic = dp(land() ? 22 : 26);
         b.addView(new Ic(this, kind), new LinearLayout.LayoutParams(ic, ic));
         return b;
@@ -3348,7 +3359,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         // 2.20.68 修：刷写页/高级页是锁死不滚的，二级页要能滚，否则长内容（识别与排查、字库、地图）被截在屏外
         if (pageScroll != null) {
             pageScroll.lock = false;
-            pageScroll.setVerticalScrollBarEnabled(true);
+            pageScroll.setVerticalScrollBarEnabled(false);
         }
         if (title != null && name != null) title.setText(name);
         if (backBtn != null) {
@@ -4489,6 +4500,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         body.addView(c);
             squeezeBody(1, 0);                        // 2.34.18：抬头钉住，只有中间内容滚
     }
+
 
     /** 二级页：刷坏了怎么办 —— 越往下越严重，每项一整条按钮。 */
     void tabHazard() {
@@ -6311,7 +6323,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     void unlockScroll() {
         if (pageScroll != null) {
             pageScroll.lock = false;
-            pageScroll.setVerticalScrollBarEnabled(true);
+            pageScroll.setVerticalScrollBarEnabled(false);
         }
     }
 
@@ -6369,12 +6381,15 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         if (body == null) return;
         if ("3seg".equals(body.getTag())) return;      // 2.34.18：已经收过一遍的页不再套第二层
         int n = body.getChildCount();
-        if (n <= keepTop + keepBottom) { lockPage(); return; }
+        // 2.34.22：块数太少（收不成三段）也要打标 —— 否则外层 advSub/showTabFrom 会再收一遍，
+        // 把唯一那张抬头卡塞进滚动区，就成了「抬头跟着手指走」。
+        if (n <= keepTop + keepBottom) { lockPage(); body.setTag("3seg"); return; }
         java.util.List<View> kids = new java.util.ArrayList<>();
         for (int i = 0; i < n; i++) kids.add(body.getChildAt(i));
         body.removeAllViews();
         if (land()) {                            // 横屏照旧整页滚
             unlockScroll();
+            body.setTag("3seg");
             for (int i = 0; i < n; i++) body.addView(kids.get(i));
             return;
         }
@@ -8709,6 +8724,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
     /** 挑固件这一屏：内置原厂 / 在线来源 / 手机上已经有的，一层层往下看。 */
     void tabFwPicker(String mode) {
         pickerMode = mode;
+        int keepFoot = 0;                 // 2.34.22：底部区块数（本机已有页有份数 + 多选删除）
         String label, help;
         if ("official".equals(mode)) {
             label = "官方原厂";
@@ -8799,23 +8815,34 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             if (localFws == null) scanLocal();
             if (localFws != null && localFws.size() > 3) c.addView(filterBar());
             localInto(c);
+            body.addView(c);
             if (localFws != null && !localFws.isEmpty()) {
-                // 不再用整条大红填充按钮：跟 iOS 风其它页一致，就一行红字
-                addRowRed(c, "多选删除镜像（" + localFws.size() + " 份）", () -> {
+                // 2.34.22：份数 + 多选删除从列表卡里拎出来钉在底下。原来它俩是列表的最后几行，
+                // 跟着一起滚、滑到底才看得见 —— 跟别的页「底部主按钮钉住」不是一回事。
+                LinearLayout foot = card(null, null);
+                int shown = localShown();
+                TextView cnt = text(shown == localFws.size()
+                        ? "共 " + shown + " 份，已到底"
+                        : "↓ 还有 " + (localFws.size() - shown) + " 份，往下滑", Theme.sub2(), 11);
+                cnt.setGravity(android.view.Gravity.CENTER);
+                cnt.setPadding(0, dp(2), 0, 0);
+                foot.addView(cnt);
+                addRowRed(foot, "多选删除镜像（" + localFws.size() + " 份）", () -> {
                     final java.util.List<File> fs = new java.util.ArrayList<>(localFws);
                     multiDelete("多选删掉镜像", fs, false, () -> {
                         body.removeAllViews();
                         tabFwPicker("local");
                     });
                 });
+                body.addView(foot);
+                keepFoot = 1;
             }
-            body.addView(c);
         } else {
             if (pickProject == null) projectListInto();
             else projectInto(pickProject);
         }
         // 2.34.14：挑固件整页改成三段式 —— 顶上那行「← 换一家 / ← 回刷写页」钉住，中间只有一个滚动区
-        squeezeBody(1, 0);
+        squeezeBody(1, keepFoot);
     }
 
     /** 挑固件一级：六家的固定顺序（常刷的在前，没列到的按清单里的先后补在后面）。 */
@@ -9458,7 +9485,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         android.view.Window win = d.getWindow();
         if (win != null) {
             DisplayMetrics dm = getResources().getDisplayMetrics();
-            win.setBackgroundDrawable(round(Theme.card(), 16));
+            win.setBackgroundDrawable(round(Theme.card(), 24));
             win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, (int) (dm.heightPixels * 0.88));
         }
         say("打开网页：" + url);
@@ -9649,15 +9676,17 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         if (shown == 0) {
             c.addView(text("按当前筛选这里没有别的了，切回「全部」看看。", Theme.sub2(), 12));
         }
-        // 2.34.5：底部那句「还有几份」+ 滚动条，让人知道这页能往下滑
-        if (shown > 0) {
-            TextView left = text(shown == localFws.size()
-                    ? "共 " + shown + " 份，已到底"
-                    : "↓ 还有 " + (localFws.size() - shown) + " 份，往下滑", Theme.sub2(), 11);
-            left.setPadding(0, dp(4), 0, dp(2));
-            left.setGravity(android.view.Gravity.CENTER);
-            c.addView(left);
+    }
+
+    /** 2.34.22：当前筛选下能看到几条（底部那行份数用）。 */
+    int localShown() {
+        if (localFws == null) return 0;
+        int n = 0;
+        for (File f : localFws) {
+            if (localFilter >= 0 && fwFileKind(f.getName()) != localFilter) continue;
+            n++;
         }
+        return n;
     }
 
     /** 2.34.5：「本机已有」顶部那排筛选 —— 全部 / 整机包 / 程序镜像 / 数据镜像。 */
@@ -12314,7 +12343,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         runOnUiThread(() -> {
             LinearLayout box = new LinearLayout(this);
             box.setOrientation(LinearLayout.VERTICAL);
-            box.setBackground(round(Theme.card(), 14));
+            box.setBackground(round(Theme.card(), 16));
             int pad = dp(14);
             box.setPadding(pad, pad, pad, pad);
             TextView hd = text("这份备份的来历", Theme.txt(), 17);
@@ -12327,10 +12356,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
             tv.setTextIsSelectable(true);
             tv.setLineSpacing(dp(2), 1f);
             box.addView(tv);
-            android.widget.ScrollView sv = new android.widget.ScrollView(this);
-            sv.addView(box);
             AlertDialog d = themed()
-                    .setView(sv)
+                    .setView(scroll(box))
                     .setNeutralButton("改名", (x, y) -> renameBackup(f))
                     .setPositiveButton("知道了", null)
                     .create();
@@ -18248,7 +18275,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         }
         row.setElevation(dp(6));
         row.setTranslationZ(dp(6));
-        row.setBackground(round(Theme.card(), 12));
+        row.setBackground(round(Theme.card(), 16));
         // 遮罩先加、hud 后加：后加的在上，hud 上那个「取消」才点得到
         dgbMask = new View(this);
         dgbMask.setClickable(true);
@@ -18693,7 +18720,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
 
         final LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        list.setBackground(round(Theme.card(), 12));   // 2.21.3：列表装进一张白卡（圆角、左右留边）
+        list.setBackground(round(Theme.card(), 16));   // 2.21.3：列表装进一张白卡（圆角、左右留边）
         final TextView more = text("", Theme.acc(), 12);
         more.setGravity(Gravity.CENTER);
         more.setGravity(Gravity.CENTER);
@@ -18708,6 +18735,8 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         col.addView(more);
         ScrollView sv = new ScrollView(this);      // 整页只有这一个滚动区
         sv.setFillViewport(false);
+        // 2.34.22：滚动条一律不画（iOS 干净些）。这排整屏列表页原来右侧一直挂着一根灰条
+        sv.setVerticalScrollBarEnabled(false);
         sv.setBackgroundColor(Theme.bg());
         sv.addView(col, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -19589,6 +19618,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         final int maxH = (int) (winH * (l ? 0.62f : 0.60f));
         final ScrollView sv = new ScrollView(this);
         sv.setFillViewport(false);
+        sv.setVerticalScrollBarEnabled(false);
         sv.addView(inner);
         sv.setLayoutParams(new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, maxH));
@@ -20274,8 +20304,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         };
         for (CheckBox b : boxes) b.setOnCheckedChangeListener((x, y) -> upd.run());
         upd.run();
-        ScrollView sc = new ScrollView(this);
-        sc.addView(box);
+        android.view.View sc = scroll(box);
         AlertDialog d = themed()
                 .setTitle("勾上要加进这个组的联系人")
                 .setView(sc)
@@ -20591,8 +20620,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         };
         for (CheckBox b : boxes) b.setOnCheckedChangeListener((x, y) -> upd.run());
         upd.run();
-        ScrollView sc = new ScrollView(this);
-        sc.addView(box);
+        android.view.View sc = scroll(box);
         AlertDialog d = themed()
                 .setTitle("勾上要加进这个区的信道")
                 .setView(sc)
@@ -22993,7 +23021,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         mid.setOrientation(LinearLayout.VERTICAL);
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(round(Theme.card(), 12));
+        c.setBackground(round(Theme.card(), 16));
         c.setPadding(dp(4), dp(6), dp(4), dp(6));
         satInRadioBox = new LinearLayout(this);
         satInRadioBox.setOrientation(LinearLayout.VERTICAL);
@@ -23336,7 +23364,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         mid.setOrientation(LinearLayout.VERTICAL);
         LinearLayout lc = new LinearLayout(this);
         lc.setOrientation(LinearLayout.VERTICAL);
-        lc.setBackground(round(Theme.card(), 12));
+        lc.setBackground(round(Theme.card(), 16));
         lc.setPadding(dp(10), dp(6), dp(10), dp(8));
         satListBox = new LinearLayout(this);
         satListBox.setOrientation(LinearLayout.VERTICAL);
@@ -23419,7 +23447,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         mid.setOrientation(LinearLayout.VERTICAL);
         LinearLayout lc = new LinearLayout(this);
         lc.setOrientation(LinearLayout.VERTICAL);
-        lc.setBackground(round(Theme.card(), 12));
+        lc.setBackground(round(Theme.card(), 16));
         lc.setPadding(dp(6), dp(6), dp(6), dp(6));
         satPickBox = new LinearLayout(this);
         satPickBox.setOrientation(LinearLayout.VERTICAL);
@@ -23861,7 +23889,7 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         mid.setOrientation(LinearLayout.VERTICAL);
         LinearLayout lc = new LinearLayout(this);
         lc.setOrientation(LinearLayout.VERTICAL);
-        lc.setBackground(round(Theme.card(), 12));
+        lc.setBackground(round(Theme.card(), 16));
         lc.setPadding(dp(6), dp(4), dp(6), dp(6));
         satFindBox = new LinearLayout(this);
         satFindBox.setOrientation(LinearLayout.VERTICAL);
@@ -24532,6 +24560,9 @@ public class MainActivity extends Activity implements com.dm32.toolbox.page.Host
         c2.addView(button("清空屏幕上的日志", v -> { logBuf.setLength(0); logView.setText(""); logBuf.append(ts()).append("  （已清空）\n"); }));
         c2.addView(button("打印 USB 环境", v -> bg(() -> say(envDump()))));
         body.addView(c2);
+        // 2.34.22：自检页以前整页跟着手指走（抬头和两张卡一起滑）。抬头「离线自检」钉住，
+        // 日志那张卡进中间唯一滚动区。
+        squeezeBody(1, 0);
     }
 
     /** 出问题时要看的现场：系统版本、USB 设备、驱动、串口参数、按键线状态。 */

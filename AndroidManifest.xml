@@ -2,8 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     package="com.dm32.toolbox"
-    android:versionCode="3421"
-    android:versionName="2.34.21">
+    android:versionCode="3422"
+    android:versionName="2.34.22">
 
     <uses-feature android:name="android.hardware.usb.host" android:required="true"/>
     <uses-permission android:name="android.permission.INTERNET"/>
